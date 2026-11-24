@@ -34,6 +34,8 @@ Purchase emails include a PDF receipt and, for scheduled bookings, a calendar fi
 
 **Monthly receipts.** Each paid monthly debit emails the payer a club receipt listing the items paid under the person each is for, once per Stripe invoice. Subscriptions set up outside this site on the same Stripe account are receipted too.
 
+**Bookwhen subscription replacement.** The [sandbox runbook](DEPLOYMENT.md#website-replacement-subscriptions-sandbox) covers the test email, product mapping and normal website checkout. The old subscription is stopped only after the replacement is verified. Live cutover and annual credits at checkout are not enabled.
+
 **Failed payments.** Stripe retries. The site emails the member on each failure, and on the last one sends compact first-party links to restart the monthly payments or confirm they are stopping. A failed one-off bank payment gets compact retry and cancel links too; older long links still work. Restarting buys the stopped items for their original club year, not a renewal, and does not wait for the renewal window. Each case appears under **Needs attention** for staff ([attention.js](src/server/attention.js)).
 
 **Renewals.** From 1 January staff can send renewal emails; the scheduled job sends them on 1 and 15 February. Each links to a basket prefilled with next year's membership and this year's services and subscriptions ([renewals.js](src/server/renewals.js)).
