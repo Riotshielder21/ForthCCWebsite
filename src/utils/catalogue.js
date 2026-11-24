@@ -43,9 +43,8 @@ export const normaliseProduct = (product) => {
   return { ...rest, ...productTerms(product), ...(rule ? { membershipRule: rule, membershipRequired: rule !== 'none' } : {}) };
 };
 
-// Only products saved in the database are on sale: a starter product in src/constants/products.js is not, until it
-// has a record. Inactive products leave the shop. Sorted by `sortOrder`. Trip discount products cannot be made
-// inactive (firestore.rules).
+// Only products saved in the database are on sale. Inactive products leave the shop. Sorted by `sortOrder`.
+// Trip discount products cannot be made inactive (firestore.rules).
 export const resolveCatalogue = (saved) => saved.filter((product) => product.active !== false)
   .map(normaliseProduct).sort((a, b) => a.sortOrder - b.sortOrder);
 

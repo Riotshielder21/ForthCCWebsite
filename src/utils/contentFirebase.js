@@ -1,4 +1,4 @@
-import { collection, doc, onSnapshot, runTransaction, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from './firebase';
 import { isLockedProduct } from './tripDiscount';
@@ -25,23 +25,8 @@ export const saveProduct = async (product) => {
 
 export const removeProduct = async (id, tripDiscounts) => {
   if (!db) throw new Error('Content database is unavailable.');
-  if (isLockedProduct(id, tripDiscounts)) throw new Error('This product gives the automatic trip discount, so it cannot be removed.');
+  if (isLockedProduct(id, tripDiscounts)) throw new Error('This product is protected and cannot be removed.');
   await setDoc(doc(db, 'products', id), { active: false, updatedAt: serverTimestamp() }, { merge: true });
-};
-
-/** Creates records for starter products that have none. Existing records, including removed products, are left alone. */
-export const addMissingStarterProducts = async (products) => {
-  if (!db) throw new Error('Content database is unavailable.');
-  const added = await Promise.all(products.map((product) => {
-    const { id, fields } = productRecord(product);
-    const reference = doc(db, 'products', id);
-    return runTransaction(db, async (transaction) => {
-      if ((await transaction.get(reference)).exists()) return false;
-      transaction.set(reference, { ...fields, active: true, updatedAt: serverTimestamp() });
-      return true;
-    });
-  }));
-  return added.filter(Boolean).length;
 };
 
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';

@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateCart, expandClubYearLines, expandPeopleLines } from './pricing.js';
-import { PRODUCTS } from '../constants/products.js';
+import { PRODUCTS } from '../../tests/fixtures/products.js';
 
 const now = new Date(2026, 9, 1);
 const membership = { id: 'member', category: 'MEMBERSHIP', type: 'annual-oneoff', basePrice: 30 };
 const service = { id: 'service', category: 'SERVICES', type: 'annual-oneoff', basePrice: 85 };
 const subscription = { id: 'sub', category: 'SUBSCRIPTIONS', type: 'subscription', pricingMode: 'subscription', allowMonthly: true, basePrice: 25, hasAnnualDiscount: true };
 
-test('each purchasable starter product can be priced as a one-item cart', () => {
+test('each example product can be priced as a one-item cart', () => {
   // 1 September: before prorated items drop to 60%, and a whole joining month for monthly items.
   const now = new Date(2026, 8, 1);
   const products = PRODUCTS.filter((product) => product.type !== 'external');

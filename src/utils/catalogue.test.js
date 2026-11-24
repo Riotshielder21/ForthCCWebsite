@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normaliseProduct, productTerms, productMembershipRule, resolveCatalogue, validateEventSchedule, eventSessions, eventScheduleLabel } from './catalogue.js';
 import { calculateCart } from './pricing.js';
-import { PRODUCTS } from '../constants/products.js';
+import { PRODUCTS } from '../../tests/fixtures/products.js';
 
-test('only saved products are on sale: starter products need a record, inactive records leave, sorted by sortOrder', () => {
+test('only saved products are on sale: inactive records leave, sorted by sortOrder', () => {
   assert.deepEqual(resolveCatalogue([]), []);
   assert.deepEqual(resolveCatalogue([{ id: 'starter', name: 'Edited', sortOrder: 10 }]), [normaliseProduct({ id: 'starter', name: 'Edited', sortOrder: 10 })]);
   assert.deepEqual(resolveCatalogue([{ id: 'starter', active: false }, { id: 'other', sortOrder: 20 }]), [normaliseProduct({ id: 'other', sortOrder: 20 })]);

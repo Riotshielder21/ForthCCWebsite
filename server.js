@@ -67,6 +67,7 @@ import { registerMemberCheckRoutes } from './src/server/memberChecks.js';
 import { registerReceiptEmailRoutes } from './src/server/receiptEmail.js';
 import { registerWelcomeEmailRoutes } from './src/server/welcomeEmail.js';
 import { registerTripDiscountRoutes } from './src/server/tripDiscounts.js';
+import { registerCoreProductRoutes, restoreCoreProducts } from './src/server/coreProducts.js';
 import { registerTimetableRoutes } from './src/server/timetable.js';
 import { registerLifetimeMembershipRoutes } from './src/server/lifetimeMembership.js';
 import { registerRenewalRoutes } from './src/server/renewals.js';
@@ -1907,6 +1908,8 @@ const sendContentPrNotification = async (pullRequest, requestedBy) => {
   }
 };
 
+registerCoreProductRoutes(app, { requireAdmin, db: () => adminDb });
+
 app.post('/api/admin/products/reserve-id', rateLimit(20, 60 * 1000), async (req, res) => {
   if (!await requireAdmin(req, res)) return;
   try {
@@ -2976,6 +2979,10 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
+if (adminDb) {
+  const restored = await restoreCoreProducts(adminDb);
+  if (restored.length) console.warn('Restored core products at startup:', restored);
+}
 // Records changed consent and policy wording after each release once the site is live; repeated hourly in case the website deployed after this instance started.
 const recordPolicyVersions = async () => {
   try {

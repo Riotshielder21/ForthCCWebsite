@@ -17,9 +17,10 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow read: if true;
-      // The trip discount relies on these products, so they cannot be deleted.
+      // Core products and products needed for trip discounts cannot be deleted or deactivated.
       allow write: if isClubAdmin()
-        && !((request.resource == null || request.resource.data.get('active', true) == false) && isTripDiscountProduct(productId));
+        && !((request.resource == null || request.resource.data.get('active', true) == false)
+          && (productId in ['boat-hire', 'blue-sub', 'gold-sub'] || isTripDiscountProduct(productId)));
     }
 
     // Published notices are public; they are written, versioned and archived only through the API.

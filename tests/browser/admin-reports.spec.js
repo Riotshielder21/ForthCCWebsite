@@ -22,6 +22,8 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   let refreshBlocked = true;
   let tokenRefreshes = 0;
   let reportRequests = 0;
+  let coreMissing = true;
+  let restoreCalls = 0;
 
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -52,6 +54,14 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
       reportRequests += 1;
       expect(route.request().headers().authorization).toBe(`Bearer ${currentToken}`);
       return route.fulfill({ json: { records: [], nextCursor: null } });
+    }
+    if (path === '/api/admin/core-products/restore') {
+      restoreCalls += 1;
+      coreMissing = false;
+      return route.fulfill({ json: { restored: [{ id: 'gold-sub', status: 'created' }], problems: [] } });
+    }
+    if (path === '/api/admin/core-products') {
+      return route.fulfill({ json: { problems: coreMissing ? [{ id: 'gold-sub', name: 'GOLD SUBSCRIPTION', status: 'missing' }] : [] } });
     }
     return route.fulfill({ json: { products: [], availability: {}, items: [], pages: {}, tiers: [], rules: [] } });
   });
@@ -116,4 +126,15 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(refresh).toBeEnabled();
   await expect(page.getByRole('alert').filter({ hasText: 'Firebase could not refresh your session.' })).toHaveCount(0);
   expect(reportRequests).toBe(3);
+
+  await page.goto('/admin');
+  await expect(page.getByRole('heading', { name: /Catalogue/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add missing starter products' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'GOLD SUBSCRIPTION (missing)' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Restore protected products' }).click();
+  await expect(page.getByText('Protected products restored. Check their prices and details.')).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'GOLD SUBSCRIPTION (missing)' })).toHaveCount(0);
+  expect(restoreCalls).toBe(1);
 });

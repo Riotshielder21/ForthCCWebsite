@@ -8,7 +8,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
-import { PRODUCTS } from '../src/constants/products.js';
+import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assignLines } from '../src/utils/checkout.js';
 import { DEFAULT_TRIP_DISCOUNTS, applyTripDiscounts } from '../src/utils/tripDiscount.js';
 import { calculateCart } from '../src/utils/pricing.js';

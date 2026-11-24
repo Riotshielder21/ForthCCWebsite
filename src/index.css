@@ -492,14 +492,18 @@
 
   .CartItemMeta {
     @apply uppercase;
+    display: block;
     color: #0369a1;
-    font-size: 10px;
-    font-weight: 900;
-    letter-spacing: 0.18em;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    overflow-wrap: normal;
   }
 
   .CartClubYear {
     @apply mt-1 mb-1 py-1 text-xs;
+    display: block;
     max-width: 16rem;
   }
 
@@ -1210,10 +1214,6 @@
   .AdminProduct span {
     @apply text-[10px] uppercase tracking-widest;
     color: var(--fcc-color-copy);
-  }
-
-  .AdminSeedButton {
-    @apply text-xs;
   }
 
   .AdminSignOut {

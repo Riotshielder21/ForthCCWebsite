@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { applyTripDiscounts, currentPrivilegeIds, tripDiscountFor, tripDiscountText, tripDiscountSummary, tripDiscountRules, validateTripDiscounts, isTripEvent, isLockedProduct,
   lockedProductIds, DEFAULT_TRIP_DISCOUNTS, TRIP_DISCOUNT_LIMITS } from './tripDiscount.js';
 import { calculateCart } from './pricing.js';
-import { PRODUCTS } from '../constants/products.js';
+import { PRODUCTS } from '../../tests/fixtures/products.js';
 
 const now = new Date('2026-10-10T12:00:00Z');
 const schedule = (mode) => ({ mode, startDate: '2026-11-01', startTime: '09:00', endTime: '16:00', ...(mode === 'single' ? { days: 1 } : { days: 3 }), timeZone: 'Europe/London' });
@@ -66,8 +66,9 @@ test('the products in the current rules are locked', () => {
   assert.deepEqual(lockedProductIds(), ['boat-hire', 'blue-sub', 'gold-sub']);
   const keyRule = [{ id: 'key', productIds: ['keyhire'], amount: 5, label: 'key hire', short: 'Key hire' }];
   assert.equal(isLockedProduct('keyhire', keyRule), true);
-  assert.equal(isLockedProduct('boat-hire', keyRule), false, 'a product taken out of the rules can be removed');
-  assert.equal(isLockedProduct('boat-hire', []), false);
+  assert.equal(isLockedProduct('boat-hire', keyRule), true, 'core products stay protected even when the rules change');
+  assert.equal(isLockedProduct('gold-sub', []), true);
+  assert.equal(isLockedProduct('keyhire', []), false);
 });
 
 test('the own-kit tick neither gives nor takes away the discount', () => {

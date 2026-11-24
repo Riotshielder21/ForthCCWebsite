@@ -5,7 +5,7 @@ import { subscribeToProducts } from '../utils/content.js';
 const isOnline = () => globalThis.navigator?.onLine !== false;
 
 export function usePublicCatalogue(currentPage, basketOpen) {
-  // Only products loaded from the database on this visit are shown: never the starter list or an earlier visit's copy.
+  // Only products loaded from the database on this visit are shown, never an earlier visit's copy.
   const [products, setProducts] = useState([]);
   const [availability, setAvailability] = useState({});
   const [catalogueLive, setCatalogueLive] = useState(false);
