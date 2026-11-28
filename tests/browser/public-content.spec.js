@@ -92,6 +92,54 @@ test('Everything Else is in the site menu and its tabs work with keyboard naviga
   await expect(page.getByRole('link', { name: 'Learn about the Access Project', exact: true })).toHaveAttribute('href', '/access-project');
 });
 
+test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
+  let releaseFull;
+  const fullReady = new Promise((resolve) => { releaseFull = resolve; });
+  const image = (width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width / 2}"><rect width="100%" height="100%" fill="blue"/></svg>`;
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: image(960) }));
+  await page.route('**/images/banner-full.webp', async (route) => {
+    await fullReady;
+    await route.fulfill({ contentType: 'image/svg+xml', body: image(2560) });
+  });
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg',
+    sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }],
+    placeholder: 'data:image/png;base64,AAAA'
+  } } }));
+  await page.goto('/');
+  const banner = page.locator('.PageBannerImage');
+  await expect(banner).toHaveJSProperty('naturalWidth', 960);
+  await expect(banner).not.toHaveClass(/ResponsiveImagePreview/);
+  releaseFull();
+  await expect(banner).toHaveJSProperty('naturalWidth', 2560);
+});
+
+test('a banner keeps its fallback if the full-resolution image cannot load', async ({ page }) => {
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480"/>'
+  }));
+  await page.route('**/images/banner-full.webp', (route) => route.abort());
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg', sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }]
+  } } }));
+  await page.goto('/');
+  await expect(page.locator('.PageBannerImage')).toHaveJSProperty('naturalWidth', 960);
+});
+
+test('offline readiness does not show a notice online, but an offline warning still appears', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    const worker = { postMessage: (_message, ports) => { window.offlineStatusChecked = true; ports[0].postMessage({ ready: true }); } };
+    Object.defineProperty(window.navigator, 'serviceWorker', { value: {
+      controller: worker, register: async () => ({ addEventListener() {} }), addEventListener() {}, removeEventListener() {}
+    } });
+  });
+  await page.goto('/about');
+  await expect.poll(() => page.evaluate(() => window.offlineStatusChecked)).toBe(true);
+  await expect(page.getByText('Public pages saved for offline reading.', { exact: false })).toHaveCount(0);
+  await context.setOffline(true);
+  await expect(page.getByText('You are offline.', { exact: false })).toBeVisible();
+});
+
 test('the shop offers only products loaded on this visit, and pauses buying while offline', async ({ page, context }) => {
   const saved = { ...PRODUCTS.find((product) => product.id === 'membership-adult'), name: 'Saved adult membership' };
   await page.addInitScript((products) => {
