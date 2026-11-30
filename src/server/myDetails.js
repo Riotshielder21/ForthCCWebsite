@@ -12,6 +12,7 @@ import { loadCheckoutConsent } from './policies.js';
 import { loadNotices } from './notices.js';
 import { noticeVersionMap } from '../utils/notices.js';
 import { noticeVersionEntries, photoConsentRecord, photoHistoryAdditions, wordingMatches } from '../utils/consents.js';
+import { cancellationRequestEmail } from '../utils/subscriptionCancellationEmails.js';
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_-]+$/;
@@ -139,9 +140,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
         data: { itemKeys: items.map((item) => item.key) },
         detail: `${session.email} asked to stop: ${summary.join('; ')}.${subscription.paidByYou ? '' : ' They receive these items but someone else pays.'}${reason ? ` Reason: ${reason}` : ''} Cancel them under the member's Monthly payments, then resolve this with a note.` });
       await sendEmail({ to: session.email, subject: 'We have your request to stop subscription payments',
-        body: ['We have received your request to stop these subscription payments:', '', ...summary.map((line) => `- ${line}`), '',
-          'The club will make the change and email you to confirm. Payments continue until then; anything taken after your request will be refunded.', '',
-          'For help, contact secretary@forthcanoeclub.co.uk.'].join('\n'), record: { kind: 'cancel-request', subscriptionId: subscription.subscriptionId } })
+        ...cancellationRequestEmail(summary), record: { kind: 'cancel-request', subscriptionId: subscription.subscriptionId } })
         .catch((error) => console.error('Could not confirm the cancellation request by email:', error.message));
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, message: 'Your request has been sent to the club. We will email you when the payments are stopped.' });
