@@ -1,5 +1,6 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { rateLimit } from './rateLimit.js';
+import { staffCancellationAlertEmail } from '../utils/subscriptionCancellationEmails.js';
 
 // What each kind of problem means for staff, and whether the website can safely redo it.
 export const ATTENTION_KINDS = {
@@ -41,10 +42,8 @@ export const createAttention = ({ db, sendEmail, alertEmail }) => {
       return true;
     });
     if (opened && alert && alertEmail) {
-      const lines = [ATTENTION_KINDS[kind].title, '', detail, '',
-        ...(orderRef ? [`Order: ${orderRef}`] : []), ...(subscriptionId ? [`Stripe subscription: ${subscriptionId}`] : []), ...(email ? [`Customer: ${email}`] : []),
-        '', 'Review it under Reports & records → Needs attention.'];
-      await sendEmail({ to: alertEmail, subject: `Website needs attention: ${ATTENTION_KINDS[kind].title}`, body: lines.join('\n'),
+      const message = staffCancellationAlertEmail({ title: ATTENTION_KINDS[kind].title, detail, orderRef, subscriptionId, email });
+      await sendEmail({ to: alertEmail, subject: `Website needs attention: ${ATTENTION_KINDS[kind].title}`, ...message,
         record: { kind: 'staff-alert', attentionId: reference.id } }).catch((error) => console.error('Could not email staff alert:', error.message));
     }
   };
