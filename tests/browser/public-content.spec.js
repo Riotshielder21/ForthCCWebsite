@@ -140,6 +140,28 @@ test('offline readiness does not show a notice online, but an offline warning st
   await expect(page.getByText('You are offline.', { exact: false })).toBeVisible();
 });
 
+test('the offline warning and page heading do not overlap at mobile and desktop widths', async ({ page, context }) => {
+  await page.goto('/everything-else');
+  await page.getByRole('button', { name: 'No thanks', exact: true }).click();
+  await context.setOffline(true);
+  const warning = page.getByText('You are offline.', { exact: false });
+  const heading = page.getByRole('heading', { name: 'Everything Else', exact: true });
+  await expect(warning).toBeVisible();
+  await expect(heading).toBeVisible();
+
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const warningBox = await warning.boundingBox();
+    const headingBox = await heading.boundingBox();
+    expect(warningBox).not.toBeNull();
+    expect(headingBox).not.toBeNull();
+    expect(warningBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height);
+    expect(warningBox.x).toBeGreaterThanOrEqual(0);
+    expect(warningBox.x + warningBox.width).toBeLessThanOrEqual(width);
+    expect(warningBox.y + warningBox.height).toBeLessThanOrEqual(800);
+  }
+});
+
 test('the shop offers only products loaded on this visit, and pauses buying while offline', async ({ page, context }) => {
   const saved = { ...PRODUCTS.find((product) => product.id === 'membership-adult'), name: 'Saved adult membership' };
   await page.addInitScript((products) => {

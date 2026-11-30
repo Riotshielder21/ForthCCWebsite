@@ -93,6 +93,25 @@ npx --yes firebase-tools@14.22.0 emulators:exec --only auth,firestore,storage --
 Pull requests run lint, unit tests, production build, server syntax, emulator integration and browser regressions,
 plus CodeQL.
 
+### Forbidden outcomes and mutation review
+
+When a change touches a risk below, an agent or reviewer should try to make the bad outcome happen, identify the
+specific automated test that prevents it, and report any untested paths. Add new outcomes here with a concrete
+scenario, the relevant test and a plausible fault to try. Run experiments in an isolated worktree using only
+emulators, mocked services and synthetic data; never use real payment credentials. Undo each temporary fault before
+proceeding. First verify the unmodified test passes, then confirm the relevant test fails with the fault and passes
+again after it is removed. If it does not fail, add or improve a regression test rather than claiming coverage.
+
+| Outcome to avoid | Starting checks | Example fault to try |
+| --- | --- | --- |
+| A retry or repeated webhook charges a customer twice or starts duplicate monthly billing | Checkout-flow emulator tests for a paid-but-unreported checkout retry and replaying a monthly payment webhook | Skip the prior-payment check or duplicate a monthly subscription item |
+| A notice or other screen text obscures other text | Browser test for the offline warning versus the Everything Else heading at mobile and desktop widths | Position the warning over the heading |
+
+CI runs the checked-in regression tests, not AI-generated mutations or an autonomous exploratory agent. These
+examples cover specific mocked payment paths and page states, not all payment failures, screen sizes or overlaps.
+Report the tested scenario, fault and observed test result; do not treat a passing suite as proof that no duplicate
+charge or visual overlap is possible. Human review remains necessary.
+
 ### Production-code boundaries
 
 Keep HTTP feature handlers in [src/server/](src/server/) and register them from [server.js](server.js).

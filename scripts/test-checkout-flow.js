@@ -1805,6 +1805,12 @@ await test('a payer has one monthly subscription for everyone they pay for, carr
   assert.deepEqual([stored.clubYear, stored.interval, stored.cancelAt], [autumnYear, 'month', null], 'no end date: it carries on until cancelled');
   assert.deepEqual(await subscriptionIdsPaidBy(payer), [subscriptionId]);
 
+  assert.equal((await pay(orderRef)).status, 200);
+  assert.deepEqual(await subscriptionIdsPaidBy(payer), [subscriptionId], 'a repeated payment webhook must not create another subscription');
+  const replayed = (await db.collection('subscriptions').doc(subscriptionId).get()).data();
+  assert.deepEqual(replayed.items.map((item) => item.lineId).sort(), stored.items.map((item) => item.lineId).sort(),
+    'a repeated payment webhook must not add another billable item');
+
   const named = await Promise.all(order.people.map(async ({ membershipId }) => [(await db.collection('memberships').doc(membershipId).get()).data().firstName, membershipId]));
   const monaId = named.find(([firstName]) => firstName === 'Mona')[1];
   const benId = named.find(([firstName]) => firstName === 'Ben')[1];
@@ -2004,7 +2010,10 @@ await test('starting again after paying, before Stripe tells us, is refused rath
   const again = await checkout(payer, basket);
   assert.equal(again.status, 409, 'the earlier payment is found instead of a second payment page');
   assert.equal(again.json.code, 'already_paid');
+  assert.equal(again.json.checkoutUrl, undefined, 'no second payment page is returned');
   assert.equal((await orderData(first.json.orderRef)).status, 'paid', 'the earlier order is recorded from Stripe');
+  const orders = await db.collection('orders').where('email', '==', payer).get();
+  assert.deepEqual(orders.docs.map((document) => document.id), [first.json.orderRef], 'the retry creates no second order');
 });
 
 await test('from January members buy next club year; a subscription starts now or on 1 March and then carries on', async () => {
