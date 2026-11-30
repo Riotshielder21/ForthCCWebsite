@@ -1751,6 +1751,21 @@
     background: #0c4a6e;
   }
 
+  /* The continue/cancel answer buttons: green to keep a subscription, red to cancel it (as in the email). */
+  .ConfirmActionButton, .CancelActionButton {
+    @apply px-6 py-3 inline-flex items-center gap-2 text-white rounded-2xl transition-all;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .ConfirmActionButton { background: #15803d; }
+  .ConfirmActionButton:hover { background: #166534; }
+  .CancelActionButton { background: #b91c1c; }
+  .CancelActionButton:hover { background: #991b1b; }
+  .ConfirmActionButton:disabled, .CancelActionButton:disabled { @apply opacity-60 cursor-not-allowed; }
+  .ContinuationActions { @apply flex flex-wrap justify-center gap-3; }
+
   .ReviewItems { gap: 1rem; }
   .ReviewItem { @apply pb-3 border-b border-slate-100; }
   .ReviewItem:last-child { @apply pb-0 border-b-0; }
@@ -1858,6 +1873,14 @@
 .NoticesPage { max-width: 76rem; }
 .NoticeAdminBar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 1rem 0; }
 .NoticeLayout { margin-top: 2rem; }
+.EverythingElseLayout { max-width: 76rem; }
+.EverythingElseFaqList { display: grid; gap: 1rem; }
+.EverythingElseFaqItem { height: auto; min-height: 0; }
+.EverythingElseFaqItem > summary { cursor: pointer; list-style-position: outside; }
+.EverythingElseFaqItem > summary:focus-visible { outline: 3px solid var(--fcc-color-accent); outline-offset: 3px; }
+.EverythingElsePanel .main_tile { height: auto; min-height: 0; }
+.EverythingElseIssues a { white-space: nowrap; }
+.EverythingElseActions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .NoticePanel { position: relative; min-height: 28rem; padding: 2rem 2.25rem 2.5rem; background: var(--fcc-color-surface);
   border: 1px solid var(--fcc-color-border); border-radius: 0 0.75rem 0.75rem 0.75rem; box-shadow: 0 10px 30px -18px rgba(0, 33, 71, 0.45); }
 .NoticePanel:focus-visible { outline: 3px solid var(--fcc-color-accent); outline-offset: 2px; }

@@ -9,6 +9,7 @@ export const pageModules = {
   safeguarding: () => import('./SafeguardingPage'),
   notices: () => import('./NoticesPage'),
   'access-project': () => import('./AccessProjectPage'),
+  'everything-else': () => import('./EverythingElsePage'),
   admin: () => import('./AdminPage'),
   'admin-reports': () => import('./AdminReportsPage'),
   'club-night': () => import('./ClubNightPage'),
@@ -16,5 +17,6 @@ export const pageModules = {
   checkout: () => import('./CheckoutPage'),
   'order-lookup': () => import('./OrderLookupPage'),
   'payment-success': () => import('./PaymentSuccessPage'),
-  'payment-issue': () => import('./PaymentIssuePage')
+  'payment-issue': () => import('./PaymentIssuePage'),
+  subscription: () => import('./SubscriptionContinuationPage')
 };

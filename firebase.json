@@ -84,7 +84,7 @@
         ]
       },
       {
-        "source": "/{admin,api,order,my-details,check-ins,club-night,checkout,payment-success,payment-issue,_preview}{,/**}",
+        "source": "/{admin,api,order,my-details,check-ins,club-night,checkout,payment-success,payment-issue,subscription,_preview}{,/**}",
         "headers": [
           {
             "key": "X-Robots-Tag",
@@ -139,18 +139,34 @@
             "value": "no-referrer"
           }
         ]
+      },
+      {
+        "source": "/subscription",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-store"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          }
+        ]
       }
     ],
     "redirects": [
       { "source": "/home", "destination": "/", "type": 301 },
       { "source": "/activites", "destination": "/disciplines", "type": 301 },
       { "source": "/activities", "destination": "/disciplines", "type": 301 },
+      { "source": "/faq", "destination": "/everything-else#faq", "type": 301 },
+      { "source": "/history", "destination": "/everything-else#history", "type": 301 },
+      { "source": "/magazine", "destination": "/everything-else#magazine", "type": 301 },
       { "source": "/contact", "destination": "/contact-us", "type": 301 },
       { "source": "/club-night", "destination": "/check-ins", "type": 301 }
     ],
     "rewrites": [
       {
-        "source": "/{admin,my-details,check-ins,checkout,payment-success,payment-issue}{,/**}",
+        "source": "/{admin,my-details,check-ins,checkout,payment-success,payment-issue,subscription}{,/**}",
         "destination": "/index.html"
       },
       {

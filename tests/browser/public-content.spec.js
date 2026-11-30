@@ -19,7 +19,8 @@ test.beforeEach(async ({ page }) => {
       '/api/consent-wording': publishedWording,
       '/api/client-errors': { accepted: true },
       '/api/notices/mode': { live: true },
-      '/api/membership-names': { names: [], exists: false }
+      '/api/membership-names': { names: [], exists: false },
+      '/api/timetable': { days: [] }
     };
     return route.fulfill({ json: responses[path] || { tiers: [], rules: [] } });
   });
@@ -45,6 +46,98 @@ test('returning to a page loads published edits without a full reload', async ({
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   expect(requests).toBeGreaterThanOrEqual(2);
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
+});
+
+test('Everything Else is in the site menu and its tabs work with keyboard navigation', async ({ page }) => {
+  await page.goto('/everything-else');
+
+  await expect(page.getByRole('heading', { name: 'Everything Else', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.getByText('How do I try paddling with the club?', { exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Beginners page', exact: true })).toBeVisible();
+  await page.getByText('How does club night work?', { exact: true }).click();
+  await expect(page.getByRole('link', { name: 'weekly timetable', exact: true })).toHaveAttribute('href', '/disciplines');
+
+  const historyTab = page.getByRole('tab', { name: 'History', exact: true });
+  await historyTab.click();
+  await expect(page).toHaveURL(/\/everything-else#history$/);
+  await expect(page.getByRole('heading', { name: 'Club History', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Allan Sharples photo collection', exact: true }))
+    .toHaveAttribute('href', 'https://www.canoeingphotos.com/Photo-Collections/Allan-Sharples-Collection');
+
+  const magazineTab = page.getByRole('tab', { name: 'Kayak Magazine', exact: true });
+  await historyTab.press('ArrowRight');
+  await expect(magazineTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('link', { name: 'July (No. 1)', exact: true }))
+    .toHaveAttribute('href', 'https://canoeingresults.com/wp-content/uploads/2024/07/197407-Kayak-Magazine-Jul-74.pdf');
+  await magazineTab.press('Home');
+  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.getByRole('navigation', { name: 'Site menu' }).getByRole('link', { name: 'Everything Else', exact: true })).toBeVisible();
+
+  await page.goto('/faq');
+  await expect(page).toHaveURL(/\/everything-else#faq$/);
+  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.goto('/history');
+  await expect(page).toHaveURL(/\/everything-else#history$/);
+  await expect(page.getByRole('tab', { name: 'History', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.goto('/magazine');
+  await expect(page).toHaveURL(/\/everything-else#magazine$/);
+  await expect(page.getByRole('tab', { name: 'Kayak Magazine', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  await page.goto('/disciplines');
+  await expect(page.getByRole('heading', { name: 'Supported and adaptive paddling', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Contact the Supported Paddling coordinator', exact: true })).toHaveAttribute('href', '/contact-us#support');
+  await expect(page.getByRole('link', { name: 'Learn about the Access Project', exact: true })).toHaveAttribute('href', '/access-project');
+});
+
+test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
+  let releaseFull;
+  const fullReady = new Promise((resolve) => { releaseFull = resolve; });
+  const image = (width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width / 2}"><rect width="100%" height="100%" fill="blue"/></svg>`;
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: image(960) }));
+  await page.route('**/images/banner-full.webp', async (route) => {
+    await fullReady;
+    await route.fulfill({ contentType: 'image/svg+xml', body: image(2560) });
+  });
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg',
+    sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }],
+    placeholder: 'data:image/png;base64,AAAA'
+  } } }));
+  await page.goto('/');
+  const banner = page.locator('.PageBannerImage');
+  await expect(banner).toHaveJSProperty('naturalWidth', 960);
+  await expect(banner).not.toHaveClass(/ResponsiveImagePreview/);
+  releaseFull();
+  await expect(banner).toHaveJSProperty('naturalWidth', 2560);
+});
+
+test('a banner keeps its fallback if the full-resolution image cannot load', async ({ page }) => {
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480"/>'
+  }));
+  await page.route('**/images/banner-full.webp', (route) => route.abort());
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg', sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }]
+  } } }));
+  await page.goto('/');
+  await expect(page.locator('.PageBannerImage')).toHaveJSProperty('naturalWidth', 960);
+});
+
+test('offline readiness does not show a notice online, but an offline warning still appears', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    const worker = { postMessage: (_message, ports) => { window.offlineStatusChecked = true; ports[0].postMessage({ ready: true }); } };
+    Object.defineProperty(window.navigator, 'serviceWorker', { value: {
+      controller: worker, register: async () => ({ addEventListener() {} }), addEventListener() {}, removeEventListener() {}
+    } });
+  });
+  await page.goto('/about');
+  await expect.poll(() => page.evaluate(() => window.offlineStatusChecked)).toBe(true);
+  await expect(page.getByText('Public pages saved for offline reading.', { exact: false })).toHaveCount(0);
+  await context.setOffline(true);
+  await expect(page.getByText('You are offline.', { exact: false })).toBeVisible();
 });
 
 test('the shop offers only products loaded on this visit, and pauses buying while offline', async ({ page, context }) => {
@@ -89,7 +182,7 @@ test('basket billing details appear below the club-year selector at narrow and w
   const card = page.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' });
   const selector = card.getByRole('combobox', { name: 'Club year for GOLD SUBSCRIPTION' });
   const details = card.locator('.CartItemMeta');
-  await expect(details).toContainText('12 payments');
+  await expect(details).toContainText('£30.00 a month from 1 Mar 2027 until you cancel');
 
   for (const width of [390, 1200]) {
     await page.setViewportSize({ width, height: 800 });
