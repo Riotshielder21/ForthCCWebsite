@@ -10,10 +10,10 @@ const millis = (value) => {
 /**
  * Renewal emails for next club year can be sent by staff from 1 January. They are sent automatically twice: on 1 February
  * to anyone not yet emailed, and a reminder on 15 February to anyone who still has not renewed. This club year ends on
- * 1 March. Links work until the end of 31 March so late renewals still prefill the basket.
+ * 1 March. Links work until the end of 21 March so late renewals still prefill the basket.
  */
-/** Renewal links for a club year stop working at the end of 31 March, a month after the old year ends. */
-export const renewalLinkExpiresAt = (renewalYear) => londonMidnight(renewalYear, 3, 1);
+/** Renewal links expire at the start of 22 March, 21 days after the club year begins. */
+export const renewalLinkExpiresAt = (renewalYear) => londonMidnight(renewalYear, 2, 22);
 
 export const renewalWindow = (now = new Date()) => {
   const clubYear = clubYearOf(now);
