@@ -106,7 +106,7 @@ export default function EverythingElsePage() {
                 ))}
               </div>
             </>}
-            {selectedId === 'history' && <div className="EverythingElsePanel" data-tile-group="history">
+            {selectedId === 'history' && <div className="EverythingElsePanel ClubHistoryTimeline" data-tile-group="history">
               <div className="main_tile" data-tile-id="history">
                 <h2 className="tile_heading_bold_1" data-content-field="historyTitle">{copy.historyTitle}</h2>
                 <p className="text_container AdminPreserveLines" data-content-field="historyBody">{copy.historyBody}</p>

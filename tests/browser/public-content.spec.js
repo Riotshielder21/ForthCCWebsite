@@ -247,6 +247,31 @@ test('Everything Else is in the site menu and its tabs work with keyboard naviga
   await expect(page.getByRole('link', { name: 'Learn about the Access Project', exact: true })).toHaveAttribute('href', '/access-project');
 });
 
+for (const width of [390, 1280]) {
+  test(`published History timeline presents readable source scans at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route('**/content/pages/everything-else.json', (route) => route.continue());
+    await page.goto('/history');
+    const history = page.getByRole('tabpanel', { name: 'History' });
+    const headings = history.getByRole('heading', { level: 3 });
+    await expect(headings.first()).toHaveText('A regatta before a club');
+    await expect(headings.last()).toHaveText('A place to learn on the Union Canal');
+    await expect(history.getByRole('link', { name: 'The Scotsman, 25 March 1873, p. 7' })).toHaveAttribute('href', /18730325&page=0007&article=110$/);
+    await expect(history.getByRole('link', { name: 'Forth newsletter, January 1974, printed p. 7' })).toHaveAttribute('href', /Jan-74\.pdf#page=9$/);
+    const scans = history.getByRole('img');
+    await expect(scans).toHaveCount(2);
+    for (const scan of await scans.all()) {
+      await scan.scrollIntoViewIfNeeded();
+      await expect.poll(() => scan.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+      const { displayed, original } = await scan.evaluate((img) => ({
+        displayed: img.clientWidth / img.clientHeight, original: img.naturalWidth / img.naturalHeight
+      }));
+      expect(displayed).toBeCloseTo(original, 1);
+    }
+    expect(await page.locator('html').evaluate((root) => root.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
 test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
   let releaseFull;
   const fullReady = new Promise((resolve) => { releaseFull = resolve; });
