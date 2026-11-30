@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash, createHmac } from 'node:crypto';
 import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
@@ -2561,7 +2561,9 @@ await test('renewal emails: one per contact address, a basket link, sent on 1 Fe
   assert.deepEqual(link.json.people.map((person) => [person.firstName, person.returning, person.junior, person.lineIds.length]).sort(), [['Ren', true, false, 2], ['Rio', true, true, 1]]);
   assert.deepEqual(link.json.people.map((person) => [person.firstName, person.prefill.disclaimer, person.prefill.photoConsent]).sort(), [['Ren', true, true], ['Rio', true, false]],
     'each person is offered their own answers, including a no to photos');
-  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(londonNoon(autumnYear + 1, 3, 2)) })).json.code, 'renewal_expired', 'expires after 31 March');
+  await db.collection('renewalInvites').doc(sha256(token)).update({ expiresAt: Timestamp.fromDate(new Date(`${autumnYear + 1}-04-01T00:00:00Z`)) });
+  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(londonNoon(autumnYear + 1, 2, 21)) })).status, 200, 'existing links work on 21 March');
+  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).json.code, 'renewal_expired', 'existing links expire at the start of 22 March');
   assert.equal((await call('GET', `/api/renewals/${'0'.repeat(64)}`)).status, 404);
 
   // The prefilled basket checks out as these returning members.
@@ -2691,6 +2693,10 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   assert.match(mail.body, /\(Vera Volunteer\): £96\.00 a year if Vera volunteers again, otherwise £288\.00 a year/, 'both prices until she signs up again');
   assert.match(mail.html, />Confirm volunteering for Vera</);
   const [, key, basket] = /\/subscription\?all=([a-f0-9]{64})&basket=([a-f0-9]{64})/.exec(mail.body);
+  await db.collection('renewalConfirmations').doc(sha256(key)).update({ expiresAt: Timestamp.fromDate(new Date(`${autumnYear + 1}-04-01T00:00:00Z`)) });
+  assert.equal((await call('GET', `/api/renewal-confirmation/${key}`, { headers: testNow(londonNoon(autumnYear + 1, 2, 21)) })).status, 200);
+  assert.equal((await call('GET', `/api/renewal-confirmation/${key}`, { headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).status, 404);
+  assert.equal((await call('POST', `/api/renewal-confirmation/${key}`, { body: {}, headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).status, 404);
   const shown = await call('GET', `/api/renewal-confirmation/${key}`, { headers: january });
   assert.equal(shown.status, 200, shown.text);
   assert.deepEqual([shown.json.volunteers, shown.json.subscriptions[0].status], [[{ name: 'Vera Volunteer', renewed: false }], 'unconfirmed'], 'opening the link changes nothing');

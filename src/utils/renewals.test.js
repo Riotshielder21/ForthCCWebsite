@@ -16,7 +16,7 @@ const january = new Date('2028-01-10T12:00:00Z');
 const end = clubYearDates(2027).end.getTime();
 const counter = () => { let next = 0; return () => `id${++next}`; };
 
-test('renewal window opens 1 January, is scheduled from 1 February and links last until 31 March', () => {
+test('renewal window opens 1 January, is scheduled from 1 February and links expire at the start of 22 March', () => {
   const window = renewalWindow(january);
   assert.equal(window.clubYear, 2027);
   assert.equal(window.renewalYear, 2028);
@@ -24,7 +24,7 @@ test('renewal window opens 1 January, is scheduled from 1 February and links las
   assert.equal(window.scheduledFrom.toISOString(), '2028-02-01T00:00:00.000Z');
   assert.equal(window.reminderFrom.toISOString(), '2028-02-15T00:00:00.000Z');
   assert.equal(window.closes.toISOString(), '2028-03-01T00:00:00.000Z');
-  assert.equal(window.expiresAt.toISOString(), '2028-03-31T23:00:00.000Z');
+  assert.equal(window.expiresAt.toISOString(), '2028-03-22T00:00:00.000Z');
 });
 
 test('only active website members whose cover ends this club year need renewing', () => {
@@ -103,7 +103,7 @@ test('renewal email lists the basket, the link and the expiry date', () => {
   assert.equal(email.subject, 'Renew your Forth Canoe Club membership for 2028/29');
   assert.match(email.body, /Renew Ann Lee: the link fills your basket with:/);
   assert.match(email.body, /- Adult membership \(Ann\)\n- Locker <rental> \(Ann\)/);
-  assert.match(email.body, /works until 31 March 2028/);
+  assert.match(email.body, /works until 21 March 2028/);
   assert.match(email.html, /Locker &lt;rental&gt;/);
   assert.match(email.html, /href="https:\/\/example.test\/membership\?renew=abc"/);
   assert.match(renewalEmail({ renewalYear: 2028, reminder: true, basket: { ...basket, catalog: [], link: 'x', expiresAt: renewalWindow(january).expiresAt } }).subject, /^Reminder: renew your/);

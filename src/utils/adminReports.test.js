@@ -21,6 +21,8 @@ test('membership status is one of No, Active, Awaiting renewal, Expired or Revok
   assert.equal(membershipStatus({ ...invited, validUntil: '2027-02-28T23:59:59Z', renewalInviteSentFor: [2027] }, new Date('2027-02-10T12:00:00Z')), 'Active',
     'a renewal email does not change an Active membership');
   assert.equal(membershipStatus(invited, new Date('2026-03-10T12:00:00Z')), 'Awaiting renewal', 'cover ended but the renewal link is live');
+  assert.equal(membershipStatus(invited, new Date('2026-03-21T23:59:59Z')), 'Awaiting renewal');
+  assert.equal(membershipStatus(invited, new Date('2026-03-22T00:00:00Z')), 'Expired');
   assert.equal(membershipStatus(invited, new Date('2026-04-02T12:00:00Z')), 'Expired', 'the renewal link has expired');
   assert.equal(membershipStatus({ ...invited, renewalInviteSentFor: [] }, new Date('2026-03-10T12:00:00Z')), 'Expired');
   for (const status of ['Active', 'Active (no expiry)', 'Awaiting renewal', 'Expired', 'Revoked', 'No']) assert.ok(MEMBERSHIP_STATUSES.includes(status));
