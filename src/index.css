@@ -1879,6 +1879,9 @@
 .EverythingElseFaqItem > summary { cursor: pointer; list-style-position: outside; }
 .EverythingElseFaqItem > summary:focus-visible { outline: 3px solid var(--fcc-color-accent); outline-offset: 3px; }
 .EverythingElsePanel .main_tile { height: auto; min-height: 0; }
+.ClubHistoryTimeline { display: grid; gap: 1rem; }
+.ClubHistoryTimeline .text_container { max-width: 76ch; }
+.ClubHistoryTimeline .main_tile_image { align-self: flex-start; width: auto; max-width: 100%; max-height: 30rem; aspect-ratio: auto; }
 .EverythingElseIssues a { white-space: nowrap; }
 .EverythingElseActions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .NoticePanel { position: relative; min-height: 28rem; padding: 2rem 2.25rem 2.5rem; background: var(--fcc-color-surface);
