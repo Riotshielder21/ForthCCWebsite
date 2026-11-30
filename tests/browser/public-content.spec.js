@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { PRODUCTS } from '../../src/constants/products.js';
+import { PRODUCTS } from '../fixtures/products.js';
 import { DEFAULT_CONSENT_WORDING } from '../../src/utils/consentWordingStore.js';
 
 const publishedWording = Object.fromEntries(Object.entries(DEFAULT_CONSENT_WORDING).map(([key, statement]) => [
@@ -180,6 +180,32 @@ test('the shop offers only products loaded on this visit, and pauses buying whil
   await expect(checkout).toBeDisabled();
   await context.setOffline(false);
   await expect(checkout).toBeEnabled();
+});
+
+test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
+  await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
+    email: 'alex@example.test', renewalYear: 2027, billingMode: 'monthly',
+    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' }],
+    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold'] }]
+  } }));
+  await page.goto('/membership?renew=example');
+  const card = page.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' });
+  const selector = card.getByRole('combobox', { name: 'Club year for GOLD SUBSCRIPTION' });
+  const details = card.locator('.CartItemMeta');
+  await expect(details).toContainText('£30.00 a month from 1 Mar 2027 until you cancel');
+
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const mode of ['Monthly', 'Club Year / Annual']) {
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      const selectBox = await selector.boundingBox();
+      const detailsBox = await details.boundingBox();
+      const cardBox = await card.boundingBox();
+      expect(detailsBox.y).toBeGreaterThanOrEqual(selectBox.y + selectBox.height);
+      expect(detailsBox.x + detailsBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    }
+  }
 });
 
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {

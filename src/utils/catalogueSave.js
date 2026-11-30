@@ -1,4 +1,17 @@
 import { cleanRosterViewers } from './eventRoster.js';
+import { isLockedProduct } from './tripDiscount.js';
+
+const COPY_FIELDS = ['name', 'category', 'basePrice', 'description', 'type', 'pricingMode', 'allowMonthly',
+  'hasAnnualDiscount', 'allowsAnnualStacking', 'membershipRule', 'voucherScope', 'imageUrl', 'imageSources', 'imagePlaceholder', 'capacity', 'variants',
+  'eventSchedule', 'leaderName', 'leaderEmail', 'closeDate'];
+
+export const copyCatalogueItem = (product, id, sortOrder, tripDiscounts) => {
+  if (!product || product.category === 'MEMBERSHIP' || isLockedProduct(product.id, tripDiscounts)) {
+    throw new Error('Memberships and protected products cannot be copied.');
+  }
+  const fields = Object.fromEntries(COPY_FIELDS.filter((field) => Object.hasOwn(product, field)).map((field) => [field, product[field]]));
+  return { ...structuredClone(fields), id, name: `Copy of ${product.name}`, sortOrder };
+};
 
 /** Product data and private viewer access use separate stores; report a partial save explicitly. */
 export const saveCatalogueItem = async (product, viewerText, { saveProduct, saveViewers }) => {

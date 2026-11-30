@@ -72,9 +72,8 @@ export const nextYearPriceInput = (product, now = new Date()) =>
 export const nextYearPriceFields = (input, now = new Date()) => String(input ?? '').trim() === ''
   ? { nextYearPrice: null, nextYearPriceFrom: null } : { nextYearPrice: Number(input), nextYearPriceFrom: clubYearOf(now) + 1 };
 
-// Only products saved in the database are on sale: a starter product in src/constants/products.js is not, until it
-// has a record. Inactive products leave the shop. Sorted by `sortOrder`. Trip discount products cannot be made
-// inactive (firestore.rules). Prices are those in force at `now` (see yearPrices).
+// Only products saved in the database are on sale. Inactive products leave the shop. Sorted by `sortOrder`.
+// Trip discount products cannot be made inactive (firestore.rules). Prices are those in force at `now` (see yearPrices).
 export const resolveCatalogue = (saved, now = new Date()) => saved.filter((product) => product.active !== false)
   .map((product) => ({ ...normaliseProduct(product), ...yearPrices(product, now) })).sort((a, b) => a.sortOrder - b.sortOrder);
 

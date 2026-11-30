@@ -7,7 +7,7 @@ import { registerRenewalRoutes } from '../src/server/renewals.js';
 import { registerMemberCheckRoutes } from '../src/server/memberChecks.js';
 import { registerKeyAccessRoutes } from '../src/server/keyAccess.js';
 import { clubYearOf, clubYearDates } from '../src/utils/clubYear.js';
-import { PRODUCTS } from '../src/constants/products.js';
+import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { DEFAULT_VOLUNTEER_BENEFITS } from '../src/utils/volunteering.js';
 import { DEFAULT_VOLUNTEER_PAGE } from '../src/utils/volunteerPage.js';

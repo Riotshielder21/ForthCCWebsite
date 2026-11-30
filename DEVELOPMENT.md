@@ -118,10 +118,14 @@ Pages do not poll for edits while someone is reading them.
 Browser state and effects belong in [src/browser/](src/browser/), starting with catalogue refresh and consent wording.
 Keep that code out of server modules and keep shared rules free of React, storage and network side effects.
 The existing consent-client utility re-exports its browser implementation for compatibility while call sites migrate.
-The shop shows only products loaded from the database on this visit, never the starter list in
-[products.js](src/constants/products.js) or an earlier visit's copy. Buying is paused while offline or when the latest
-availability check failed, with a retry action. The starter list is only copied into an empty or incomplete catalogue,
-by **Add missing starter products** in admin, which never changes existing records. Consent refresh failures retain the
+The shop shows only products loaded from the database on this visit, never an earlier visit's copy.
+Buying is paused while offline or when the latest availability check failed, with a retry action. Products are
+created individually in the admin catalogue; an existing non-membership, unprotected product can also be copied into
+an unsaved draft with a new ID. Private attendee-list viewers are not copied.
+Boat hire, Blue and Gold are protected by code as well as any products protected by current trip-discount rules.
+At API startup missing core records are created from server definitions and inactive records are reactivated without
+changing their saved details. The admin catalogue warns about later missing or inactive core records and offers a
+restore action; verify prices after restoring. Consent refresh failures retain the
 displayed wording but show a retry action; a wording save whose follow-up refresh fails explicitly reports that the
 save succeeded and the displayed copy is stale.
 

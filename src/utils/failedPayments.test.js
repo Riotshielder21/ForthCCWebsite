@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { receiptEmailCopy, receiptEmailHtml } from './receipt.js';
 import { resolveClubYearChoice } from './clubYear.js';
-import { PRODUCTS } from '../constants/products.js';
+import { PRODUCTS } from '../../tests/fixtures/products.js';
 import { invoiceCoverage, invoiceFailureEmail, invoiceItemNames, invoicePeriodStart, subscriptionPaymentReceipt, orderFailureEmail, paidUpTo, restartBasket, retryBasket, splitLinkKey,
   subscriptionStoppedEmail, treasurerFailureEmail } from './failedPayments.js';
 

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ImagePlus, Loader2, LogOut, Save, Trash2, FileText, Upload } from 'lucide-react';
-import { addMissingStarterProducts, loadEventRosterViewers, removeProduct, reserveProductId, saveEventRosterViewers, saveProduct, uploadProductImage } from '../utils/content';
-import { saveCatalogueItem } from '../utils/catalogueSave';
+import { Copy, ImagePlus, Loader2, LogOut, Save, Trash2, FileText, Upload } from 'lucide-react';
+import { loadEventRosterViewers, removeProduct, reserveProductId, saveEventRosterViewers, saveProduct, uploadProductImage } from '../utils/content';
+import { copyCatalogueItem, saveCatalogueItem } from '../utils/catalogueSave';
 import { isLockedProduct, tripDiscountForProduct } from '../utils/tripDiscount';
-import { CATEGORIES, PRODUCTS } from '../constants/products';
+import { CATEGORIES } from '../constants/products';
+import { CORE_PRODUCT_IDS } from '../constants/coreProducts';
 import { usePageEditor } from '../utils/PageContentContext';
 import PagedAdminList from '../components/PagedAdminList';
 import EventRosterControl from '../components/EventRosterControl';
@@ -71,6 +72,40 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
   const [viewerLoadError, setViewerLoadError] = useState('');
   const [viewerLoadAttempt, setViewerLoadAttempt] = useState(0);
   const [fileInputKey, setFileInputKey] = useState(0);
+  const [coreProblems, setCoreProblems] = useState([]);
+  const [coreError, setCoreError] = useState('');
+  const [restoringCore, setRestoringCore] = useState(false);
+
+  useEffect(() => {
+    if (!adminUser) return undefined;
+    let current = true;
+    adminUser.getIdToken().then((token) => apiFetch(apiUrl('/api/admin/core-products'), {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store'
+    })).then(async (response) => {
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.problems)) throw new Error(result.error || 'Could not check protected products.');
+      if (current) { setCoreProblems(result.problems); setCoreError(''); }
+    }).catch((cause) => { if (current) setCoreError(cause.message); });
+    return () => { current = false; };
+  }, [adminUser, products]);
+
+  const restoreCore = async () => {
+    if (!window.confirm('Restore missing products at their default prices and reactivate inactive products at their saved prices? They will be visible in the shop.')) return;
+    setRestoringCore(true);
+    setCoreError('');
+    try {
+      const token = await adminUser.getIdToken();
+      const response = await apiFetch(apiUrl('/api/admin/core-products/restore'), { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.problems)) throw new Error(result.error || 'Could not restore protected products.');
+      setCoreProblems(result.problems);
+      setMessage('Protected products restored. Check their prices and details.');
+    } catch (cause) {
+      setCoreError(cause.message);
+    } finally {
+      setRestoringCore(false);
+    }
+  };
 
   useEffect(() => {
     if (!viewerProductId || !adminUser) return undefined;
@@ -143,6 +178,35 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
       resetImageInput();
     } catch (idError) {
       setError(idError.message);
+    } finally {
+      setReservingId(false);
+    }
+  };
+
+  const copyProduct = async () => {
+    const product = products.find((candidate) => candidate.id === selectedProduct);
+    if (!product || !tripDiscounts || product.category === 'MEMBERSHIP' || isLockedProduct(product.id, tripDiscounts)) return;
+    setError('');
+    setReservingId(true);
+    try {
+      const response = await apiFetch(apiUrl('/api/trip-discounts'), { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.rules) || result.rules.some((rule) => !Array.isArray(rule?.productIds))) {
+        throw new Error(result.error || 'Could not check whether this product is protected.');
+      }
+      if (isLockedProduct(product.id, result.rules)) throw new Error('This product is protected and cannot be copied.');
+      const id = await reserveProductId(await adminUser.getIdToken());
+      const copy = copyCatalogueItem(product, id, Math.max(0, ...products.map((item) => item.sortOrder)) + 10, result.rules);
+      setSelectedProduct(null);
+      setViewerProductId(null);
+      setViewerText('');
+      setViewersReady(true);
+      setViewerLoadError('');
+      setDraft({ ...EMPTY_PRODUCT, ...copy, eventSchedule: { ...EMPTY_PRODUCT.eventSchedule, ...copy.eventSchedule } });
+      setMessage('Copy created as an unsaved draft. Check its details before saving; attendee-list viewers are not copied.');
+      resetImageInput();
+    } catch (cause) {
+      setError(cause.message);
     } finally {
       setReservingId(false);
     }
@@ -232,15 +296,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
     }
   };
 
-  const handleAddStarterProducts = async () => {
-    if (!window.confirm('Add any starter product that is missing from the catalogue? Products already in the catalogue, including removed ones, are not changed.')) return;
-    try {
-      const added = await addMissingStarterProducts(PRODUCTS);
-      setMessage(added ? `Added ${added} starter ${added === 1 ? 'product' : 'products'}.` : 'Every starter product is already in the catalogue.');
-    } catch (seedError) {
-      setError(seedError.message);
-    }
-  };
+  const selectedSavedProduct = products.find((product) => product.id === selectedProduct);
 
   if (!authReady) return <p className="SectionHero" role="status">Restoring your session…</p>;
 
@@ -281,14 +337,20 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
         </div>
       </div>
       <div className="SectionBottom">
+        {coreError && <p className="StatusTextError" role="alert">{coreError}</p>}
+        {coreProblems.length > 0 && <div className="ReportDeleteWarning" role="alert">
+          <div><strong>Protected products need attention</strong>
+            <p>{coreProblems.map((item) => `${item.name} (${item.status})`).join(', ')}. Missing products return at default prices; inactive products return at their saved prices.</p>
+            <button type="button" className="EditorCommand" disabled={restoringCore} onClick={restoreCore}>{restoringCore ? 'Restoring…' : 'Restore protected products'}</button>
+          </div>
+        </div>}
         <div className="AdminLayout">
           <aside className="main_tile AdminProductList">
             <div className="AdminListHeader"><h3 className="tile_heading_bold_1">Catalogue ({products.length})</h3><button type="button" className="PrimaryActionButtonCompact" onClick={startNewProduct} disabled={reservingId || saving || uploading}>{reservingId ? 'Creating...' : 'New'}</button></div>
-            <button className="ContentLink AdminSeedButton" onClick={handleAddStarterProducts}>Add missing starter products</button>
             <div className="AdminProducts">
               <PagedAdminList items={products} label="catalogue items" renderItem={(product) => <button key={product.id} className={`AdminProduct ${selectedProduct === product.id ? 'is-selected' : ''}`} disabled={uploading || saving} onClick={() => editProduct(product)}><strong>{product.name}</strong><span>{product.category}</span></button>} />
             </div>
-            {!products.length && <p className="text_container">No products. Add a new item or add the starter products.</p>}
+            {!products.length && <p className="text_container">No products. Add a new item.</p>}
           </aside>
           <form className="main_tile AdminEditor" onSubmit={handleSave}>
             <div className="AdminSaveTrack">
@@ -300,8 +362,17 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                 {error && <p className="StatusText StatusTextError" role="alert">{error}</p>}
               </div>
             </div>
-            <div className="AdminListHeader"><h3 className="tile_heading_bold_1">{selectedProduct ? 'Edit product' : 'New product'}</h3>{selectedProduct && tripDiscounts && !isLockedProduct(selectedProduct, tripDiscounts) && <button type="button" className="CartRemoveButton" disabled={uploading || saving} onClick={handleDelete} aria-label="Remove product"><Trash2 className="IconMd" /></button>}</div>
-            {selectedProduct && tripDiscounts && isLockedProduct(selectedProduct, tripDiscounts) && <p className="text_container text_container_note">This product cannot be removed: holding it gives £{tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off single-day trips at checkout. To remove it, first take it out of Reports & records → Credits & discounts → Service trip discounts.</p>}
+            <div className="AdminListHeader"><h3 className="tile_heading_bold_1">{selectedProduct ? 'Edit product' : 'New product'}</h3>
+              {selectedProduct && tripDiscounts && !isLockedProduct(selectedProduct, tripDiscounts) && <>
+                {selectedSavedProduct && selectedSavedProduct.category !== 'MEMBERSHIP' && <button type="button" className="EditorCommand" disabled={uploading || saving || reservingId} onClick={copyProduct}><Copy className="IconMd" /> Copy saved product</button>}
+                <button type="button" className="CartRemoveButton" disabled={uploading || saving || reservingId} onClick={handleDelete} aria-label="Remove product"><Trash2 className="IconMd" /></button>
+              </>}
+            </div>
+            {selectedSavedProduct?.category === 'MEMBERSHIP' && <p className="text_container text_container_note">Membership products cannot be copied.</p>}
+            {selectedProduct && tripDiscounts && isLockedProduct(selectedProduct, tripDiscounts) && <p className="text_container text_container_note">
+              {CORE_PRODUCT_IDS.includes(selectedProduct) ? 'This core product cannot be removed or copied.'
+                : `This product cannot be removed or copied: holding it gives £${tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off single-day trips. Remove it from the trip-discount rules first.`}
+            </p>}
             {EDITABLE_FIELDS.map((field) => (
               <label className="FormLabel" key={field}>{field === 'basePrice' ? (draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price') : field}
                 {field === 'description' ? <textarea className="FormInput" rows="4" value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)} required /> : field === 'category' ? <select className="FormInput" value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)}>{CATEGORIES.filter((category) => category !== 'ALL').map((option) => <option key={option} value={option}>{option}</option>)}</select> : <input className="FormInput" type={field === 'basePrice' ? 'number' : 'text'} min={field === 'basePrice' ? '0' : undefined} step={field === 'basePrice' ? '0.01' : undefined} value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)} required />}
