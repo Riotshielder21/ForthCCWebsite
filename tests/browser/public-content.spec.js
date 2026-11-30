@@ -48,6 +48,17 @@ test('returning to a page loads published edits without a full reload', async ({
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
 });
 
+test('the Everything Else heading fits on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 800 });
+  await page.goto('/everything-else');
+  const heading = page.getByRole('heading', { name: 'Everything Else', exact: true });
+  await expect(heading).toBeVisible();
+  expect((await heading.boundingBox()).height).toBeLessThan(72);
+  expect(await heading.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    await heading.evaluate((element) => element.clientWidth)
+  );
+});
+
 test('Everything Else is in the site menu and its tabs work with keyboard navigation', async ({ page }) => {
   await page.goto('/everything-else');
 

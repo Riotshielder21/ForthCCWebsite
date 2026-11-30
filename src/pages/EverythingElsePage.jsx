@@ -64,7 +64,7 @@ export default function EverythingElsePage() {
       <div className="SectionHero">
         <div data-tile-group="hero">
           <div className="main_tile main_tile_grey" data-tile-id="hero">
-            <h1 className="page_heading_bold_1" data-content-field="title">{copy.title}</h1>
+            <h1 className="page_heading_bold_1 EverythingElseHeading" data-content-field="title">{copy.title}</h1>
             <p className="text_container text_container_intro" data-content-field="intro">{copy.intro}</p>
           </div>
         </div>
