@@ -27,6 +27,55 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/content/pages/*.json', (route) => route.fulfill({ json: {} }));
 });
 
+test('follows changes to the system colour scheme, including forms and the basket', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/my-details');
+  const shell = page.locator('.SiteShell');
+  const input = page.locator('.FormInput').first();
+  await expect(input).toBeVisible();
+  const lightBackground = await shell.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect(input).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(shell).toHaveCSS('background-color', 'rgb(12, 25, 38)');
+  await expect(input).toHaveCSS('background-color', 'rgb(27, 43, 60)');
+  await expect(input).toHaveCSS('color', 'rgb(226, 237, 248)');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await page.getByRole('button', { name: /basket/i }).first().click();
+  await expect(page.locator('.CartPanel')).toHaveCSS('background-color', 'rgb(27, 43, 60)');
+  await expect(page.locator('.CartTitle')).toHaveCSS('color', 'rgb(226, 237, 248)');
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(shell).toHaveCSS('background-color', lightBackground);
+  await expect(page.locator('.CartPanel')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('dark mode keeps shop and page content readable', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/membership');
+  const card = page.locator('.shop_product_tile').first();
+  await expect(card).toBeVisible();
+  const contrast = await card.evaluate((element) => {
+    const luminance = (color) => {
+      const channels = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
+        const channel = Number(value) / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    };
+    const background = luminance(getComputedStyle(element).backgroundColor);
+    return ['.product_heading_bold', '.shop_product_description'].map((selector) => {
+      const foreground = luminance(getComputedStyle(element.querySelector(selector)).color);
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    });
+  });
+  expect(contrast[0]).toBeGreaterThanOrEqual(4.5);
+  expect(contrast[1]).toBeGreaterThanOrEqual(4.5);
+  await page.goto('/everything-else');
+  await expect(page.getByRole('heading', { name: 'Everything Else', exact: true })).toHaveCSS('color', 'rgb(226, 237, 248)');
+  await expect(page.locator('.EverythingElseFaqItem').first()).toHaveCSS('background-color', 'rgb(27, 43, 60)');
+});
+
 test('returning to a page loads published edits without a full reload', async ({ page }) => {
   let title = 'Original published heading';
   let requests = 0;

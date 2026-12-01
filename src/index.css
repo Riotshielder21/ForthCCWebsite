@@ -2092,3 +2092,87 @@
 .CartItemQuantity { min-width: 1.5rem; text-align: center; font-weight: 800; font-size: 0.9rem; color: var(--fcc-color-ink); }
 .CartClearButton { display: block; margin-left: auto; padding: 0.25rem 0.5rem; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #475569; }
 .CartClearButton:hover { color: #dc2626; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --fcc-color-ink: #e2edf8;
+    --fcc-color-ink-strong: #d3e6f7;
+    --fcc-color-accent: #38bdf8;
+    --fcc-color-accent-soft: #163d56;
+    --fcc-color-surface: #1b2b3c;
+    --fcc-color-surface-subtle: #122231;
+    --fcc-color-border: #41576a;
+    --fcc-color-copy: #c1cfdb;
+    --fcc-color-success: #6ee7b7;
+    --fcc-color-success-soft: #123d36;
+    --fcc-color-danger: #fca5a5;
+  }
+
+  body, .SiteShell { background: #0c1926; color: var(--fcc-color-ink); }
+
+  .SiteHeader, .MobileMenu, .FooterBar, .SkipLink, .CategoryButtonActive,
+  .PrimaryActionButton, .PrimaryActionButtonCompact, .CheckoutButton,
+  .MissionNumber, .ReceiptBackButton, .ToastInner, .AdminSignOut,
+  .FormSubmitButton, .WelcomeEditorToolbar .EditorIconButton.is-active {
+    background: #002147;
+  }
+  .WelcomeEditorToolbar .EditorIconButton.is-active { border-color: #002147; }
+  .TopNavButtonActive, .ProfileToggleButtonActive, .CartToggleBadge {
+    color: #002147;
+  }
+  .HomeQuickNav .TopNavButtonIdle { background: var(--fcc-color-surface); border-color: var(--fcc-color-border); }
+  .HomeQuickNav .TopNavButtonIdle:hover { background: var(--fcc-color-accent-soft); }
+  .HomeQuickNav .TopNavButtonActive { color: #002147; }
+
+  .main_tile, .shop_product_tile, .CategoryBar, .CartPanel, .BillingToggleButtonActive,
+  .DropdownPanel, .ReceiptCard, .FormContainer, .FormInput, .PageEditorToolbar,
+  .EditorCommand, .EditorIconButton, .tile_add_button, .tile_type_menu button,
+  .ReportsSearch input, .ReportsFilters select, .CheckinsCard, .ReportsDialog,
+  .VolunteerConfigPanel, .NeedsAttentionItem, .CheckoutSection, .CheckoutPerson,
+  .AnalyticsConsent, .AdminSaveCorner .StatusText {
+    background: var(--fcc-color-surface);
+    border-color: var(--fcc-color-border);
+  }
+  .EditorPublish { background: #087c56; border-color: #087c56; color: #fff; }
+  .CheckinsTabs > button[aria-pressed="true"], .CheckinsSessions > button[aria-pressed="true"] {
+    background: #032346; color: #fff;
+  }
+  .sponsor_subtile, .main_tile_white > .sponsor_subtile,
+  .main_tile_grey_override > .sponsor_subtile { background: #fff; border-color: var(--fcc-color-border); }
+  .sponsor_name { color: #002147; }
+  .main_tile_grey, .main_tile_grey_override > .main_tile { background: var(--fcc-color-surface-subtle); }
+  .BillingToggle, .CartItemCard, .PurchaseReceiptPerson, .ReceiptDivider,
+  .ReceiptLineItem, .ReceiptTotals { border-color: var(--fcc-color-border); }
+  .CategoryButtonIdle, .FormInput, .ReportsSearch input, .ReportsFilters select { color: var(--fcc-color-ink); }
+  .CategoryButtonIdle:hover { color: #fff; }
+  .FormInput::placeholder { color: #a9bac9; }
+  .DropdownItemActive, .DropdownItemIdle:hover, .AdminProduct:hover, .AdminProduct.is-selected,
+  .IconActionButton:hover, .IconActionButtonActive, .CartCloseButton:hover, .NoticeTab:hover,
+  .text_inline_editor:focus, .ContentLinkForm, .tile_editor_settings, .tile_image_placeholder,
+  .PageBannerSettings, .VolunteerConfigBar {
+    background: var(--fcc-color-accent-soft);
+  }
+  .IconActionButtonActive, .tile_image_placeholder { color: #bae6fd; }
+  .shop_product_badge, .tile_eyebrow, .CartItemMeta, .KitHireMonthlyLabel, .PolicyTickView > summary,
+  .NoticeDocument a, .WelcomeEditorContent a, .NoticeAgreementList a, .AnalyticsConsent a,
+  .tile_add_button { color: #7dd3fc; }
+  .shop_product_meta, .ReportNotice, .CheckinsFacts dt, .NeedsAttentionMeta,
+  .CartRemoveButton, .CartClearButton { color: var(--fcc-color-copy); }
+  .NoticeDocument { color: #d3e1ec; }
+  .InfoBox, .QuantityControl { background: var(--fcc-color-accent-soft); color: #bae6fd; }
+  .CartVoucherCard, .ReceiptVoucherCard, .AlertSuccess {
+    background: var(--fcc-color-success-soft); border-color: #347b69; color: #a7f3d0;
+  }
+  .CartVoucherCode, .ReceiptVoucherCode, .ReceiptVoucherLabel,
+  .ReceiptSavingLabel, .ReceiptSavingValue, .ReviewDiscount { color: #6ee7b7; }
+  .AlertError { background: #4a222b; border-color: #99505b; color: #fecaca; }
+  .EditorError, .TileRemove { color: #fca5a5; }
+  .AdminAuthWarning, .ReportWarning, .ReportDeleteWarning, .NeedsAttention {
+    background: #4a321d; color: #fed7aa;
+  }
+  .ReportsTable th, .ReportsTable th.ReportsActionsCell { background: #263d50; }
+  .ReportsTable tbody tr:nth-child(even), .ReportsTable tbody tr:nth-child(even) .ReportsActionsCell,
+  .DiscountCodesTable .DiscountCodeActionCell { background: var(--fcc-color-surface); }
+  .ReportsTable .ReportsActionsCell { background: var(--fcc-color-surface-subtle); }
+}
