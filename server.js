@@ -33,7 +33,7 @@ import { buildReceiptSummary, buildLinkedReceipt, receiptEmailCopy, receiptEmail
 import { loadReceiptImage, receiptAttachments, receiptPdf } from './src/server/receiptAttachments.js';
 import { assertLocalFirebase } from './src/utils/localFirebase.js';
 import { loadStripeSubscribers, importStripeSubscribers, nextClubYearEnd, cancelStripeSubscription } from './src/utils/stripeReports.js';
-import { resolveCatalogue, validateEventSchedule } from './src/utils/catalogue.js';
+import { resolveAllProducts, resolveCatalogue, validateEventSchedule } from './src/utils/catalogue.js';
 import { productLimits, remainingStock, isSoldOut, wantedQuantities, stockProblem, withHold, itemLabel, isMerchandise } from './src/utils/inventory.js';
 import { deletionAuditEntry } from './src/utils/privacy.js';
 import { CURRENT_MEMBERSHIP_VERSION, CURRENT_ORDER_VERSION } from './src/utils/schema.js';
@@ -206,7 +206,7 @@ const adjustVolunteerSubscriptions = async (membershipId, now = new Date()) => {
   const snapshot = await adminDb.collection('subscriptions').where('membershipIds', 'array-contains', membershipId).limit(20).get();
   if (snapshot.empty) return [];
   const [tiers, catalogue] = await Promise.all([loadVolunteerBenefits(),
-    resolveCatalogue((await adminDb.collection('products').get()).docs.map((document) => ({ ...document.data(), id: document.id })), now)]);
+    resolveAllProducts((await adminDb.collection('products').get()).docs.map((document) => ({ ...document.data(), id: document.id })), now)]);
   const results = [];
   for (const document of snapshot.docs.filter((entry) => entry.data().status === 'active')) {
     const items = (document.data().items || []).filter((item) => item.membershipIds?.includes(membershipId));
@@ -234,6 +234,7 @@ const adjustVolunteerSubscriptions = async (membershipId, now = new Date()) => {
 };
 
 const shopCatalogue = async (now = new Date()) => resolveCatalogue((await adminDb.collection('products').get()).docs.map((document) => ({ ...document.data(), id: document.id })), now);
+const allProducts = async (now = new Date()) => resolveAllProducts((await adminDb.collection('products').get()).docs.map((document) => ({ ...document.data(), id: document.id })), now);
 
 /**
  * Subscriptions carry on at each new club year's prices (see renewalPrice): the shop price, or the volunteer price for
@@ -250,7 +251,7 @@ const repriceSubscription = async (reference, now = new Date(), context = null) 
   const due = activeSubscriptionItems(record).filter((item) => !item.cancelScheduledAt && (Number(item.clubYear) || 0) < year
     && (checkAll || (Number(item.priceYear ?? item.clubYear) || 0) < year));
   if (!due.length) return [];
-  const { tiers, catalogue } = context || { tiers: await loadVolunteerBenefits(), catalogue: await shopCatalogue(now) };
+  const { tiers, catalogue } = context || { tiers: await loadVolunteerBenefits(), catalogue: await allProducts(now) };
   const ids = [...new Set(due.flatMap((item) => item.membershipIds || []))];
   const members = new Map(ids.length ? (await adminDb.getAll(...ids.map((id) => adminDb.collection('memberships').doc(id))))
     .filter((member) => member.exists).map((member) => [member.id, member.data()]) : []);
@@ -288,7 +289,7 @@ const repriceSubscription = async (reference, now = new Date(), context = null) 
 /** Runs repriceSubscription for every live subscription (from the renewal job); a failure is flagged in Needs attention. */
 const repriceSubscriptions = async (now = new Date()) => {
   if (!adminDb) return { changed: 0, failures: 0 };
-  const context = { tiers: await loadVolunteerBenefits(), catalogue: await shopCatalogue(now) };
+  const context = { tiers: await loadVolunteerBenefits(), catalogue: await allProducts(now) };
   let changed = 0;
   let failures = 0;
   for (const document of (await adminDb.collection('subscriptions').where('status', '==', 'active').get()).docs) {
@@ -1928,7 +1929,7 @@ app.delete('/api/admin/records/:kind/:id', rateLimit(20, 60 * 1000), async (req,
 
 registerGdprRoutes(app, { requireAdmin, db: () => adminDb, stripeReportRequest, localFirebase, normalizeEmail, isValidEmail,
   sendEmail: (message) => sendEmail(message),
-  loadCatalogue: shopCatalogue,
+  loadCatalogue: allProducts,
   stopSubscriptionItems: async (subscriptionId, items, admin, stripeAdminRequest, reason) => {
     const reference = adminDb.collection('subscriptions').doc(subscriptionId);
     const record = (await reference.get()).data();
@@ -1948,7 +1949,7 @@ registerLifetimeMembershipRoutes(app, { requireAdmin, db: () => adminDb });
 const { settleVolunteersFor, loadVolunteerBenefits, volunteerRenewalContent, sendVolunteerRenewals, renewVolunteering } = registerVolunteerRoutes(app, {
   requireAdmin, db: () => adminDb, sheets: () => sheets, toMembershipRecord, settleKeyAccess, sendEmail: (message) => sendEmail(message), requestNow,
   adjustVolunteerSubscriptions: (membershipId, now) => adjustVolunteerSubscriptions(membershipId, now),
-  loadCatalogue: shopCatalogue });
+  loadCatalogue: allProducts });
 registerContactRoutes(app, { sendEmail: (message) => sendEmail(message) });
 registerBoathouseRoutes(app, { requireAdmin, db: () => adminDb, onCodeChanged: notifyKeyAccess });
 const emailCodes = registerEmailCodeRoutes(app, { db: () => adminDb, sendEmail: (message) => sendEmail(message) });
@@ -1958,7 +1959,7 @@ const { sendDueRosters, canViewEventRosters } = registerEventRosterRoutes(app, {
   emailCodes, requestNow,
   loadCatalogue: shopCatalogue });
 registerClubNightRoutes(app, { requireAdmin, db: () => adminDb, emailCodes, requestNow, live: () => isLive(), canViewEventRosters,
-  loadCatalogue: shopCatalogue });
+  loadCatalogue: allProducts });
 registerAttentionRoutes(app, { requireAdmin, db: () => adminDb, retry: attentionRetry });
 registerItemActionRoutes(app, { requireAdmin, db: () => adminDb, stripeRequest,
   stopMonthlyItem: async (orderRef, item, admin, reason, action = 'revoke-item') => {
@@ -1975,9 +1976,9 @@ const { loadReceiptPersonFields, receiptPeopleWithRecords } = registerReceiptEma
 const { sendDueWelcomeEmails } = registerWelcomeEmailRoutes(app, { requireAdmin, db: () => adminDb, sendEmail: (...args) => sendEmail(...args), attention });
 registerTimetableRoutes(app, { requireAdmin, db: () => adminDb });
 const { loadTripDiscounts } = registerTripDiscountRoutes(app, { requireAdmin, db: () => adminDb,
-  loadCatalogue: shopCatalogue });
+  loadCatalogue: allProducts });
 const subscriptionContinuations = registerContinuationRoutes(app, { db: () => adminDb, stripeRequest: (...args) => stripeRequest(...args),
-  sendEmail: (...args) => sendEmail(...args), requestNow: (req) => requestNow(req), contact: TREASURER_REPLY_TO, loadCatalogue: shopCatalogue, loadVolunteerBenefits,
+  sendEmail: (...args) => sendEmail(...args), requestNow: (req) => requestNow(req), contact: TREASURER_REPLY_TO, loadCatalogue: allProducts, loadVolunteerBenefits,
   siteUrl: () => (process.env.PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/+$/, '') });
 registerRenewalRoutes(app, { requireAdmin, db: () => adminDb, sendEmail: (...args) => sendEmail(...args), requestNow: (req) => requestNow(req),
   volunteerRenewalContent, sendVolunteerRenewals, live: () => isLive(), continuations: subscriptionContinuations, contact: TREASURER_REPLY_TO,

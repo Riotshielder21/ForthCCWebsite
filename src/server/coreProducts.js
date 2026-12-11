@@ -24,8 +24,7 @@ export async function coreProductProblems(db) {
   const refs = CORE_PRODUCT_IDS.map((id) => db.collection('products').doc(id));
   const documents = await db.getAll(...refs);
   return documents.flatMap((document) => !document.exists
-    ? [{ id: document.id, name: definitions[document.id].name, status: 'missing' }]
-    : document.data().active === false ? [{ id: document.id, name: document.data().name || definitions[document.id].name, status: 'inactive' }] : []);
+    ? [{ id: document.id, name: definitions[document.id].name, status: 'missing' }] : []);
 }
 
 export async function restoreCoreProducts(db) {
@@ -37,9 +36,6 @@ export async function restoreCoreProducts(db) {
       if (!document.exists) {
         transaction.create(document.ref, { ...definitions[document.id], updatedAt: FieldValue.serverTimestamp() });
         restored.push({ id: document.id, status: 'created' });
-      } else if (document.data().active === false) {
-        transaction.update(document.ref, { active: true, updatedAt: FieldValue.serverTimestamp() });
-        restored.push({ id: document.id, status: 'reactivated' });
       }
     }
     return restored;

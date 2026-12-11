@@ -1520,8 +1520,13 @@ await test('single-day trips are £10 off with annual boat hire and £10 off wit
     'boat hire in the same basket discounts the single-day trip only');
   assert.deepEqual(first[0].tripDiscountReasons, ['annual boat hire']);
 
-  const held = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
-  assert.equal(held[0].pricePence, 2500, 'boat hire bought earlier this club year still counts');
+  await db.collection('products').doc('boat-hire').update({ active: false });
+  try {
+    const held = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
+    assert.equal(held[0].pricePence, 2500, 'boat hire bought earlier still counts when it is no longer on sale');
+  } finally {
+    await db.collection('products').doc('boat-hire').update({ active: true });
+  }
   await buy(tripper, basket(['blue-sub'], [], returning));
   const both = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
   assert.equal(both[0].pricePence, 1500);
@@ -2728,16 +2733,20 @@ await test('next club year\'s price is quoted and charged for next year, this ye
     const order = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub'], [adultDetails({ firstName: 'Nia', lastName: 'Next', email: payer })]), 'this'),
       { billingMode: 'monthly' }, autumn));
     const [subscriptionId] = order.stripeSubscriptionIds;
+    await gold.update({ active: false });
     assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
     const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
-    assert.match(mail.body, /\(Nia Next\): £35\.00 a month\n/, 'the renewal email quotes next year\'s price');
+    assert.match(mail.body, /\(Nia Next\): £35\.00 a month\n/, 'the renewal email quotes next year\'s price even when the product is not on sale');
+    await gold.update({ active: true });
     assert.deepEqual([(await goldLine('Jan', 'this', january)).monthlyPence, (await goldLine('Neve', 'next', january)).monthlyPence], [3000, 3500],
       'in January this year\'s price still applies to this year, and next year\'s to next year');
+    await gold.update({ active: false });
     assert.equal((await call('POST', '/api/jobs/renewals', { body: {}, headers: { Authorization: `Bearer ${process.env.RENEWAL_JOB_TOKEN}`, ...testNow(londonNoon(autumnYear + 1, 1, 15)) } })).status, 200);
-    assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].monthlyAmount, 35, 'charged from 1 March');
+    assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].monthlyAmount, 35, 'existing subscriptions are repriced even when the product is not on sale');
+    await gold.update({ active: true });
     assert.equal((await goldLine('Mae', 'this', testNow(londonNoon(autumnYear + 1, 2, 10)))).monthlyPence, 3500, 'from 1 March it is the price');
   } finally {
-    await gold.update({ nextYearPrice: FieldValue.delete(), nextYearPriceFrom: FieldValue.delete() });
+    await gold.update({ active: true, nextYearPrice: FieldValue.delete(), nextYearPriceFrom: FieldValue.delete() });
   }
 });
 

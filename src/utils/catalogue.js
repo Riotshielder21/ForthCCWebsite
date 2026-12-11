@@ -72,10 +72,12 @@ export const nextYearPriceInput = (product, now = new Date()) =>
 export const nextYearPriceFields = (input, now = new Date()) => String(input ?? '').trim() === ''
   ? { nextYearPrice: null, nextYearPriceFrom: null } : { nextYearPrice: Number(input), nextYearPriceFrom: clubYearOf(now) + 1 };
 
-// Only products saved in the database are on sale. Inactive products leave the shop. Sorted by `sortOrder`.
-// Trip discount products cannot be made inactive (firestore.rules). Prices are those in force at `now` (see yearPrices).
-export const resolveCatalogue = (saved, now = new Date()) => saved.filter((product) => product.active !== false)
+// Prices are those in force at `now` (see yearPrices).
+export const resolveAllProducts = (saved, now = new Date()) => saved
   .map((product) => ({ ...normaliseProduct(product), ...yearPrices(product, now) })).sort((a, b) => a.sortOrder - b.sortOrder);
+
+// Only active products saved in the database are on sale.
+export const resolveCatalogue = (saved, now = new Date()) => resolveAllProducts(saved.filter((product) => product.active !== false), now);
 
 export const validateEventSchedule = (schedule) => {
   if (!schedule || !['single', 'consecutive', 'weekly'].includes(schedule.mode) || schedule.timeZone !== 'Europe/London') {

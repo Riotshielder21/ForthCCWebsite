@@ -47,7 +47,7 @@ export const registerTripDiscountRoutes = (app, { requireAdmin, db, loadCatalogu
       if (!db()) return res.status(503).json({ error: 'Settings storage is not configured.' });
       const { error, value } = validateTripDiscounts(req.body?.rules, await loadCatalogue());
       if (error) return res.status(400).json({ error });
-      // productIds is what firestore.rules reads to stop these products being removed from the shop.
+      // productIds is what firestore.rules reads to protect the underlying product records.
       const next = { rules: value, productIds: lockedProductIds(value), updatedAt: Timestamp.now(), updatedBy: admin.email || admin.uid };
       await reference().set(next);
       res.set('Cache-Control', 'no-store');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, apiUrl } from '../utils/api.js';
 import { subscribeToProducts } from '../utils/content.js';
 
@@ -14,6 +14,7 @@ export function usePublicCatalogue(currentPage, basketOpen) {
   const [adminError, setAdminError] = useState('');
   const revision = useRef(0);
   const adminPage = currentPage === 'admin' || currentPage === 'admin-reports';
+  const visibleProducts = useMemo(() => adminPage ? products : products.filter((product) => product.active !== false), [adminPage, products]);
 
   const refreshAvailability = useCallback(async () => {
     const request = ++revision.current;
@@ -80,7 +81,7 @@ export function usePublicCatalogue(currentPage, basketOpen) {
   }, [adminPage]);
 
   return {
-    products,
+    products: visibleProducts,
     availability,
     catalogueLive,
     refreshAvailability,
