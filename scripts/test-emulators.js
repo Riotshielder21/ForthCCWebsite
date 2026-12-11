@@ -214,11 +214,13 @@ try {
     assert.equal(members.status, 200);
     assert.equal(members.result.records.find((record) => record.id === id).status, status);
   }
-  const remove = (acknowledgeStripe, reason = 'Test order') => request('/api/admin/records/orders/TEST-SUBSCRIPTION', {
-    method: 'DELETE', headers, body: JSON.stringify({ confirmId: 'TEST-SUBSCRIPTION', acknowledgeStripe, reason })
+  const remove = (confirmCancellation, reason = 'Test order') => request('/api/admin/records/orders/TEST-SUBSCRIPTION', {
+    method: 'DELETE', headers, body: JSON.stringify({ confirmId: 'TEST-SUBSCRIPTION', confirmDeletion: true, confirmCancellation, reason })
   });
   assert.equal((await remove(true, '')).status, 400, 'deleting a record needs a reason');
-  assert.equal((await remove(false)).status, 409);
+  assert.equal((await remove(false)).status, 400);
+  assert.equal((await remove(true)).status, 409, 'an unlinked subscription must be reconciled');
+  await db.collection('subscriptions').doc('sub_local_test').set({ orderRefs: ['TEST-SUBSCRIPTION'], status: 'cancelled', items: [] });
   assert.equal((await remove(true)).status, 200);
   assert.equal((await db.collection('orders').doc('TEST-SUBSCRIPTION').get()).exists, false);
   assert.equal((await db.collection('auditLog').where('recordId', '==', 'TEST-SUBSCRIPTION').get()).docs[0].data().reason, 'Test order');

@@ -25,7 +25,8 @@ import { applyTripDiscounts, currentPrivilegeIds, isTripEvent, lockedProductIds 
 import { eventShopState } from './src/utils/eventRoster.js';
 import { sanitizePerson, validateCheckout, personInputErrors, membershipPartsNeeded, peopleGrantedMembership, lineMembershipRule, grantsMembership, contactEmail, isMembership, resolvedKind, withFamilyContacts, normaliseName, matchMembership, ageOn } from './src/utils/checkout.js';
 import { membershipActivity, renewalConfirmationOpen, justgoUploadCanRetry } from './src/utils/membership.js';
-import { orderReport, membershipReport, subscriptionWarning } from './src/utils/adminReports.js';
+import { orderReport, membershipReport } from './src/utils/adminReports.js';
+import { deleteReportRecord } from './src/server/recordDeletion.js';
 import { readJustgoSync } from './src/server/justgoSync.js';
 import { buildRawEmail } from './src/utils/mail.js';
 import { emailReplyTo, isVolunteerEmail, TREASURER_REPLY_TO } from './src/utils/emailReplyTo.js';
@@ -35,7 +36,6 @@ import { assertLocalFirebase } from './src/utils/localFirebase.js';
 import { loadStripeSubscribers, importStripeSubscribers, nextClubYearEnd, cancelStripeSubscription } from './src/utils/stripeReports.js';
 import { resolveAllProducts, resolveCatalogue, validateEventSchedule } from './src/utils/catalogue.js';
 import { productLimits, remainingStock, isSoldOut, wantedQuantities, stockProblem, withHold, itemLabel, isMerchandise } from './src/utils/inventory.js';
-import { deletionAuditEntry } from './src/utils/privacy.js';
 import { CURRENT_MEMBERSHIP_VERSION, CURRENT_ORDER_VERSION } from './src/utils/schema.js';
 import { toPence, toPounds, newOrderGroups, paymentFailureRecord, orderPersonReference } from './src/utils/orders.js';
 import { resolveOrderPeople } from './src/server/orderPeople.js';
@@ -1840,91 +1840,39 @@ app.post('/api/admin/subscribers/:id/cancel', rateLimit(10, 60 * 1000), async (r
   }
 });
 
-/**
- * Monthly items still being collected for an order or member, with the cancel action for each subscription.
- * Deleting the record would leave those debits running with nothing on the website to stop them.
- */
-const activeMonthlyPaymentsFor = async (kind, id) => {
-  const query = kind === 'orders' ? adminDb.collection('subscriptions').where('orderRefs', 'array-contains', id)
-    : adminDb.collection('subscriptions').where('membershipIds', 'array-contains', id);
-  const snapshot = await query.limit(50).get();
-  return snapshot.docs.filter((document) => document.data().status === 'active').flatMap((document) => {
-    const items = activeSubscriptionItems(document.data()).filter((item) => kind === 'orders'
-      ? (item.orderRef || document.data().orderRef) === id : (item.membershipIds || document.data().membershipIds || []).includes(id));
-    if (!items.length) return [];
-    const base = `/api/admin/subscriptions/${encodeURIComponent(document.id)}`;
-    return [{ id: document.id, email: document.data().email || '', itemNames: [...new Set(items.map((item) => item.name))],
-      names: [...new Set(items.flatMap((item) => item.names || []))],
-      cancelPaths: kind === 'orders' ? items.map((item) => `${base}/items/${encodeURIComponent(item.lineId)}/cancel`) : [`${base}/members/${encodeURIComponent(id)}/cancel`] }];
-  });
-};
-
-app.delete('/api/admin/records/:kind/:id', rateLimit(20, 60 * 1000), async (req, res) => {
+const deleteRecords = async (req, res, ids) => {
   const admin = await requireAdmin(req, res);
   if (!admin) return;
   res.set('Cache-Control', 'no-store');
   try {
     if (!adminDb) return res.status(503).json({ error: 'Record storage is not configured.' });
-    const collection = reportCollection(req.params.kind);
-    if (!collection || !req.params.id || req.params.id.includes('/') || req.params.id.length > 1500) {
-      return res.status(400).json({ error: 'Invalid report record.' });
-    }
-    if (req.body.confirmId !== req.params.id) return res.status(400).json({ error: 'Tick the box to confirm deleting this record.' });
+    if (!reportCollection(req.params.kind) || !Array.isArray(ids) || !ids.length || ids.length > 100 || new Set(ids).size !== ids.length
+      || ids.some((id) => typeof id !== 'string' || !id || id.includes('/') || id.length > 1500)) return res.status(400).json({ error: 'Choose up to 100 distinct valid records.' });
+    if (req.body.confirmDeletion !== true || req.body.confirmCancellation !== true) return res.status(400).json({ error: 'Confirm deletion and cancellation of future payments.' });
     const reason = requiredReason(req.body);
     if (!reason) return res.status(400).json({ error: REASON_REQUIRED });
-    const activeMonthly = await activeMonthlyPaymentsFor(req.params.kind, req.params.id);
-    let stoppedMonthly = [];
-    if (activeMonthly.length && req.params.kind === 'members') {
-      if (req.body.acknowledgeStripe !== true) {
-        return res.status(409).json({ requiresStripeAcknowledgement: true,
-          error: 'Check Stripe for any other subscription before deleting this record. Deleting website data does not stop payments.' });
-      }
-      // Stops this member's monthly items now, without a refund; others on the same subscription keep paying.
-      try {
-        for (const entry of activeMonthly) {
-          const reference = adminDb.collection('subscriptions').doc(entry.id);
-          const record = (await reference.get()).data();
-          const ending = record ? activeSubscriptionItems(record).filter((item) => (item.membershipIds || record.membershipIds || []).includes(req.params.id)) : [];
-          if (ending.length) await stopSubscriptionItems(reference, record, ending, admin, 'cancel-member', `Member record deleted: ${reason}`);
-        }
-      } catch (error) {
-        return res.status(502).json({ error: `Stripe did not stop the monthly payments, so the record was not deleted: ${error.message}` });
-      }
-      stoppedMonthly = activeMonthly;
-    } else if (activeMonthly.length) {
-      return res.status(409).json({ code: 'active_monthly_payments', activeMonthly,
-        error: 'This record still has monthly payments being collected. Cancel them first; deleting the record would not stop them.' });
-    }
     const auditSecret = process.env.AUDIT_LOOKUP_SECRET || (localFirebase ? 'local-audit-secret' : '');
     if (!auditSecret) return res.status(503).json({ error: 'Deletion audit is not configured. Set AUDIT_LOOKUP_SECRET.' });
-    const reference = collection.doc(req.params.id);
-    const result = await adminDb.runTransaction(async (transaction) => {
-      const document = await transaction.get(reference);
-      if (!document.exists) return { status: 404, error: 'Record not found.' };
-      const fields = document.data();
-      if (fields.itemActionPending) return { status: 409, error: 'An item action is unfinished. Use Resume unfinished action under Purchased item actions before deleting this order.' };
-      const orderPeople = req.params.kind === 'orders' ? (await resolveOrderPeople(adminDb, fields)).people : undefined;
-      let warning = subscriptionWarning(fields);
-      if (fields.email) {
-        const related = await transaction.get(adminDb.collection('orders').where('email', '==', normalizeEmail(fields.email)).limit(101));
-        warning ||= related.size > 100 || related.docs.some((order) => subscriptionWarning(order.data()));
-      } else if (req.params.kind === 'members') warning = true;
-      if (warning && req.body.acknowledgeStripe !== true) return { status: 409,
-        error: 'Check and cancel any active Stripe subscription before deleting this record. Deleting website data does not stop payments.',
-        requiresStripeAcknowledgement: true, stripeSubscriptionId: fields.stripeSubscriptionId || '' };
-      // Explicit record deletion also releases any remaining stock holds.
-      const stock = req.params.kind === 'orders' ? await readStock(transaction, limitedProductIds(fields.items || [])) : [];
-      stock.forEach((snapshot) => dropHold(transaction, snapshot, req.params.id));
-      transaction.delete(reference);
-      transaction.create(adminDb.collection('auditLog').doc(), auditEntry({ kind: 'deletion', action: 'delete-record', reason, actor: admin, at: Timestamp.now(),
-        ...deletionAuditEntry({ kind: req.params.kind, id: req.params.id, fields, orderPeople, secret: auditSecret, stripeAcknowledged: req.body.acknowledgeStripe === true }) }));
-      return { status: 200, success: true };
-    });
-    res.status(result.status).json({ ...result, ...(result.success ? { stoppedMonthly } : {}) });
+    const results = [];
+    for (const id of ids) {
+      try { results.push({ id, ...await deleteReportRecord({ db: adminDb, kind: req.params.kind, id, reason, admin, auditSecret,
+        stopSubscriptionItems, resolveOrderPeople, readStock, limitedProductIds, dropHold }) }); }
+      catch (error) {
+        console.error('Admin record deletion failed:', id, error.message);
+        results.push({ id, status: 502, error: 'Could not complete deletion. Payments may have stopped; check and retry.' });
+      }
+    }
+    if (ids.length === 1 && req.method === 'DELETE') return res.status(results[0].status).json(results[0]);
+    res.json({ results });
   } catch (error) {
     console.error('Admin deletion failed:', error.message);
     res.status(500).json({ error: 'Could not delete record.' });
   }
+};
+app.post('/api/admin/records/:kind/bulk-delete', rateLimit(20, 60 * 1000), (req, res) => deleteRecords(req, res, req.body?.ids));
+app.delete('/api/admin/records/:kind/:id', rateLimit(20, 60 * 1000), (req, res) => {
+  if (req.body?.confirmId !== req.params.id) return res.status(400).json({ error: 'Tick the box to confirm deleting this record.' });
+  return deleteRecords(req, res, [req.params.id]);
 });
 
 registerGdprRoutes(app, { requireAdmin, db: () => adminDb, stripeReportRequest, localFirebase, normalizeEmail, isValidEmail,

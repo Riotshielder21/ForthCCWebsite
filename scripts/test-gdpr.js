@@ -140,12 +140,28 @@ const make = async (suffix, { shared = false, historical = false } = {}) => {
 try {
   assert.equal((await call('preview', {}, false)).status, 401);
   const sole = await make('sole');
+  const missingConfirmation = await call('erase', { membershipId: sole.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  assert.equal(missingConfirmation.status, 400, 'erasure requires explicit payment cancellation confirmation');
+  assert.equal(subscriptions.get(sole.sub).status, 'active');
+  const sharedItem = await make('shared-item', { shared: true });
+  const sharedRef = db.doc(`subscriptions/${sharedItem.sub}`);
+  const sharedData = (await sharedRef.get()).data();
+  await sharedRef.update({ items: [{ ...sharedData.items[0], membershipIds: [sharedItem.id, sharedItem.other] }, sharedData.items[1]] });
+  const blockedShared = await call('erase', { membershipId: sharedItem.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
+  assert.equal(blockedShared.status, 409, 'shared items require reconciliation before erasure');
+  assert.equal(subscriptions.get(sharedItem.sub).status, 'active');
+  assert.equal((await db.doc(`memberships/${sharedItem.id}`).get()).exists, true);
+  const pending = await make('pending-setup');
+  await put(`orders/O_${pending.id}`, { membershipIds: [pending.id], subscriptionPlan: { status: 'pending' }, people: [] });
+  const blockedPending = await call('erase', { membershipId: pending.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
+  assert.equal(blockedPending.status, 409, 'unfinished subscription setup blocks erasure');
+  assert.equal(subscriptions.get(pending.sub).status, 'active');
   await put(`stripeSubscriptions/FCC-test-${sole.sub}`, { id: sole.sub, stripeMode: 'test', clubCustomerId: `FCC-test-${sole.customer}`, membershipIds: [sole.id, `M_${run}_kept`] });
   await put(`stripeCustomers/FCC-test-${sole.customer}`, { stripeCustomerId: sole.customer, stripeMode: 'test', membershipIds: [sole.id] });
-  const unexplained = await call('erase', { membershipId: sole.id, scope: 'person', confirm: 'ERASE' });
+  const unexplained = await call('erase', { membershipId: sole.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(unexplained.status, 400, 'erasure needs a reason');
   assert.equal(customers.get(sole.customer).deleted, undefined, 'nothing is erased without a reason');
-  const erased = await call('erase', { membershipId: sole.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const erased = await call('erase', { membershipId: sole.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(erased.status, 200, JSON.stringify(erased.data));
   assert.equal(subscriptions.get(sole.sub).status, 'canceled');
   assert.equal(customers.get(sole.customer).deleted, true);
@@ -173,7 +189,7 @@ try {
   assert.deepEqual(alert.data, {});
 
   const shared = await make('shared', { shared: true });
-  const partial = await call('erase', { membershipId: shared.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const partial = await call('erase', { membershipId: shared.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(partial.status, 200, JSON.stringify(partial.data));
   assert.equal(partial.data.subscriptionItemsStopped, 1);
   assert.equal(subscriptions.get(shared.sub).status, 'active');
@@ -188,13 +204,13 @@ try {
     'remaining household members can still receive normal emails');
 
   const old = await make('historical', { historical: true });
-  const historical = await call('erase', { membershipId: old.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const historical = await call('erase', { membershipId: old.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(historical.status, 200, JSON.stringify(historical.data));
   assert.equal((await db.doc(`subscriptions/${old.sub}`).get()).data().email, '', 'old subscriptions are found even without a member pointer');
 
   const retry = await make('retry');
   failCustomer = true;
-  const refused = await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const refused = await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(refused.status, 500);
   assert.match(refused.data.error, /member records were kept/);
   assert.equal((await db.doc(`memberships/${retry.id}`).get()).exists, true);
@@ -203,10 +219,10 @@ try {
     'a failed erasure does not reopen normal mail while awaiting retry');
   failCustomer = false;
   failDelete = true;
-  assert.equal((await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' })).status, 500);
+  assert.equal((await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' })).status, 500);
   assert.equal(customers.get(retry.customer).email, '', 'the failed deletion already cleared the search email');
   failDelete = false;
-  assert.equal((await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' })).status, 200);
+  assert.equal((await call('erase', { membershipId: retry.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' })).status, 200);
   assert.equal(customers.get(retry.customer).deleted, true);
   assert.ok(calls.some((entry) => entry.method === 'DELETE'));
   const justgo = await make('justgo');
@@ -214,18 +230,18 @@ try {
   await db.doc(`memberships/${justgo.id}`).update({ justgoMemberId: justgoId, justgoSyncStatus: 'synced' });
   justgoLinks.add(justgoId);
   rejectJustgoPreparation = true;
-  assert.equal((await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' })).status, 500);
+  assert.equal((await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' })).status, 500);
   assert.equal(subscriptions.get(justgo.sub).status, 'active', 'JustGo preparation fails before billing cancellation');
   assert.equal((await db.doc(`memberships/${justgo.id}`).get()).exists, true);
   rejectJustgoPreparation = false;
   failJustgo = true;
-  const unconfirmed = await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const unconfirmed = await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(unconfirmed.status, 500);
   assert.match(unconfirmed.data.error, /Check Stripe and JustGo/);
   assert.equal((await db.doc(`memberships/${justgo.id}`).get()).exists, true, 'unconfirmed unlink cannot erase local member');
   assert.equal(subscriptions.get(justgo.sub).status, 'canceled');
   failJustgo = false;
-  const confirmed = await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const confirmed = await call('erase', { membershipId: justgo.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.data));
   assert.equal(confirmed.data.justgoAlreadyUnlinked, 1);
   assert.equal(unlinkCalls, 1, 'retry checks current link state instead of removing twice');
@@ -235,10 +251,10 @@ try {
   await db.doc(`memberships/${normalJustgo.id}`).update({ justgoMemberId: justgoId });
   justgoLinks.add(justgoId);
   await put(`memberships/${normalJustgo.id}_duplicate`, { justgoMemberId: justgoId });
-  assert.equal((await call('erase', { membershipId: normalJustgo.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' })).status, 409);
+  assert.equal((await call('erase', { membershipId: normalJustgo.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' })).status, 409);
   assert.equal(subscriptions.get(normalJustgo.sub).status, 'active', 'a staying linked account cannot be removed');
   await db.doc(`memberships/${normalJustgo.id}_duplicate`).delete();
-  const complete = await call('erase', { membershipId: normalJustgo.id, scope: 'person', confirm: 'ERASE', reason: 'Requested by the member' });
+  const complete = await call('erase', { membershipId: normalJustgo.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });
   assert.equal(complete.status, 200, JSON.stringify(complete.data));
   assert.equal(complete.data.justgoUnlinked, 1);
   console.log('GDPR checks passed: cancellation, shared-item isolation, Stripe redaction/deletion, confirmed FCC-only JustGo unlinking, retained records on failure and safe retry.');
