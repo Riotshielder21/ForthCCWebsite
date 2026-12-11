@@ -109,6 +109,7 @@ export default function EverythingElsePage() {
             {selectedId === 'history' && <div className="EverythingElsePanel ClubHistoryTimeline" data-tile-group="history">
               <div className="main_tile" data-tile-id="history">
                 <h2 className="tile_heading_bold_1" data-content-field="historyTitle">{copy.historyTitle}</h2>
+                <p className="text_container SpaceT4">The Aberdour regatta of 1858 was {new Date().getFullYear() - 1858} years ago. The Forth Canoe Club name appears in records by 1873.</p>
                 <p className="text_container AdminPreserveLines" data-content-field="historyBody">{copy.historyBody}</p>
               </div>
             </div>}

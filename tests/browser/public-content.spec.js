@@ -224,7 +224,7 @@ test('Everything Else is in the site menu and its tabs work with keyboard naviga
   await historyTab.press('ArrowRight');
   await expect(magazineTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('link', { name: 'July (No. 1)', exact: true }))
-    .toHaveAttribute('href', 'https://canoeingresults.com/wp-content/uploads/2024/07/197407-Kayak-Magazine-Jul-74.pdf');
+    .toHaveAttribute('href', '/documents/history/197407-Kayak-Magazine-Jul-74.pdf');
   await magazineTab.press('Home');
   await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
 
@@ -273,6 +273,37 @@ for (const width of [390, 1280]) {
     expect(await page.locator('html').evaluate((root) => root.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+test('the 1858 regatta age uses the current year without changing published history copy', async ({ page }) => {
+  const historyBody = 'An independently edited account of the club.';
+  await page.route('**/content/pages/everything-else.json', (route) => route.fulfill({ json: { historyBody } }));
+  for (const [year, age] of [[2026, 168], [2030, 172]]) {
+    await page.clock.setFixedTime(new Date(`${year}-06-01T12:00:00Z`));
+    await page.goto('/history');
+    const history = page.getByRole('tabpanel', { name: 'History' });
+    await expect(history.getByText(`The Aberdour regatta of 1858 was ${age} years ago.`, { exact: false })).toBeVisible();
+    await expect(history.locator('[data-content-field="historyBody"]')).toHaveText(historyBody);
+  }
+});
+
+test('the locally hosted club issues are available from the history and magazine', async ({ page, request }) => {
+  await page.route('**/content/pages/everything-else.json', (route) => route.continue());
+  await page.goto('/history');
+  const history = page.getByRole('tabpanel', { name: 'History' });
+  const localLinks = await history.locator('a[href^="/documents/history/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+  expect(new Set(localLinks.map((href) => href.split('#')[0])).size).toBe(7);
+  for (const href of new Set(localLinks.map((link) => link.split('#')[0]))) {
+    const response = await request.get(href);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-type']).toContain('application/pdf');
+    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  }
+  await page.getByRole('tab', { name: 'Kayak Magazine' }).click();
+  await expect(page.getByRole('link', { name: 'July (No. 1)', exact: true }))
+    .toHaveAttribute('href', '/documents/history/197407-Kayak-Magazine-Jul-74.pdf');
+  await expect(page.getByRole('link', { name: 'July', exact: true }))
+    .toHaveAttribute('href', /canoeingresults\.com/);
+});
 
 test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
   let releaseFull;
