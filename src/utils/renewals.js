@@ -63,11 +63,13 @@ export const renewalBasket = (unordered, catalog, clubYear, makeId) => {
     items.push({ id: product.id, lineId });
     holders.forEach((person) => { person.lineIds.push(lineId); });
   };
+  const membershipRenews = (member) => (member.subscriptionItems || []).some((item) =>
+    item.membershipAutoRenew === true && subscriptionCoversYear(item, clubYear + 1));
   const family = membershipProduct(catalog, 'family');
-  const familyHolders = family ? people.filter((_, index) => members[index].membershipTier === 'family') : [];
+  const familyHolders = family ? people.filter((_, index) => members[index].membershipTier === 'family' && !membershipRenews(members[index])) : [];
   if (familyHolders.length) addLine(family, familyHolders);
   people.forEach((person, index) => {
-    if (familyHolders.includes(person)) return;
+    if (members[index].membershipTier === 'family' || membershipRenews(members[index])) return;
     const product = membershipProduct(catalog, members[index].membershipTier === 'junior' ? 'junior' : 'adult');
     if (product) addLine(product, [person]);
   });
@@ -117,7 +119,9 @@ export const subscriptionLineText = (line) => `${line.name}${line.names?.length 
  */
 export const renewalEmail = ({ renewalYear, reminder = false, contact = '', basket = null, volunteers = [], subscriptions = [], confirmAllUrl = '' }) => {
   const year = `${renewalYear}/${String((renewalYear + 1) % 100).padStart(2, '0')}`;
-  const subject = basket ? `${reminder ? 'Reminder: renew' : 'Renew'} your Forth Canoe Club membership for ${year}`
+  const basketHasMembership = basket?.items?.some((item) => basket.catalog?.find((product) => product.id === item.id)?.category === 'MEMBERSHIP');
+  const subject = basketHasMembership ? `${reminder ? 'Reminder: renew' : 'Renew'} your Forth Canoe Club membership for ${year}`
+    : basket ? `${reminder ? 'Reminder: renew' : 'Renew'} your Forth Canoe Club services for ${year}`
     : `${reminder ? 'Reminder: confirm' : 'Confirm'} or cancel your Forth Canoe Club subscription for ${year}`;
   const text = [];
   const html = [];
@@ -127,7 +131,7 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
   const button = (label, href, colour = GREEN) => { text.push(`${label}: ${href}`); html.push(buttonRow(emailButton(href, label, colour))); };
   const named = (part, verb) => subscriptions.length > 1 ? `${verb} ${joinNames(part.lines.map((line) => line.name))}` : `${verb} subscription`;
   const confirms = [
-    ...(basket ? [{ label: 'Confirm membership and services', alone: 'Confirm: go to the basket', url: basket.link }] : []),
+    ...(basket ? [{ label: basketHasMembership ? 'Confirm membership and services' : 'Confirm services', alone: 'Confirm: go to the basket', url: basket.link }] : []),
     ...volunteers.map((entry) => ({ label: `Confirm volunteering for ${entry.firstName || entry.name}`, url: entry.keepUrl })),
     ...subscriptions.map((part) => ({ label: named(part, 'Confirm'), url: part.confirmUrl }))
   ];
@@ -137,8 +141,8 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
   if (basket) {
     const { people, items, catalog } = basket;
     const names = people.map((person) => [person.firstName, person.lastName].filter(Boolean).join(' ')).filter(Boolean);
-    heading('Membership and services');
-    paragraph(`Renew ${names.join(', ') || 'your membership'}: the link fills your basket with:`);
+    heading(basketHasMembership ? 'Membership and services' : 'Services');
+    paragraph(`${basketHasMembership ? 'Renew' : 'Renew services for'} ${names.join(', ') || 'your membership'}: the link fills your basket with:`);
     list(items.map((item) => {
       const holders = people.filter((person) => person.lineIds.includes(item.lineId)).map((person) => person.firstName).filter(Boolean);
       return `${catalog.find((product) => product.id === item.id)?.name || item.id}${holders.length ? ` (${holders.join(', ')})` : ''}${Number.isFinite(item.price) ? `: £${item.price.toFixed(2)}` : ''}`;
@@ -157,7 +161,7 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
   text.push('');
   if (together) {
     button(basket ? 'Confirm all and go to the basket' : 'Confirm all', confirmAllUrl);
-    paragraph(`This confirms ${[volunteers.length && 'the volunteering', subscriptions.length && `the ${subscriptions.length > 1 ? 'subscriptions' : 'subscription'}`].filter(Boolean).join(' and ')}${basket ? ', then opens your basket to pay for the membership and services' : ''}.`);
+    paragraph(`This confirms ${[volunteers.length && 'the volunteering', subscriptions.length && `the ${subscriptions.length > 1 ? 'subscriptions' : 'subscription'}`].filter(Boolean).join(' and ')}${basket ? `, then opens your basket to pay for the ${basketHasMembership ? 'membership and services' : 'services'}` : ''}.`);
     paragraph('Or confirm each part on its own:');
     text.push(...confirms.map((entry) => `${entry.label}: ${entry.url}`));
     html.push(`<p style="margin:4px 0 12px">${confirms.map((entry) => smallButton(entry.url, entry.label)).join('')}</p>`);

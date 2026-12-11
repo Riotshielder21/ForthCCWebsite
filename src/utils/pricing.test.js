@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateCart, expandClubYearLines, expandPeopleLines } from './pricing.js';
+import { calculateCart, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew } from './pricing.js';
 import { PRODUCTS } from '../../tests/fixtures/products.js';
 
 const now = new Date(2026, 9, 1);
@@ -57,6 +57,34 @@ test('voucher credit does not reduce future monthly subscription payments', () =
   const result = calculateCart([membership, subscription], false, { type: 'credit', discountValue: 60 }, now);
   assert.equal(result.total, 30);
   assert.equal(result.recurringMonthlyTotal, 25);
+});
+
+test('membership auto-renew charges the selected term now and starts its next annual debit on 1 March', () => {
+  const line = { ...membership, lineId: 'member-line', clubYearChoice: 'this' };
+  const expanded = expandClubYearLines([line]);
+  const people = expandPeopleLines([{ id: 'person', lineIds: ['member-line'] }], [line]);
+  const result = calculateCart(withMembershipAutoRenew(expanded, people, true, now), true, null, now);
+  const renewal = result.items[0];
+  assert.equal(renewal.displayPrice, 30);
+  assert.equal(renewal.yearlyAmount, 30);
+  assert.equal(renewal.firstDebit.toISOString(), '2027-03-01T00:00:00.000Z');
+  assert.equal(renewal.autoRenewClubYear, 2027);
+
+  const optedOut = calculateCart(withMembershipAutoRenew(expanded, people, false, now), true, null, now);
+  assert.equal(optedOut.items[0].interval, undefined);
+  assert.equal(optedOut.recurringYearlyTotal, 0);
+});
+
+test('buying both membership years starts auto-renew after the last prepaid year', () => {
+  const line = { ...membership, lineId: 'member-line', clubYearChoice: 'both', nextYearPrice: 36 };
+  const expanded = expandClubYearLines([line]);
+  const people = expandPeopleLines([{ id: 'person', lineIds: ['member-line'] }], [line]);
+  const marked = withMembershipAutoRenew(expanded, people, true, now);
+  assert.deepEqual(marked.filter((item) => item.membershipAutoRenew).map((item) => item.lineId), ['member-line~next']);
+  const result = calculateCart(marked, true, null, now);
+  assert.equal(result.total, 66);
+  assert.equal(result.recurringYearlyTotal, 36);
+  assert.equal(result.items.find((item) => item.membershipAutoRenew).firstDebit.toISOString(), '2028-03-01T00:00:00.000Z');
 });
 
 test('annual discounts still apply before voucher credit', () => {

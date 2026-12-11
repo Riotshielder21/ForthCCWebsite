@@ -19,6 +19,8 @@ test('only active subscriptions from before the renewal window that are not alre
   assert.equal(needsContinuation({ ...subscription, items: [{ status: 'cancelled' }] }, 2027), false);
   assert.equal(needsContinuation({ ...subscription, status: 'ended' }, 2027), false);
   assert.equal(needsContinuation({ ...subscription, clubYear: 2027 }, 2027), false, 'one bought for the renewal year only starts then');
+  assert.equal(needsContinuation({ ...subscription, clubYear: 2027,
+    items: [{ status: 'active', clubYear: 2027, membershipAutoRenew: true }] }, 2027), true, 'membership auto-renewals are due in this renewal year');
   assert.equal(continuationAnswer({ continuation: { renewalYear: 2027, status: 'confirmed' } }, 2027), 'confirmed');
   assert.equal(continuationAnswer({ continuation: { renewalYear: 2026, status: 'cancelled' } }, 2027), 'unconfirmed', 'last year’s answer does not count');
 });
@@ -43,6 +45,9 @@ test('from 1 March a subscription costs the new club year\'s shop price, with th
   assert.deepEqual(priced({ m1: {} }, { clubYear: 2027 }), { price: 15 }, 'one bought for the new club year keeps its price');
   assert.deepEqual(renewalPrice({ item, product: { ...gold, nextYearPrice: 32 }, members: new Map([['m1', {}]]), tiers: DEFAULT_VOLUNTEER_BENEFITS, renewalYear: 2027, now: february }),
     { price: 32 }, 'next club year\'s price, set ahead in the shop');
+  assert.deepEqual(renewalPrice({ item: { ...item, interval: 'year', clubYear: 2027, yearlyAmount: 30, membershipAutoRenew: true },
+    product: { id: 'membership', basePrice: 30, nextYearPrice: 35 }, members: new Map([['m1', {}]]), tiers: DEFAULT_VOLUNTEER_BENEFITS,
+    renewalYear: 2027, now: february }), { price: 35 }, 'the first auto-renewal is repriced from the new year\'s catalogue price');
 });
 
 test('subscriptions are charged the new club year\'s prices from 2 February, once February\'s payment is taken', () => {

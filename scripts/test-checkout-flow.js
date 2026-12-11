@@ -87,7 +87,7 @@ const currentNoticeVersions = async () => Object.fromEntries((await db.collectio
   .filter((document) => document.data().currentVersion > 0).map((document) => [document.id, document.data().currentVersion]));
 const checkout = async (emailAddress, { lines, people }, extra = {}, headers = {}) => call('POST', '/api/checkout-session', { body: {
   email: emailAddress, items: lines.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })), people, billingMode: 'annual',
-  noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
+  membershipAutoRenew: true, noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
 const sendWebhook = async (event) => {
   const payload = JSON.stringify(event);
   const timestamp = Math.floor(Date.now() / 1000);
