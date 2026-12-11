@@ -158,7 +158,7 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(submit).toBeDisabled();
   await deletion.getByRole('checkbox', { name: /I confirm stopping their future recurring payments/ }).check();
   await submit.click();
-  expect(bulkRequest).toEqual({ ids: ['M1', 'M2'], confirmDeletion: true, confirmCancellation: true, reason: 'Duplicate records' });
+  await expect.poll(() => bulkRequest).toEqual({ ids: ['M1', 'M2'], confirmDeletion: true, confirmCancellation: true, reason: 'Duplicate records' });
   await expect(deletion.getByRole('alert')).toContainText('M2: Shared item needs review.');
   await expect(deletion.getByRole('status')).toContainText('1 record deleted');
   await expect(page.getByRole('checkbox', { name: 'Select M1 for deletion' })).toHaveCount(0);
@@ -177,8 +177,8 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(erase).toBeDisabled();
   await gdpr.getByRole('checkbox', { name: /I confirm stopping future recurring payments/ }).check();
   await erase.click();
-  expect(erasureRequest.confirmCancellation).toBe(true);
   await expect(gdpr.getByRole('status')).toContainText('cancelled 1 Stripe subscription');
+  expect(erasureRequest.confirmCancellation).toBe(true);
   await gdpr.getByRole('button', { name: 'Close', exact: true }).first().click();
 
   await page.goto('/admin');
