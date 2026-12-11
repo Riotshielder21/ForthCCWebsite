@@ -1,8 +1,7 @@
-import { collection, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from './firebase';
-import { isLockedProduct } from './tripDiscount';
-import { resolveCatalogue } from './catalogue';
+import { resolveAllProducts } from './catalogue';
 import { productRecord } from './productRecord';
 import { prepareResponsiveImage } from './imageProcessing';
 
@@ -13,20 +12,19 @@ export const subscribeToProducts = (onProducts, onError) => {
       console.warn('Live product catalogue is unavailable; retaining previously downloaded products.');
       return;
     }
-    onProducts(resolveCatalogue(snapshot.docs.map((productDoc) => ({ ...productDoc.data(), id: productDoc.id }))));
+    onProducts(resolveAllProducts(snapshot.docs.map((productDoc) => ({ ...productDoc.data(), id: productDoc.id }))));
   }, onError);
 };
 
 export const saveProduct = async (product) => {
   if (!db) throw new Error('Content database is unavailable.');
   const { id, fields } = productRecord(product);
-  await setDoc(doc(db, 'products', id), { ...fields, active: true, updatedAt: serverTimestamp() }, { merge: true });
+  await setDoc(doc(db, 'products', id), { ...fields, active: product.active !== false, updatedAt: serverTimestamp() }, { merge: true });
 };
 
-export const removeProduct = async (id, tripDiscounts) => {
+export const setProductActive = async (id, active) => {
   if (!db) throw new Error('Content database is unavailable.');
-  if (isLockedProduct(id, tripDiscounts)) throw new Error('This product is protected and cannot be removed.');
-  await setDoc(doc(db, 'products', id), { active: false, updatedAt: serverTimestamp() }, { merge: true });
+  await updateDoc(doc(db, 'products', id), { active, updatedAt: serverTimestamp() });
 };
 
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';

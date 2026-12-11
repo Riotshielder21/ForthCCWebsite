@@ -19,16 +19,16 @@ function fakeDb(initial) {
   };
 }
 
-test('restoring missing and inactive core products preserves existing prices and settings', async () => {
+test('restoring missing core products leaves intentionally inactive products unchanged', async () => {
   const db = fakeDb({
     'boat-hire': { name: 'Edited hire', basePrice: 123, active: true },
     'blue-sub': { name: 'Edited blue', basePrice: 42, active: false }
   });
-  assert.deepEqual((await coreProductProblems(db)).map(({ id, status }) => [id, status]), [['blue-sub', 'inactive'], ['gold-sub', 'missing']]);
-  assert.deepEqual(await restoreCoreProducts(db), [{ id: 'blue-sub', status: 'reactivated' }, { id: 'gold-sub', status: 'created' }]);
+  assert.deepEqual((await coreProductProblems(db)).map(({ id, status }) => [id, status]), [['gold-sub', 'missing']]);
+  assert.deepEqual(await restoreCoreProducts(db), [{ id: 'gold-sub', status: 'created' }]);
   assert.deepEqual(db.records.get('boat-hire'), { name: 'Edited hire', basePrice: 123, active: true });
   assert.equal(db.records.get('blue-sub').basePrice, 42);
-  assert.equal(db.records.get('blue-sub').active, true);
+  assert.equal(db.records.get('blue-sub').active, false);
   assert.equal(db.records.get('gold-sub').basePrice, 30);
   assert.equal(db.records.get('gold-sub').active, true);
   assert.deepEqual(await coreProductProblems(db), []);

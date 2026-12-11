@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normaliseProduct, productTerms, productMembershipRule, resolveCatalogue, validateEventSchedule, eventSessions, eventScheduleLabel, nextYearPriceFields, nextYearPriceInput } from './catalogue.js';
+import { normaliseProduct, productTerms, productMembershipRule, resolveAllProducts, resolveCatalogue, validateEventSchedule, eventSessions, eventScheduleLabel, nextYearPriceFields, nextYearPriceInput } from './catalogue.js';
 import { calculateCart, expandClubYearLines } from './pricing.js';
 import { PRODUCTS } from '../../tests/fixtures/products.js';
 
@@ -8,6 +8,8 @@ test('only saved products are on sale: inactive records leave, sorted by sortOrd
   assert.deepEqual(resolveCatalogue([]), []);
   assert.deepEqual(resolveCatalogue([{ id: 'starter', name: 'Edited', sortOrder: 10 }]), [normaliseProduct({ id: 'starter', name: 'Edited', sortOrder: 10 })]);
   assert.deepEqual(resolveCatalogue([{ id: 'starter', active: false }, { id: 'other', sortOrder: 20 }]), [normaliseProduct({ id: 'other', sortOrder: 20 })]);
+  assert.deepEqual(resolveAllProducts([{ id: 'blue-sub', active: false, basePrice: 25, sortOrder: 1 }]).map(({ id, active, basePrice }) => ({ id, active, basePrice })),
+    [{ id: 'blue-sub', active: false, basePrice: 25 }]);
   assert.deepEqual(resolveCatalogue([{ id: 'new', sortOrder: 5 }, { id: 'other', sortOrder: 1 }]).map(({ id }) => id), ['other', 'new']);
 });
 

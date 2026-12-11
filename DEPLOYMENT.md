@@ -13,7 +13,7 @@ How the live site is deployed, configured and kept running. For what each part d
 5. Rebuilds the JustGo jobs and updates the Cloud Scheduler jobs ([scheduled-jobs.sh](scripts/scheduled-jobs.sh)).
 6. Updates outage, browser-error, scheduled-job and project budget alerts ([setup-site-monitoring.mjs](scripts/setup-site-monitoring.mjs)).
 
-Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules stop admins deactivating or deleting `boat-hire`, `blue-sub`, `gold-sub` and the products in `settings/tripDiscounts`; without them those products can be removed from the shop. At API startup the three core products are recreated at server default prices if missing or reactivated at their saved prices if inactive. Admins can check and restore them in the catalogue. Review prices and details after a restore.
+Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of `boat-hire`, `blue-sub`, `gold-sub` and products in `settings/tripDiscounts`, but allow admins to stop selling them. At API startup missing core products are recreated at server default prices; inactive products remain inactive. Admins can check and restore missing products in the catalogue. Review prices and details after a restore.
 
 ## Secrets And Settings
 

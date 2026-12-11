@@ -7,7 +7,7 @@ import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
-import { getFirestore as getBrowserFirestore, connectFirestoreEmulator, doc, setDoc, terminate } from 'firebase/firestore';
+import { getFirestore as getBrowserFirestore, connectFirestoreEmulator, deleteDoc, doc, getDoc, setDoc, terminate } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { importStripeSubscribers } from '../src/utils/stripeReports.js';
@@ -309,21 +309,32 @@ try {
   const pagingIds = records.filter((record) => /^PAGING-\d{3}$/.test(record.id)).map((record) => record.id).sort();
   assert.deepEqual(pagingIds, Array.from({ length: 105 }, (_, index) => `PAGING-${String(index).padStart(3, '0')}`), 'all seeded pagination fixtures are returned regardless of other orders');
 
-  // Products in the trip discount rules cannot be removed in the admin's browser; the rules follow what admins save.
+  // Protected products may stop being sold, but their records remain protected.
   await db.collection('products').doc('TEST-HIRE').set({ name: 'Test hire', category: 'SERVICES', type: 'yearly-service', basePrice: 10 });
   const boatHire = await db.collection('products').doc('boat-hire').get();
-  const removeHire = (productId) => setDoc(doc(browserDb, 'products', productId), { active: false }, { merge: true });
-  await assert.rejects(removeHire('boat-hire'), /permission/i, 'a default trip discount product is locked before any rules are saved');
-  await removeHire('TEST-HIRE');
-  await db.collection('products').doc('TEST-HIRE').set({ active: true }, { merge: true });
-  const rules = [{ id: 'test-hire', productIds: ['TEST-HIRE'], amount: 5, label: 'test hire', short: 'Test hire' }];
-  const saved = await request('/api/admin/trip-discounts', { method: 'PUT', headers, body: JSON.stringify({ rules }) });
-  assert.equal(saved.status, 200, JSON.stringify(saved.result));
-  await assert.rejects(removeHire('TEST-HIRE'), /permission/i, 'a product added to the rules is locked');
-  await removeHire('boat-hire');
-  await (boatHire.exists ? db.collection('products').doc('boat-hire').set(boatHire.data()) : db.collection('products').doc('boat-hire').delete());
-  await db.collection('settings').doc('tripDiscounts').delete();
-  await db.collection('products').doc('TEST-HIRE').delete();
+  const discountSettings = await db.collection('settings').doc('tripDiscounts').get();
+  try {
+    const deactivate = (productId) => setDoc(doc(browserDb, 'products', productId), { active: false }, { merge: true });
+    await deactivate('boat-hire');
+    assert.equal((await getDoc(doc(browserDb, 'products', 'boat-hire'))).data().active, false);
+    assert.equal((await request('/api/availability')).result.products.some((product) => product.id === 'boat-hire'), false);
+    await assert.rejects(deleteDoc(doc(browserDb, 'products', 'boat-hire')), /permission/i);
+    const rules = [{ id: 'test-hire', productIds: ['TEST-HIRE'], amount: 5, label: 'test hire', short: 'Test hire' }];
+    const saveRules = () => request('/api/admin/trip-discounts', { method: 'PUT', headers, body: JSON.stringify({ rules }) });
+    const saved = await saveRules();
+    assert.equal(saved.status, 200, JSON.stringify(saved.result));
+    await deactivate('TEST-HIRE');
+    const withInactive = await saveRules();
+    assert.equal(withInactive.status, 200, JSON.stringify(withInactive.result));
+    assert.ok(withInactive.result.products.some((product) => product.id === 'TEST-HIRE'));
+    await assert.rejects(deleteDoc(doc(browserDb, 'products', 'TEST-HIRE')), /permission/i);
+    await setDoc(doc(browserDb, 'products', 'boat-hire'), { active: true }, { merge: true });
+    assert.ok((await request('/api/availability')).result.products.some((product) => product.id === 'boat-hire'));
+  } finally {
+    await (boatHire.exists ? db.collection('products').doc('boat-hire').set(boatHire.data()) : db.collection('products').doc('boat-hire').delete());
+    await (discountSettings.exists ? discountSettings.ref.set(discountSettings.data()) : db.collection('settings').doc('tripDiscounts').delete());
+    await db.collection('products').doc('TEST-HIRE').delete();
+  }
   console.log('Emulator smoke checks passed: catalogue preservation, event checkout/schedule snapshots/reports/deletion, subscriber imports, mocked Stripe immediate cancellation/audit, admin access, member expiry, pagination, deletion warnings, receipts, webhook, Storage rules and trip discount product locks.');
 } finally {
   const exited = once(server, 'exit');
