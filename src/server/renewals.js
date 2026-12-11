@@ -105,13 +105,13 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       parts = continuations ? await continuations.forPayer(group.email, now, { reminder }) : [];
       if (volunteers.length || parts.length) {
         confirmation = await confirmAllFor({ email: group.email, now, volunteerMemberIds: volunteers.map((entry) => entry.memberId),
-          subscriptionIds: parts.map((part) => part.id), basketToken: token });
+          subscriptionIds: parts.map((part) => part.id), basketToken: basket.items.length ? token : null });
       }
       // The catalogue is priced at `now`: next club year's price is quoted until the renewal year has started.
       const yearPrice = (product) => Number(window.renewalYear > clubYearOf(now) ? product?.nextYearPrice ?? product?.basePrice : product?.basePrice);
       const email = renewalEmail({ renewalYear: window.renewalYear, reminder, contact, volunteers, subscriptions: parts, confirmAllUrl: confirmation?.url || '',
-        basket: { ...basket, catalog, link: `${site}/membership?renew=${token}`, expiresAt: window.expiresAt,
-          items: basket.items.map((item) => ({ ...item, price: yearPrice(catalog.find((product) => product.id === item.id)) })) } });
+        basket: basket.items.length ? { ...basket, catalog, link: `${site}/membership?renew=${token}`, expiresAt: window.expiresAt,
+          items: basket.items.map((item) => ({ ...item, price: yearPrice(catalog.find((product) => product.id === item.id)) })) } : null });
       if (!await sendEmail({ to: group.email, ...email, record: { kind: 'renewal', membershipIds: members.map((member) => member.id),
         ...(parts.length ? { subscriptionIds: parts.map((part) => part.id) } : {}) } })) throw new Error('Email is not configured.');
     } catch (error) {

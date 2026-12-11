@@ -3,7 +3,7 @@ import {
   Trash2, ShoppingBag, X, ShoppingCart, Plus, Minus,
   CreditCard, CheckCircle2, AlertCircle
 } from 'lucide-react';
-import { calculateCart, recurringText, expandClubYearLines, expandPeopleLines } from './utils/pricing';
+import { calculateCart, recurringText, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew } from './utils/pricing';
 import { clubYearChoices, clubYearDates, clubYearKind, defaultClubYearChoice, resolveClubYearChoice, clubYearOf, clubYearLabel } from './utils/clubYear';
 import { assignLines, validateCheckout, loadDraft, saveDraft, clearDraft, blankPerson, normaliseName, returningVerificationMatches, restoreDraftLines } from './utils/checkout';
 import { applyTripDiscounts } from './utils/tripDiscount';
@@ -102,6 +102,7 @@ export default function App() {
     return () => { document.body.style.overflow = previousOverflow; };
   }, [isCartOpen]);
   const [isAnnual, setIsAnnual] = useState(initialDraft?.isAnnual ?? true);
+  const [membershipAutoRenew, setMembershipAutoRenew] = useState(true);
   // Monthly billing is only offered when something in the basket allows it.
   const monthlyAvailable = cart.some((item) => item.allowMonthly);
   const annualBilling = isAnnual || !monthlyAvailable;
@@ -262,6 +263,7 @@ export default function App() {
       setPeople([]);
       setCheckoutEmail('');
       setResumeLink(null);
+      setMembershipAutoRenew(true);
       return;
     }
     if (waitingDraft.current) return;
@@ -322,6 +324,7 @@ export default function App() {
           people,
           discountCode: activePromo?.code || '',
           billingMode: annualBilling ? 'annual' : 'monthly',
+          membershipAutoRenew,
           ...(resumeLink || {}),
           noticeVersions,
           wording: checkoutWording()
@@ -389,7 +392,7 @@ export default function App() {
     }).catch((error) => setCheckoutError(error.message));
   }, []);
   const calculations = useMemo(() => {
-    const expanded = expandClubYearLines(cart);
+    const expanded = withMembershipAutoRenew(expandClubYearLines(cart), expandPeopleLines(people, cart), membershipAutoRenew);
     const holders = expandPeopleLines(people, cart).map((person) => ({ ...person, membershipId: person.id }));
     const records = new Map(people.filter((person) => person.volunteerPreview
       && ['firstName', 'lastName', 'dob'].every((key) => person[key] === person.volunteerPreview[key]))
@@ -400,7 +403,7 @@ export default function App() {
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
     return calculateCart(applyTripDiscounts(applyVolunteerBenefits(expanded, holders, records, volunteerTiers), holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail]);
+  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
 
   const cartGroups = useMemo(() => {
     const groups = new Map();
@@ -449,6 +452,8 @@ export default function App() {
           busy={checkoutBusy}
           total={calculations.total}
           pricedItems={calculations.items}
+          membershipAutoRenew={membershipAutoRenew}
+          onMembershipAutoRenewChange={setMembershipAutoRenew}
           tripDiscounts={tripDiscounts || []}
           onBack={handleBackToBasket}
           onReset={handleResetDetails}

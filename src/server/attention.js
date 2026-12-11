@@ -14,6 +14,7 @@ export const ATTENTION_KINDS = {
   'subscription-price': { title: 'Subscription not moved to the new club year price', retry: false },
   'cancel-request': { title: 'Member asked to cancel monthly payments', retry: false },
   'discount-reused': { title: 'Single-use code used twice', retry: false },
+  'membership-renewal-grace': { title: 'Membership renewal grace period needs attention', retry: false },
   'welcome-email': { title: 'Welcome email not sent', retry: false }
 };
 

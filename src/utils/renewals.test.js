@@ -81,6 +81,18 @@ test('renewal basket gives individual memberships and leaves subscriptions, whic
   assert.equal(renewalBasket([stopping], catalog, 2027, counter()).subscriptionsContinue, false, 'nor one stopping when the renewal year starts');
 });
 
+test('auto-renewing members are not asked to buy membership again, but still get service renewals', () => {
+  const member = { id: 'm1', firstName: 'Ann', membershipTier: 'adult',
+    subscriptionItems: [{ productId: 'membership-adult', clubYear: 2028, interval: 'year', status: 'active', membershipAutoRenew: true }],
+    entitlements: [{ productId: 'locker', clubYear: 2027 }] };
+  const basket = renewalBasket([member], catalog, 2027, counter());
+  assert.deepEqual(basket.items.map((item) => item.id), ['locker']);
+  assert.equal(basket.subscriptionsContinue, true);
+  const email = renewalEmail({ renewalYear: 2028, basket: { ...basket, catalog, link: 'https://site/membership?renew=k', expiresAt: renewalWindow(january).expiresAt } });
+  assert.match(email.subject, /services for 2028\/29/);
+  assert.doesNotMatch(email.body, /membership-adult/);
+});
+
 test('renewal basket lists the oldest first, so an adult is the family contact', () => {
   const members = [
     { id: 'child', membershipTier: 'family', dob: '2015-04-21' },
@@ -98,7 +110,7 @@ test('renewal lines are for next year until 1 March, then this year', () => {
 
 test('renewal email lists the basket, the link and the expiry date', () => {
   const basket = renewalBasket([{ id: 'm1', firstName: 'Ann', lastName: 'Lee', membershipTier: 'adult', entitlements: [{ productId: 'locker', clubYear: 2027 }] }], [...catalog.slice(0, 4), { ...catalog[4], name: 'Locker <rental>' }], 2027, counter());
-  const email = renewalEmail({ renewalYear: 2028, basket: { ...basket, catalog: [{ id: 'membership-adult', name: 'Adult membership' }, { id: 'locker', name: 'Locker <rental>' }],
+  const email = renewalEmail({ renewalYear: 2028, basket: { ...basket, catalog: [{ id: 'membership-adult', category: 'MEMBERSHIP', name: 'Adult membership' }, { id: 'locker', category: 'SERVICES', name: 'Locker <rental>' }],
     link: 'https://example.test/membership?renew=abc', expiresAt: renewalWindow(january).expiresAt } });
   assert.equal(email.subject, 'Renew your Forth Canoe Club membership for 2028/29');
   assert.match(email.body, /Renew Ann Lee: the link fills your basket with:/);
@@ -106,7 +118,7 @@ test('renewal email lists the basket, the link and the expiry date', () => {
   assert.match(email.body, /works until 21 March 2028/);
   assert.match(email.html, /Locker &lt;rental&gt;/);
   assert.match(email.html, /href="https:\/\/example.test\/membership\?renew=abc"/);
-  assert.match(renewalEmail({ renewalYear: 2028, reminder: true, basket: { ...basket, catalog: [], link: 'x', expiresAt: renewalWindow(january).expiresAt } }).subject, /^Reminder: renew your/);
+  assert.match(renewalEmail({ renewalYear: 2028, reminder: true, basket: { ...basket, catalog: [{ id: 'membership-adult', category: 'MEMBERSHIP' }], link: 'x', expiresAt: renewalWindow(january).expiresAt } }).subject, /^Reminder: renew your/);
   assert.doesNotMatch(email.html, /Confirm all|Cancel/, 'with nothing else to confirm there is just the basket');
 });
 
@@ -115,7 +127,7 @@ test('one renewal email lists everything, then Confirm all, a row of each part\'
   const subscription = { lines: [{ name: 'Gold', names: ['Ann Lee'], price: '£15.00 a month', nextPrice: '£30.00 a month', ifVolunteering: '£10.00 a month', volunteers: ['Ann'] }],
     confirmUrl: 'https://site/subscription?key=k&answer=confirm', cancelUrl: 'https://site/subscription?key=k&answer=cancel' };
   const email = renewalEmail({ renewalYear: 2028, contact: 'treasurer@example.test', confirmAllUrl: 'https://site/subscription?all=b&basket=abc',
-    basket: { ...basket, catalog: [{ id: 'membership-adult', name: 'Adult membership' }], link: 'https://site/membership?renew=abc', expiresAt: renewalWindow(january).expiresAt },
+    basket: { ...basket, catalog: [{ id: 'membership-adult', category: 'MEMBERSHIP', name: 'Adult membership' }], link: 'https://site/membership?renew=abc', expiresAt: renewalWindow(january).expiresAt },
     volunteers: [{ name: 'Ann Lee', firstName: 'Ann', commitment: '40+ hour', keepUrl: 'https://site/volunteering?volunteerRenew=v', changeUrl: 'https://site/volunteering?volunteerRenew=v&change=1' }],
     subscriptions: [subscription] });
   const order = ['Adult membership (Ann)', 'Gold (Ann Lee)', '>Confirm all and go to the basket</a>', '>Confirm membership and services</a>', '>Confirm volunteering for Ann</a>',

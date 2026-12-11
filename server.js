@@ -14,8 +14,8 @@ import { getStorage as getAdminStorage } from 'firebase-admin/storage';
 import { appCheckMiddleware } from './src/server/appCheck.js';
 import { getFirestore as getAdminFirestore, Timestamp, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { contentDisposition, findSafeguardingPolicy, isPdf } from './src/utils/safeguardingPolicies.js';
-import { calculateCart, expandClubYearLines, expandPeopleLines, NEXT_YEAR_LINE_SUFFIX } from './src/utils/pricing.js';
-import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
+import { calculateCart, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew, NEXT_YEAR_LINE_SUFFIX } from './src/utils/pricing.js';
+import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, londonMidnight, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
 import { createRecurringSubscription, nextBillingDate } from './src/server/recurringSubscription.js';
 import { summariseVoucherCodes, voucherScope } from './src/utils/vouchers.js';
 import { DISCOUNT_TYPES, discountDisplayStatus, discountFailure } from './src/utils/discountCodes.js';
@@ -67,6 +67,7 @@ import { registerEventRosterRoutes } from './src/server/eventRosters.js';
 import { registerMemberCheckRoutes } from './src/server/memberChecks.js';
 import { registerReceiptEmailRoutes } from './src/server/receiptEmail.js';
 import { registerWelcomeEmailRoutes } from './src/server/welcomeEmail.js';
+import { createMembershipRenewalGraceSender } from './src/server/membershipRenewalGrace.js';
 import { registerTripDiscountRoutes } from './src/server/tripDiscounts.js';
 import { registerCoreProductRoutes, restoreCoreProducts } from './src/server/coreProducts.js';
 import { registerTimetableRoutes } from './src/server/timetable.js';
@@ -83,6 +84,7 @@ import { createAttention, registerAttentionRoutes } from './src/server/attention
 import { RETRY_LINK_DAYS, invoiceFailureEmail, invoicePeriodStart, orderFailureEmail, subscriptionPaymentReceipt, paidUpTo, restartBasket, retryBasket,
   subscriptionStoppedEmail, treasurerFailureEmail } from './src/utils/failedPayments.js';
 import { writePurchaseTerms, loadTerms, loadEntitlements, loadPurchases, endTermItems } from './src/server/membershipTerms.js';
+import { membershipRenewalFailureEmail, membershipRenewalGraceEnd } from './src/utils/membershipRenewal.js';
 import { createPaymentLink, resolvePaymentLink } from './src/server/paymentLinks.js';
 import { normalEmailBlocked, suppressesNormalEmail } from './src/server/emailSuppression.js';
 
@@ -248,8 +250,10 @@ const repriceSubscription = async (reference, now = new Date(), context = null) 
   const record = (await reference.get()).data();
   if (!record || record.status !== 'active' || record.cancelAt || record.gdprErasurePending) return [];
   const checkAll = year > clubYearOf(now);
-  const due = activeSubscriptionItems(record).filter((item) => !item.cancelScheduledAt && (Number(item.clubYear) || 0) < year
-    && (checkAll || (Number(item.priceYear ?? item.clubYear) || 0) < year));
+  const due = activeSubscriptionItems(record).filter((item) => !item.cancelScheduledAt
+    && (item.membershipAutoRenew === true
+      ? (Number(item.clubYear) || 0) <= year && (checkAll || (Number(item.priceYear ?? item.clubYear) || 0) < year)
+      : (Number(item.clubYear) || 0) < year && (checkAll || (Number(item.priceYear ?? item.clubYear) || 0) < year)));
   if (!due.length) return [];
   const { tiers, catalogue } = context || { tiers: await loadVolunteerBenefits(), catalogue: await allProducts(now) };
   const ids = [...new Set(due.flatMap((item) => item.membershipIds || []))];
@@ -549,6 +553,9 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
       },
       ...(membershipLine || includedLine ? { status: 'active', validUntil, clubYears: FieldValue.arrayUnion(...new Set([...(person.heldClubYears || []), ...coveredYears])), membershipTier: membershipLine ? membershipLine.membershipTier || '' : grantedTier, justgoSyncStatus: 'pending', renewalMethod: 'website', justgoUpload: { status: 'queued', attempts: 0, failures: 0, needsStaff: false, nextAttemptAt: paidAt, queuedAt: paidAt } } : {}),
       ...(membershipLine || includedLine ? { membershipAccessEndsAt: FieldValue.delete(), welcomeEmailDue: true } : {}),
+      ...(membershipLine || includedLine ? { membershipRenewalGrace: previous?.membershipRenewalGrace
+        ? { ...previous.membershipRenewalGrace, membershipRenewedManually: true }
+        : FieldValue.delete() } : {}),
       ...(previous && previous.source !== 'website' && previous.validUntil && !previous.membershipBeforeWebsite
         ? { membershipBeforeWebsite: { validUntil: previous.validUntil, source: previous.source || 'imported' } } : {}),
       ...(includedLine ? { membershipIncludedWith: { productId: includedLine.id, name: includedLine.name, orderRef } } : {}),
@@ -558,7 +565,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
   }
 };
 
-const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null }) => {
+const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, membershipRenewalConsent = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null }) => {
   if (!adminDb) throw new Error('Firebase Admin SDK is not configured.');
   await adminDb.collection('orders').doc(orderRef).create({
     schemaVersion: CURRENT_ORDER_VERSION,
@@ -569,6 +576,7 @@ const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discou
     stockProductIds,
     policyVersions,
     ...(noticeAgreement ? { noticeAgreement } : {}),
+    ...(membershipRenewalConsent ? { membershipRenewalConsent } : {}),
     totalPence,
     subtotalPence: totalPence + discountPence,
     discountPence,
@@ -841,9 +849,11 @@ const setUpSubscriptionGroup = async ({ order, orderRef, group, lineById, paymen
     // A missed yearly payment gets its own backdated subscription, which charges it now: joining another would only
     // collect it with that one's next payment, a year later.
     const owned = await adminDb.collection('subscriptions').where('email', '==', order.email).where('status', '==', 'active').limit(20).get();
-    for (const document of owned.docs.filter((candidate) => (candidate.data().interval || 'month') === interval)) {
+    for (const document of owned.docs.filter((candidate) => (candidate.data().interval || 'month') === interval
+      && Boolean(candidate.data().membershipAutoRenew) === (group.membershipAutoRenew === true))) {
       const candidate = await stripeRequest(`subscriptions/${encodeURIComponent(document.id)}`, null, 'GET');
       if (!subscriptionLive(candidate) || candidate.schedule || candidate.cancel_at || periodEnd(candidate) !== nextCharge) continue;
+      if ((candidate.metadata?.membership_auto_renewal === 'true') !== (group.membershipAutoRenew === true)) continue;
       // Nothing is charged for items added during a trial, so a missed payment never joins one.
       if (debitPassed && candidate.status !== 'active') continue;
       if (await paymentFingerprint(stripeId(candidate.default_payment_method)) === fingerprint) {
@@ -874,7 +884,7 @@ const setUpSubscriptionGroup = async ({ order, orderRef, group, lineById, paymen
       created: Boolean(group.created), ...(group.newPaymentDetails ? { newPaymentDetails: true } : {}) };
   }
   const base = [['customer', customer], ['default_payment_method', paymentMethod], ['metadata[order_ref]', orderRef],
-    ['metadata[club_year]', String(group.clubYear)],
+    ['metadata[club_year]', String(group.clubYear)], ['metadata[membership_auto_renewal]', String(group.membershipAutoRenew === true)],
     ...group.lineIds.flatMap((lineId, index) => [...recurringPriceParams(`items[${index}]`, lineById.get(lineId), products.get(lineId)),
       ...itemMetadata(`items[${index}][metadata]`, lineId)])];
   const subscription = await createRecurringSubscription(stripeRequest, {
@@ -891,9 +901,13 @@ const recordSubscriptionGroup = async ({ order, orderRef, group, subscription, c
   const interval = group.interval || 'month';
   const items = group.lineIds.map((lineId) => {
     const line = lineById.get(lineId);
-    return { lineId, orderRef, productId: line?.id || '', name: line?.name || '', interval,
+    const paidPriceYear = line?.autoRenewClubYear && line.autoRenewClubYear > clubYearOf(now.toDate()) + 1
+      ? clubYearOf(now.toDate()) + 1 : line?.autoRenewClubYear;
+    return { lineId, orderRef, productId: line?.id || '', name: line?.name || '', category: line?.category || '', membershipTier: line?.membershipTier || '', interval,
       ...(interval === 'year' ? { yearlyAmount: toPounds(line?.yearlyPence) } : { monthlyAmount: toPounds(line?.monthlyPence ?? line?.pricePence) }),
-      clubYear: line?.clubYear || group.clubYear, stripeItemId: itemIds.get(lineId) || '', ...lineHolders(lineId, order.people), status: 'active' };
+      clubYear: line?.autoRenewClubYear || line?.clubYear || group.clubYear, membershipAutoRenew: line?.membershipAutoRenew === true,
+      ...(paidPriceYear ? { priceYear: paidPriceYear } : {}),
+      stripeItemId: itemIds.get(lineId) || '', ...lineHolders(lineId, order.people), status: 'active' };
   });
   const membershipIds = [...new Set(items.flatMap((item) => item.membershipIds))];
   const names = [...new Set(items.flatMap((item) => item.names))];
@@ -901,14 +915,15 @@ const recordSubscriptionGroup = async ({ order, orderRef, group, subscription, c
   batch.set(adminDb.collection('subscriptions').doc(subscription.id), {
     email: order.email, stripeMode: order.stripe?.mode || 'test', status: 'active', updatedAt: now,
     orderRefs: FieldValue.arrayUnion(orderRef), items: FieldValue.arrayUnion(...items),
+    ...(group.membershipAutoRenew ? { membershipAutoRenew: true } : {}),
     ...(membershipIds.length ? { membershipIds: FieldValue.arrayUnion(...membershipIds) } : {}),
     ...(names.length ? { names: FieldValue.arrayUnion(...names) } : {}),
     ...(created ? { orderRef, createdAt: group.createdAt || now, clubYear: group.clubYear, interval, firstDebitAt: group.firstDebitAt, cancelAt: null } : {})
   }, { merge: true });
   for (const membershipId of membershipIds) {
     // Members see what they receive and who pays for it, even when the subscription belongs to someone else.
-    const received = items.filter((item) => item.membershipIds.includes(membershipId)).map(({ lineId, productId, name, monthlyAmount, yearlyAmount, clubYear }) => ({
-      subscriptionId: subscription.id, lineId, orderRef, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear,
+    const received = items.filter((item) => item.membershipIds.includes(membershipId)).map(({ lineId, productId, name, monthlyAmount, yearlyAmount, clubYear, membershipAutoRenew, membershipTier }) => ({
+      subscriptionId: subscription.id, lineId, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear, membershipAutoRenew, membershipTier,
       payerEmail: order.email, status: 'active', startedAt: order.paidAt || now }));
     batch.set(adminDb.collection('memberships').doc(membershipId), {
       subscriptionIds: FieldValue.arrayUnion(subscription.id), subscriptionItems: FieldValue.arrayUnion(...received) }, { merge: true });
@@ -1030,6 +1045,13 @@ const subscriptionItemNames = (record) => {
   return [...new Set((active.length ? active : record.items || []).map((item) => item.name).filter(Boolean))];
 };
 
+const invoiceClubYear = (invoice, record) => {
+  const periodStart = invoice.lines?.data?.find((line) => line.period?.start)?.period.start || invoice.period_start;
+  return Number.isFinite(periodStart)
+    ? clubYearOf(new Date(periodStart * 1000))
+    : Math.max(...(record.items || []).filter((item) => item.membershipAutoRenew).map((item) => item.clubYear || 0));
+};
+
 /** New restart and cancel links for a subscription that has stopped; any earlier link stops working. */
 const subscriptionLinks = async (reference, record) => {
   const token = createAccessToken();
@@ -1057,11 +1079,41 @@ const recordInvoiceFailed = async (invoice) => {
   const record = reference ? await adminDb.runTransaction(async (transaction) => {
     const document = await transaction.get(reference);
     if (!document.exists) return null;
+    if ((document.data().receiptedInvoices || []).includes(invoice.id)) return { ...document.data(), noticeSent: true, alreadyPaid: true };
     if ((document.data().failureNotices || []).includes(notice)) return { ...document.data(), noticeSent: true };
     transaction.update(reference, { failureNotices: FieldValue.arrayUnion(notice),
       lastFailedInvoice: { id: invoice.id, attempt, final, at: Timestamp.now() }, updatedAt: Timestamp.now() });
     return document.data();
   }) : null;
+  if (record?.alreadyPaid) return;
+  if (record?.membershipAutoRenew === true || record?.items?.some((item) => item.membershipAutoRenew)) {
+    const renewalYear = invoiceClubYear(invoice, record);
+    if (!renewalYear) throw new Error(`Could not determine the club year for membership renewal invoice ${invoice.id}.`);
+    const endsAt = membershipRenewalGraceEnd(renewalYear);
+    const batch = adminDb.batch();
+    for (const membershipId of record.membershipIds || []) {
+      batch.set(adminDb.collection('memberships').doc(membershipId), {
+        validUntil: Timestamp.fromDate(endsAt),
+        membershipRenewalGrace: { invoiceId: invoice.id, subscriptionId, renewalYear, endsAt: Timestamp.fromDate(endsAt) },
+        updatedAt: Timestamp.now()
+      }, { merge: true });
+    }
+    await batch.commit();
+    if (final) await reference.update({ finalFailureEmailedAt: Timestamp.now(), finalFailedInvoiceId: invoice.id });
+    if (!final && endsAt.getTime() > Date.now()) {
+      try {
+        const subscription = await stripeRequest(`subscriptions/${encodeURIComponent(subscriptionId)}`, null, 'GET');
+        if (subscriptionLive(subscription)) await stripeRequest(`subscriptions/${encodeURIComponent(subscriptionId)}`,
+          [['cancel_at', String(Math.floor(endsAt.getTime() / 1000))], ['proration_behavior', 'none']], 'POST',
+          { idempotencyKey: `${invoice.id}-membership-grace-cancel` });
+      } catch (error) {
+        console.error('Could not schedule the membership subscription to stop at the end of its grace period:', error.message);
+        await attention.raise('membership-renewal-grace', subscriptionId, { subscriptionId, email: record.email || '',
+          detail: `Membership renewal subscription ${subscriptionId} could not be scheduled to stop at the end of the grace period: ${error.message}` });
+      }
+    }
+    return;
+  }
   if (suppressesNormalEmail(record)) return;
   const email = record?.email || invoice.customer_email || '';
   const paidUntil = invoicePeriodStart(invoice);
@@ -1098,15 +1150,76 @@ const recordInvoicePaid = async (invoice) => {
   const subscriptionId = stripeId(invoice.subscription || invoice.parent?.subscription_details?.subscription);
   if (!subscriptionId || !adminDb || !(invoice.amount_paid > 0)) return;
   const reference = adminDb.collection('subscriptions').doc(subscriptionId);
+  const existing = (await reference.get()).data();
+  if (existing?.membershipAutoRenew === true || existing?.items?.some((item) => item.membershipAutoRenew)) {
+    const renewalYear = invoiceClubYear(invoice, existing);
+    const paidAt = (invoice.status_transitions?.paid_at || invoice.created || Math.floor(Date.now() / 1000)) * 1000;
+    const membershipIds = [...new Set((existing.items || []).filter((item) => item.membershipAutoRenew)
+      .flatMap((item) => item.membershipIds || []))];
+    const members = membershipIds.length ? await adminDb.getAll(...membershipIds.map((id) => adminDb.collection('memberships').doc(id))) : [];
+    const renewedManually = members.some((document) => {
+      const grace = document.data()?.membershipRenewalGrace;
+      return grace?.invoiceId === invoice.id && grace.membershipRenewedManually === true;
+    });
+    if (renewedManually || paidAt >= membershipRenewalGraceEnd(renewalYear).getTime()) {
+      const paymentIntentId = stripeId(invoice.payment_intent);
+      if (!paymentIntentId) throw new Error(`Could not refund membership renewal invoice ${invoice.id} paid after its grace period.`);
+      await stripeRequest('refunds', [['payment_intent', paymentIntentId]], 'POST',
+        { idempotencyKey: `${invoice.id}-membership-grace-expired-refund` });
+      await attention.raise('membership-renewal-grace', invoice.id, { subscriptionId, email: existing.email || '',
+        detail: `Membership renewal invoice ${invoice.id} was paid after its one-month grace period or after the member renewed manually, and has been refunded. Confirm the membership's status with the member.` });
+      return;
+    }
+  }
   const claim = await adminDb.runTransaction(async (transaction) => {
     const document = await transaction.get(reference);
     if (!document.exists) return { record: null };
-    if ((document.data().receiptedInvoices || []).includes(invoice.id)) return null;
-    transaction.update(reference, { receiptedInvoices: FieldValue.arrayUnion(invoice.id), updatedAt: Timestamp.now() });
-    return { record: document.data() };
+    const record = document.data();
+    if ((record.receiptedInvoices || []).includes(invoice.id)) return null;
+    const renewalItems = (record.items || []).filter((item) => item.membershipAutoRenew === true);
+    const renewalYear = renewalItems.length ? invoiceClubYear(invoice, record) : null;
+    const membershipIds = renewalItems.length ? [...new Set(renewalItems.flatMap((item) => item.membershipIds || []))] : [];
+    const memberReferences = membershipIds.map((id) => adminDb.collection('memberships').doc(id));
+    const memberDocuments = memberReferences.length ? await transaction.getAll(...memberReferences) : [];
+    const paidAt = Timestamp.now();
+    const termEnd = renewalYear ? Timestamp.fromDate(clubYearDates(renewalYear).end) : null;
+    transaction.update(reference, { receiptedInvoices: FieldValue.arrayUnion(invoice.id), updatedAt: paidAt });
+    if (renewalYear) {
+      for (const memberDocument of memberDocuments.filter((candidate) => candidate.exists)) {
+        const member = memberDocument.data();
+        const item = renewalItems.find((candidate) => candidate.membershipIds?.includes(memberDocument.id));
+        if (!item) continue;
+        const existingEnd = member.validUntil?.toMillis?.() || 0;
+        transaction.set(adminDb.collection('membershipTerms').doc(`${memberDocument.id}_${renewalYear}`), {
+          membershipId: memberDocument.id, clubYear: renewalYear, tier: member.membershipTier || item.membershipTier || 'adult',
+          source: 'website', start: Timestamp.fromDate(clubYearDates(renewalYear).start), end: termEnd,
+          orderRef: item.orderRef, updatedAt: paidAt,
+          revokedAt: FieldValue.delete(), revokeReason: FieldValue.delete(), revokedBy: FieldValue.delete()
+        }, { merge: true });
+        transaction.set(memberDocument.ref, {
+          renewalMethod: 'website', clubYears: FieldValue.arrayUnion(renewalYear),
+          validUntil: existingEnd > termEnd.toMillis() ? member.validUntil : termEnd,
+          membershipRenewalGrace: FieldValue.delete(), updatedAt: paidAt
+        }, { merge: true });
+      }
+    }
+    return { record };
   });
   if (!claim) return;
   const { record } = claim;
+  if (record?.items?.some((item) => item.membershipAutoRenew) && record.membershipAutoRenew) {
+    try {
+      const subscription = await stripeRequest(`subscriptions/${encodeURIComponent(subscriptionId)}`, null, 'GET');
+      if (subscriptionLive(subscription) && subscription.cancel_at) {
+        await stripeRequest(`subscriptions/${encodeURIComponent(subscriptionId)}`, [['cancel_at', '']], 'POST',
+          { idempotencyKey: `${invoice.id}-membership-grace-cancel-clear` });
+      }
+    } catch (error) {
+      console.error('Could not clear the membership grace-period cancellation after payment:', error.message);
+      await attention.raise('membership-renewal-grace', subscriptionId, { subscriptionId, email: record.email || '',
+        detail: `Membership renewal subscription ${subscriptionId} was paid, but its scheduled end could not be cleared: ${error.message}` });
+    }
+  }
   if (suppressesNormalEmail(record)) return;
   const email = record?.email || invoice.customer_email || '';
   if (!email) return;
@@ -1190,7 +1303,7 @@ const recordSubscriptionEnded = async (subscription) => {
     ...((voided.length || endedEarly) ? { needsStaff: true } : {})
   }, { merge: true });
   let emailed = false;
-  if (endedEarly && !data.finalFailureEmailedAt && data.email && !suppressesNormalEmail(data)) {
+  if (endedEarly && !data.membershipAutoRenew && !data.finalFailureEmailedAt && data.email && !suppressesNormalEmail(data)) {
     const links = await subscriptionLinks(reference, data);
     emailed = await sendEmail({ to: data.email, ...subscriptionStoppedEmail({ names: data.names || [], itemNames: subscriptionItemNames(data), yearly: data.interval === 'year',
       paidUntil: paidUntil ? paidUntil.seconds : 0, ...links, contact: TREASURER_REPLY_TO }), record: { kind: 'subscription-stopped', subscriptionId: subscription.id } })
@@ -1921,7 +2034,10 @@ registerItemActionRoutes(app, { requireAdmin, db: () => adminDb, stripeRequest,
 registerAdminAccessRoutes(app, { requireAdmin, auth: () => adminAuth, db: () => adminDb, localFirebase });
 registerMemberCheckRoutes(app, { requireAdmin, db: () => adminDb });
 const { loadReceiptPersonFields, receiptPeopleWithRecords } = registerReceiptEmailRoutes(app, { requireAdmin, db: () => adminDb });
-const { sendDueWelcomeEmails } = registerWelcomeEmailRoutes(app, { requireAdmin, db: () => adminDb, sendEmail: (...args) => sendEmail(...args), attention });
+const sendMembershipGraceNotices = createMembershipRenewalGraceSender({ db: () => adminDb, stripeRequest: (...args) => stripeRequest(...args),
+  sendEmail: (...args) => sendEmail(...args), attention, publicSite, recordInvoicePaid, contact: TREASURER_REPLY_TO });
+const { sendDueWelcomeEmails } = registerWelcomeEmailRoutes(app, { requireAdmin, db: () => adminDb,
+  sendEmail: (...args) => sendEmail(...args), attention, sendMembershipGraceNotices });
 registerTimetableRoutes(app, { requireAdmin, db: () => adminDb });
 const { loadTripDiscounts } = registerTripDiscountRoutes(app, { requireAdmin, db: () => adminDb,
   loadCatalogue: allProducts });
@@ -2380,6 +2496,14 @@ const startCheckout = async (req, res, credit = null) => {
       return res.status(400).json({ error: 'Your basket contains an unavailable item. Please refresh the shop.' });
     }
     const now = requestNow(req);
+    const checkoutHasMembership = catalogItems.some(isMembership);
+    if (checkoutHasMembership && typeof req.body.membershipAutoRenew !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
+    }
+    if (req.body.membershipAutoRenew !== undefined && typeof req.body.membershipAutoRenew !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
+    }
+    const membershipAutoRenew = checkoutHasMembership && req.body.membershipAutoRenew === true;
     const selected = catalogItems.map((item, index) => ({ ...item, lineId: lineIds[index],
       ...(isMerchandise(item) ? { size: typeof requestedItems[index]?.size === 'string' ? requestedItems[index].size.trim().slice(0, 40) : '' } : {}),
       ...(clubYearKind(item) ? { clubYearChoice: resolveClubYearChoice(item, requestedItems[index]?.clubYearChoice, now) } : {}) }));
@@ -2417,8 +2541,8 @@ const startCheckout = async (req, res, credit = null) => {
     const notices = checkNoticeAgreement(await loadNotices(adminDb), req.body.noticeVersions);
     if (notices.error) return res.status(400).json({ code: notices.code, error: notices.error });
     // From here each line covers one club year; a 'both' line becomes this year's line and a next-year line.
-    const lines = expandClubYearLines(selected);
     const linePeople = expandPeopleLines(people, selected);
+    const lines = withMembershipAutoRenew(expandClubYearLines(selected), linePeople, membershipAutoRenew, now);
     const getsMembership = new Set(peopleGrantedMembership(lines, linePeople).map((person) => person.id));
     const nextYearEnd = clubYearDates(clubYearOf(now) + 1).end.getTime();
     const storedPeople = [];
@@ -2593,6 +2717,7 @@ const startCheckout = async (req, res, credit = null) => {
       ...(item.interval === 'year' && item.yearlyAmount > 0 ? { yearly: true } : {}),
       ...(item.volunteerBenefit ? { volunteerBenefit: true } : {}),
       ...(item.clubYear ? { clubYear: item.clubYear, clubYearPart: item.clubYearPart, label: item.label } : {}),
+      ...(item.membershipAutoRenew ? { membershipAutoRenew: true, autoRenewClubYear: item.autoRenewClubYear } : {}),
       ...(item.sourceLineId !== item.lineId ? { sourceLineId: item.sourceLineId } : {}),
       ...(item.monthlyBilling ? { monthlyPence: toPence(item.monthlyAmount) } : {}),
       ...(item.interval === 'year' ? { yearlyPence: toPence(item.yearlyAmount) } : {}),
@@ -2620,10 +2745,11 @@ const startCheckout = async (req, res, credit = null) => {
     // are then set up after payment, one Stripe subscription for each interval, club year and first full payment date
     // (see setUpSubscriptions); they carry on until cancelled.
     const debited = items.filter(isRecurringLine);
-    const groupKey = (item) => `${item.interval}:${item.clubYear}:${item.firstDebitAt.toMillis()}`;
+    const groupKey = (item) => `${item.interval}:${item.membershipAutoRenew ? 'membership' : 'services'}:${item.autoRenewClubYear || item.clubYear}:${item.firstDebitAt.toMillis()}`;
     const groups = [...new Set(debited.map(groupKey))].map((key) => {
       const groupItems = debited.filter((item) => groupKey(item) === key);
-      return { interval: groupItems[0].interval, clubYear: groupItems[0].clubYear, lineIds: groupItems.map((item) => item.lineId), firstDebitAt: groupItems[0].firstDebitAt };
+      return { interval: groupItems[0].interval, clubYear: groupItems[0].autoRenewClubYear || groupItems[0].clubYear,
+        membershipAutoRenew: groupItems[0].membershipAutoRenew === true, lineIds: groupItems.map((item) => item.lineId), firstDebitAt: groupItems[0].firstDebitAt };
     }).sort((a, b) => a.firstDebitAt.toMillis() - b.firstDebitAt.toMillis() || a.clubYear - b.clubYear || (a.interval === 'month' ? -1 : 1));
     const subscriptionPlan = groups.length ? { status: 'pending', lineIds: debited.map((item) => item.lineId), groups } : null;
     // Stripe will not take a £0 payment, so a fully discounted basket with no monthly payments is completed here instead.
@@ -2634,6 +2760,7 @@ const startCheckout = async (req, res, credit = null) => {
       discountCode: discountDocument?.id || '', stripeSessionId: freeSessionId || creditId,
       people: storedPeople, siteUrl, billingMode: hasRecurringItem ? 'monthly' : 'annual', receiptTokenHash: hashAccessToken(receiptToken), stockProductIds: reservedStockIds, policyVersions,
       noticeAgreement: notices.versions.length ? { versions: notices.versions, agreedAt: Timestamp.now(), ...(credit ? { recordedBy: credit.creditedBy } : {}) } : null, subscriptionPlan,
+      membershipRenewalConsent: selected.some(isMembership) ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
       photoConsentAsked: people.length > 0, payment: credit,
       retryOf: retried && retried.order.status === 'payment_failed' ? retried.reference.id : '', restartOf });
     orderCreated = true;
