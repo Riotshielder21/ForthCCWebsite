@@ -254,10 +254,10 @@ for (const width of [390, 1280]) {
     await page.goto('/history');
     const history = page.getByRole('tabpanel', { name: 'History' });
     const headings = history.getByRole('heading', { level: 3 });
-    await expect(headings.first()).toHaveText('A regatta before a club');
+    await expect(headings.first()).toHaveText('A regatta, a club, a name. The Oldest in the World?');
     await expect(headings.last()).toHaveText('A place to learn on the Union Canal');
     const regattaEvidence = await history.locator('[data-tile-id="aberdour-regatta"] p').textContent();
-    expect(regattaEvidence).toMatch(/twenty-seventh.*1858, not 1857.*fifteenth.*thirtieth/s);
+    expect(regattaEvidence).toMatch(/twenty-seventh.*first would be in 1858.*fifteenth.*thirtieth/s);
     await expect(history.getByRole('link', { name: 'The Scotsman, 25 March 1873, p. 7' })).toHaveAttribute('href', /18730325&page=0007&article=110$/);
     await expect(history.getByRole('link', { name: 'Forth newsletter, January 1974, printed p. 7' })).toHaveAttribute('href', /Jan-74\.pdf#page=9$/);
     const scans = history.getByRole('img');
@@ -281,7 +281,7 @@ test('the 1858 regatta age uses the current year without changing published hist
     await page.clock.setFixedTime(new Date(`${year}-06-01T12:00:00Z`));
     await page.goto('/history');
     const history = page.getByRole('tabpanel', { name: 'History' });
-    await expect(history.getByText(`The Aberdour regatta of 1858 was ${age} years ago.`, { exact: false })).toBeVisible();
+    await expect(history.getByText(`The Aberdour regatta of 1858 was ${age} years ago,`, { exact: false })).toBeVisible();
     await expect(history.locator('[data-content-field="historyBody"]')).toHaveText(historyBody);
   }
 });
@@ -302,7 +302,7 @@ test('the locally hosted club issues are available from the history and magazine
   await expect(page.getByRole('link', { name: 'July (No. 1)', exact: true }))
     .toHaveAttribute('href', '/documents/history/197407-Kayak-Magazine-Jul-74.pdf');
   await expect(page.getByRole('link', { name: 'July', exact: true }))
-    .toHaveAttribute('href', /canoeingresults\.com/);
+    .toHaveAttribute('href', /^https:\/\/canoeingresults\.com\//);
 });
 
 test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
