@@ -982,7 +982,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
   const report = (await reportFor('orders', first.json.orderRef)).json.records.find((record) => record.id === first.json.orderRef);
   assert.deepEqual(report.items.map((item) => item.name).sort(), ['Club tee (M)', 'Club tee (S)']);
 
-  const remove = (orderRef) => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, acknowledgeStripe: true, reason: 'Refunded' } });
+  const remove = (orderRef) => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason: 'Refunded' } });
   assert.equal((await remove(first.json.orderRef)).status, 200);
   assert.deepEqual((await stock(tee)).remaining, { S: 1, M: 2 }, 'deleting the refunded order returns its stock');
 
@@ -1006,7 +1006,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
 await test('deleted orders keep a masked audit entry and GDPR erasure removes a person everywhere but keeps the accounts', async () => {
   const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', ...body } });
   const preview = (body) => call('POST', '/api/admin/gdpr/preview', { headers: admin, body });
-  const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, acknowledgeStripe: true, reason } });
+  const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason } });
 
   const gdpr = email('gdpr');
   const details = adultDetails({ firstName: 'Gail', lastName: 'Erase', dob: yearsAgo(41, 3, 3), email: gdpr });
@@ -1049,11 +1049,11 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const before = (await db.collection('orders').doc(membershipOrder).get()).data();
   const total = before.totalPence;
   assert.ok(before.receiptTokenHash);
-  const noReason = await erase({ ...identity, scope: 'person', confirm: 'ERASE', reason: '' });
+  const noReason = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: '' });
   assert.equal(noReason.status, 400, 'erasure needs a reason');
   assert.match(noReason.json.error, /reason/i);
   assert.equal((await membershipsFor(gdpr)).length, 1, 'nothing is erased without a reason');
-  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE' });
+  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(erased.status, 200, erased.text);
   assert.equal(erased.json.erased, 1);
   assert.equal((await membershipsFor(gdpr)).length, 0);
@@ -1071,7 +1071,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   assert.ok(trail, 'the erasure itself is recorded');
   assert.deepEqual([trail.kind, trail.reason], ['deletion', 'Asked to be forgotten']);
   assert.equal(JSON.stringify(trail.summary).includes(gdpr), false);
-  assert.equal((await erase({ ...identity, scope: 'person', confirm: 'ERASE' })).status, 404, 'nothing is left to erase');
+  assert.equal((await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true })).status, 404, 'nothing is left to erase');
 
   const family = email('gdpr-family');
   const familyLines = [{ ...lineFor('membership-family', 0), lineId: `gdpr-family-${run}` }];
@@ -1085,15 +1085,15 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const kid = people.find((record) => record.firstName === 'Kit');
   const shown = await preview({ membershipId: parent.id });
   assert.deepEqual([shown.json.family.length, shown.json.remaining.length], [3, 2]);
-  assert.equal((await erase({ membershipId: parent.id, confirm: 'ERASE' })).json.requiresFamilyChoice, true);
-  const missing = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE' });
+  assert.equal((await erase({ membershipId: parent.id, confirm: 'ERASE', confirmCancellation: true })).json.requiresFamilyChoice, true);
+  const missing = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(missing.status, 400);
   assert.equal(missing.json.requiresSharedDetails, true);
   assert.equal((await membershipsFor(family)).length, 3, 'nothing was erased');
 
   const sharedDetails = { contactName: 'Sam New', contactRelationship: 'Parent', phone: '+447911123462', email: email('gdpr-new'), address: '9 New Road', postcode: 'EH9 9ZZ',
     emergencyName: 'Pat New', emergencyPhone: '+447911123463', emergencyRelationship: 'Friend' };
-  const only = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', sharedDetails });
+  const only = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, sharedDetails });
   assert.equal(only.status, 200, only.text);
   const stayed = await membershipsFor(sharedDetails.email);
   assert.equal(stayed.length, 2, 'the rest of the family moves to the new shared details');
@@ -1101,7 +1101,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
     && record.household.contactName === 'Sam New'));
   assert.equal((await db.collection('orders').doc(familyOrder).get()).data().email, '***', 'the removed household contact email is redacted');
 
-  const everyone = await erase({ membershipId: kid.id, scope: 'family', confirm: 'ERASE' });
+  const everyone = await erase({ membershipId: kid.id, scope: 'family', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(everyone.status, 200, everyone.text);
   assert.equal(everyone.json.erased, 2);
   assert.equal((await membershipsFor(sharedDetails.email)).length, 0);
@@ -1111,7 +1111,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const subDetails = adultDetails({ firstName: 'Sub', lastName: 'Erase', dob: yearsAgo(44, 4, 4), email: subscriber });
   await buy(subscriber, build(['membership-adult', 'blue-sub'], [subDetails]), { billingMode: 'monthly' });
   const [subscriberRecord] = await membershipsFor(subscriber);
-  const cancelled = await erase({ membershipId: subscriberRecord.id, scope: 'person', confirm: 'ERASE' });
+  const cancelled = await erase({ membershipId: subscriberRecord.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(cancelled.status, 200, cancelled.text);
   assert.equal(cancelled.json.subscriptionsCancelled, 1);
   assert.ok(cancelled.json.manual.some((step) => /Stripe/.test(step)));
@@ -1914,12 +1914,11 @@ await test('deleting a member stops their monthly payments without a refund; the
   const remove = (body) => call('DELETE', `/api/admin/records/members/${doraId}`, { headers: admin, body: { confirmId: doraId, reason: 'Left the club', ...body } });
 
   const unchecked = await remove({});
-  assert.equal(unchecked.status, 409, 'Stripe must still be checked for subscriptions set up outside the website');
-  assert.equal(unchecked.json.requiresStripeAcknowledgement, true);
+  assert.equal(unchecked.status, 400, 'payment cancellation must be confirmed');
   assert.ok(activeSubscriptionItems((await db.collection('subscriptions').doc(subscriptionId).get()).data()).some((item) => item.membershipIds.includes(doraId)),
     'nothing is cancelled until the deletion is confirmed');
 
-  const deleted = await remove({ acknowledgeStripe: true });
+  const deleted = await remove({ confirmDeletion: true, confirmCancellation: true });
   assert.equal(deleted.status, 200, deleted.text);
   assert.deepEqual(deleted.json.stoppedMonthly.map((entry) => entry.id), [subscriptionId]);
   assert.equal((await db.collection('memberships').doc(doraId).get()).exists, false);
@@ -1947,9 +1946,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   const [subscriptionId] = order.stripeSubscriptionIds;
 
   const blocked = await call('DELETE', `/api/admin/records/orders/${result.json.orderRef}`, { headers: admin, body: { confirmId: result.json.orderRef, reason: 'Test order' } });
-  assert.equal(blocked.status, 409, 'an order cannot be deleted while its monthly payments run');
-  assert.equal(blocked.json.code, 'active_monthly_payments');
-  assert.deepEqual(blocked.json.activeMonthly.map((entry) => entry.id), [subscriptionId]);
+  assert.equal(blocked.status, 400, 'an order cannot be deleted without payment cancellation confirmation');
 
   const session = await detailsSession(payer);
   const details = await call('GET', '/api/my-details', { headers: session });
@@ -2316,7 +2313,7 @@ await test('GDPR suppresses normal payment emails during erasure and for late we
   assert.equal((await reference.get()).data().status, 'active', 'a webhook must not race the erasure workflow');
   assert.equal((await mails()).length, before);
   const erased = await call('POST', '/api/admin/gdpr/erase', { headers: admin, body: {
-    membershipId: member.id, scope: 'person', confirm: 'ERASE', reason: 'Asked to be forgotten'
+    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten'
   } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal((await sendWebhook(ended)).status, 200);
