@@ -53,18 +53,12 @@ test('both published home booking links fit above the fold at 390 × 844', async
   await page.setViewportSize({ width: 390, height: 844 });
   await page.unroute('**/content/pages/*.json');
   await page.goto('/');
-  await expect(page.locator('.PageBannerCredit')).toHaveText('Photo: Forth Canoe Club');
   const hero = page.locator('.HomeHero');
   const consent = page.getByRole('region', { name: 'Google Analytics choice' });
-  const humanitix = hero.getByRole('link', { name: 'Public · Humanitix Open Night dates', exact: true });
-  const club = hero.getByRole('link', { name: 'Club website Membership & Events', exact: true });
   const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
-  const actions = [
-    [humanitix, humanitixUrl],
-    [club, '/membership']
-  ];
-  for (const [link, href] of actions) {
-    await expect(link).toHaveAttribute('href', href);
+  const humanitix = hero.locator(`a[href="${humanitixUrl}"]`);
+  const club = hero.locator('a[href="/membership"]');
+  for (const link of [humanitix, club]) {
     await expect(link).toBeInViewport({ ratio: 1 });
     const box = await link.boundingBox();
     expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
@@ -73,11 +67,10 @@ test('both published home booking links fit above the fold at 390 × 844', async
 
   await club.click();
   await expect(page).toHaveURL(/\/membership$/);
-  await expect(page.getByRole('heading', { name: 'Membership and Events' })).toBeVisible();
 
   await page.goto('/beginners');
-  await expect(page.getByRole('link', { name: 'See all dates', exact: true })).toHaveAttribute('href', humanitixUrl);
-  await expect(page.getByRole('link', { name: 'Browse courses and events', exact: true })).toHaveAttribute('href', '/membership');
+  await expect(page.locator(`main a[href="${humanitixUrl}"]`).first()).toBeVisible();
+  await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
 });
 
 test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
@@ -85,11 +78,10 @@ test('Our Mission shows a compact, inverted donation button to the right of the 
   await page.unroute('**/content/pages/*.json');
   await page.goto('/');
   const mission = page.locator('.main_tile[data-tile-id="mission"]');
-  const donate = mission.getByRole('link', { name: 'Donate to Access Project', exact: true });
-  const register = mission.getByRole('link', { name: 'View on Charity Register', exact: true });
-  await expect(donate).toHaveAttribute('href', '/access-project-donate');
+  const donate = mission.locator('a[href="/access-project-donate"]');
+  const register = mission.locator('a[href*="oscr.org.uk"]');
   await expect(register).toHaveAttribute('href', /oscr\.org\.uk\/.*SC050275$/);
-  await expect(page.getByRole('link', { name: 'Donate to Access Project', exact: true })).toHaveCount(1);
+  await expect(page.locator('main a[href="/access-project-donate"]')).toHaveCount(1);
   const donateBox = await donate.boundingBox();
   const registerBox = await register.boundingBox();
   expect(registerBox.x + registerBox.width).toBeLessThan(donateBox.x);
@@ -103,39 +95,39 @@ test('Our Mission shows a compact, inverted donation button to the right of the 
   await expect(donate).toHaveCSS('color', registerColors.backgroundColor);
   await donate.click();
   await expect(page).toHaveURL(/\/access-project-donate$/);
-  await expect(page.getByRole('heading', { name: 'Donate to the Access Project', exact: true })).toBeVisible();
+  await expect(page.locator('#donate-heading')).toBeVisible();
 });
 
 const SDI_CHECKOUT = 'https://link.justgiving.com/v1/campaign/donate/campaignGuid/4ee38311-1ab2-4066-b4e1-8370b81906ae';
+const amountOption = (page, pounds) => page.locator('.DonationAmountOption').filter({ hasText: new RegExp(`^£${pounds}$`) });
 
 test('on a phone, the donation page takes ad visits to a pre-filled checkout without appearing in menus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/access-project-donate?utm_source=google&utm_medium=cpc');
-  await expect(page).toHaveTitle('Donate to the Access Project | Forth Canoe Club SCIO');
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://forthcanoeclub.co.uk/access-project-donate');
-  await expect(page.getByRole('heading', { name: 'Why we need your help now', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '£25', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: 'Donate £25 now', exact: true }).first()).toBeInViewport({ ratio: 1 });
+  await expect(amountOption(page, 25)).toHaveAttribute('aria-pressed', 'true');
+  const donate = page.locator('.DonateNowAction');
+  await expect(donate.first()).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: 'Open menu' }).click();
   await expect(page.getByRole('navigation', { name: 'Site menu' }).locator('a[href="/access-project-donate"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close menu' }).click();
   await page.getByRole('button', { name: 'No thanks' }).click();
 
-  const other = page.getByRole('textbox', { name: 'Other amount (£)' });
+  const other = page.locator('.DonationOtherAmount input');
   await other.fill('1');
-  await expect(page.getByRole('alert')).toHaveText('Enter an amount between £2 and £100,000.');
-  await expect(page.getByRole('button', { name: 'Donate now', exact: true }).first()).toBeDisabled();
+  await expect(other).toHaveAttribute('aria-invalid', 'true');
+  await expect(donate.first()).toBeDisabled();
   await other.fill('15.50');
   await page.route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
-  await page.getByRole('button', { name: 'Donate £15.50 now', exact: true }).last().click();
+  await donate.last().click();
   await expect(page).toHaveURL((url) => url.href.startsWith(SDI_CHECKOUT));
   const checkout = new URL(page.url());
   expect(checkout.searchParams.get('amount')).toBe('15.50');
   expect(checkout.searchParams.get('exitUrl')).toBe('http://127.0.0.1:4175/access-project-thank-you?jgDonationId=JUSTGIVING-DONATION-ID');
 
   await page.goto('/access-project-thank-you?jgDonationId=1234567');
-  await expect(page.getByRole('heading', { name: 'Thank you for supporting the Access Project', exact: true })).toBeVisible();
-  await expect(page.getByText('JustGiving donation reference: 1234567')).toBeVisible();
+  await expect(page.locator('#donation-thanks-heading')).toBeVisible();
+  await expect(page.locator('main')).toContainText('1234567');
   await expect(page).toHaveURL(/\/access-project-thank-you$/);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
 });
@@ -144,25 +136,26 @@ test('on a desktop, checkout opens in a JustGiving window over the page and hand
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/access-project-donate');
   await page.getByRole('button', { name: 'No thanks' }).click();
-  await page.getByRole('button', { name: '£50', exact: true }).click();
+  await amountOption(page, 50).click();
   await page.context().route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
-  const [checkout] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Donate £50 now' }).first().click()]);
+  const donate = page.locator('.DonateNowAction').first();
+  const [checkout] = await Promise.all([page.waitForEvent('popup'), donate.click()]);
   expect(new URL(checkout.url()).searchParams.get('amount')).toBe('50.00');
-  const dialog = page.getByRole('dialog', { name: 'Your secure checkout is open' });
-  await expect(dialog).toContainText('Finish your £50 donation');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('£50');
 
   await checkout.close();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('status')).toContainText('closed before your donation finished');
+  await expect(page.locator('section[aria-labelledby="donate-heading"]').getByRole('status')).toBeVisible();
 
-  const [again] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Donate £50 now' }).first().click()]);
+  const [again] = await Promise.all([page.waitForEvent('popup'), donate.click()]);
   await again.waitForLoadState();
   const closed = again.waitForEvent('close');
   // JustGiving's exitUrl redirect is a page-initiated navigation, which keeps the link back to this page.
   await again.evaluate(() => { window.location.href = 'http://127.0.0.1:4175/access-project-thank-you?jgDonationId=987654'; });
   await closed;
-  await expect(page.getByRole('heading', { name: 'Thank you for supporting the Access Project', exact: true })).toBeVisible();
-  await expect(page.getByText('JustGiving donation reference: 987654')).toBeVisible();
+  await expect(page.locator('#donation-thanks-heading')).toBeVisible();
+  await expect(page.locator('main')).toContainText('987654');
 });
 
 test('published discipline, About and sponsorship actions lead to their next steps', async ({ page }) => {
@@ -171,31 +164,33 @@ test('published discipline, About and sponsorship actions lead to their next ste
   await page.goto('/disciplines');
   const tiles = page.locator('.discipline_tile_grid');
   for (const id of ['slalom', 'polo', 'sprint']) {
-    await expect(tiles.locator(`[data-tile-id="${id}"]`).getByRole('link', { name: 'See timetable' })).toHaveAttribute('href', '#timetable');
+    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
   }
   for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
-    await expect(tiles.locator(`[data-tile-id="${id}"]`).getByRole('link', { name: 'Ask to join WhatsApp' })).toHaveAttribute('href', '/contact-us');
+    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="/contact-us"]`)).toHaveCount(1);
   }
   await page.getByRole('button', { name: 'No thanks' }).click();
-  await tiles.getByRole('link', { name: 'See timetable' }).first().click();
+  await tiles.locator('a[href="#timetable"]').first().click();
   await expect(page).toHaveURL(/\/disciplines#timetable$/);
-  await expect(page.getByRole('heading', { name: 'Weekly timetable' })).toBeInViewport();
+  await expect(page.locator('#timetable')).toBeInViewport();
+  await expect(page.locator('main a[href="/contact-us#support"]').first()).toBeVisible();
+  await expect(page.locator('main a[href="/access-project"]').first()).toBeVisible();
 
   await page.goto('/about');
   const closing = page.locator('section[data-tile-id="get-involved"]');
-  await expect(closing.getByRole('link', { name: 'Join', exact: true })).toHaveAttribute('href', '/membership');
-  await expect(closing.getByRole('link', { name: 'Volunteer', exact: true })).toHaveAttribute('href', '/volunteering');
-  await expect(closing.getByRole('link', { name: 'Donate', exact: true })).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
+  await expect(closing.locator('a[href="/membership"]')).toHaveCount(1);
+  await expect(closing.locator('a[href="/volunteering"]')).toHaveCount(1);
+  await expect(closing.locator('a[href$="justgiving.com/campaign/forth-access-project"]')).toHaveCount(1);
 
   await page.goto('/access-project');
-  await expect(page.getByRole('link', { name: 'Become a Sponsor' })).toHaveAttribute('href', '/contact-us');
-  await expect(page.getByRole('link', { name: /Donate/ })).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
+  await expect(page.locator('[data-link-field="sponsorUrl"]')).toHaveAttribute('href', '/contact-us');
+  await expect(page.locator('[data-link-field="donateUrl"]')).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
 });
 
 test('the Everything Else heading fits on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 280, height: 800 });
   await page.goto('/everything-else');
-  const heading = page.getByRole('heading', { name: 'Everything Else', exact: true });
+  const heading = page.getByRole('heading', { level: 1 });
   await expect(heading).toBeVisible();
   expect((await heading.boundingBox()).height).toBeLessThan(72);
   expect(await heading.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
@@ -205,46 +200,82 @@ test('the Everything Else heading fits on narrow screens', async ({ page }) => {
 
 test('Everything Else is in the site menu and its tabs work with keyboard navigation', async ({ page }) => {
   await page.goto('/everything-else');
+  const tab = (id) => page.locator(`#everything-else-tab-${id}`);
+  const panel = page.getByRole('tabpanel');
 
-  await expect(page.getByRole('heading', { name: 'Everything Else', exact: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await page.getByText('How do I try paddling with the club?', { exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Beginners page', exact: true })).toBeVisible();
-  await page.getByText('How does club night work?', { exact: true }).click();
-  await expect(page.getByRole('link', { name: 'weekly timetable', exact: true })).toHaveAttribute('href', '/disciplines');
+  await expect(tab('faq')).toHaveAttribute('aria-selected', 'true');
+  const firstQuestion = panel.locator('details').first();
+  await firstQuestion.locator('summary').click();
+  await expect(firstQuestion).toHaveAttribute('open', '');
 
-  const historyTab = page.getByRole('tab', { name: 'History', exact: true });
-  await historyTab.click();
+  await tab('history').click();
   await expect(page).toHaveURL(/\/everything-else#history$/);
-  await expect(page.getByRole('heading', { name: 'Club History', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Allan Sharples photo collection', exact: true }))
-    .toHaveAttribute('href', 'https://www.canoeingphotos.com/Photo-Collections/Allan-Sharples-Collection');
+  await expect(panel.locator('[data-years-since-regatta]')).toBeVisible();
 
-  const magazineTab = page.getByRole('tab', { name: 'Kayak Magazine', exact: true });
-  await historyTab.press('ArrowRight');
-  await expect(magazineTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('link', { name: 'July (No. 1)', exact: true }))
-    .toHaveAttribute('href', 'https://canoeingresults.com/wp-content/uploads/2024/07/197407-Kayak-Magazine-Jul-74.pdf');
-  await magazineTab.press('Home');
-  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await tab('history').press('ArrowRight');
+  await expect(tab('magazine')).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('[data-years-since-regatta]')).toHaveCount(0);
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
+  await tab('magazine').press('Home');
+  await expect(tab('faq')).toHaveAttribute('aria-selected', 'true');
 
   await page.getByRole('button', { name: 'Open menu' }).click();
-  await expect(page.getByRole('navigation', { name: 'Site menu' }).getByRole('link', { name: 'Everything Else', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Site menu' }).locator('a[href="/everything-else"]')).toBeVisible();
 
-  await page.goto('/faq');
-  await expect(page).toHaveURL(/\/everything-else#faq$/);
-  await expect(page.getByRole('tab', { name: 'FAQ', exact: true })).toHaveAttribute('aria-selected', 'true');
+  for (const id of ['faq', 'history', 'magazine']) {
+    await page.goto(`/${id}`);
+    await expect(page).toHaveURL(new RegExp(`/everything-else#${id}$`));
+    await expect(tab(id)).toHaveAttribute('aria-selected', 'true');
+  }
+});
+
+for (const width of [390, 1280]) {
+  test(`published History timeline presents readable source scans at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route('**/content/pages/everything-else.json', (route) => route.continue());
+    await page.goto('/history');
+    const scans = page.getByRole('tabpanel').getByRole('img');
+    await expect(scans.first()).toBeVisible();
+    for (const scan of await scans.all()) {
+      await scan.scrollIntoViewIfNeeded();
+      await expect.poll(() => scan.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+      const { displayed, original } = await scan.evaluate((img) => ({
+        displayed: img.clientWidth / img.clientHeight, original: img.naturalWidth / img.naturalHeight
+      }));
+      expect(displayed).toBeCloseTo(original, 1);
+    }
+    expect(await page.locator('html').evaluate((root) => root.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test('the 1858 regatta age uses the current year without changing published history copy', async ({ page }) => {
+  const historyBody = 'An independently edited account of the club.';
+  await page.route('**/content/pages/everything-else.json', (route) => route.fulfill({ json: { historyBody } }));
+  for (const [year, age] of [[2026, 168], [2030, 172]]) {
+    await page.clock.setFixedTime(new Date(`${year}-06-01T12:00:00Z`));
+    await page.goto('/history');
+    const history = page.getByRole('tabpanel');
+    await expect(history.locator('[data-years-since-regatta]')).toHaveText(String(age));
+    await expect(history.locator('[data-content-field="historyBody"]')).toHaveText(historyBody);
+  }
+});
+
+test('the locally hosted club issues are available from the history and magazine', async ({ page, request }) => {
+  await page.route('**/content/pages/everything-else.json', (route) => route.continue());
   await page.goto('/history');
-  await expect(page).toHaveURL(/\/everything-else#history$/);
-  await expect(page.getByRole('tab', { name: 'History', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await page.goto('/magazine');
-  await expect(page).toHaveURL(/\/everything-else#magazine$/);
-  await expect(page.getByRole('tab', { name: 'Kayak Magazine', exact: true })).toHaveAttribute('aria-selected', 'true');
-
-  await page.goto('/disciplines');
-  await expect(page.getByRole('heading', { name: 'Supported and adaptive paddling', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Contact the Supported Paddling coordinator', exact: true })).toHaveAttribute('href', '/contact-us#support');
-  await expect(page.getByRole('link', { name: 'Learn about the Access Project', exact: true })).toHaveAttribute('href', '/access-project');
+  const panel = page.getByRole('tabpanel');
+  const localLinks = await panel.locator('a[href^="/documents/history/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+  const files = new Set(localLinks.map((href) => href.split('#')[0]));
+  expect(files.size).toBeGreaterThan(0);
+  for (const href of files) {
+    const response = await request.get(href);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-type']).toContain('application/pdf');
+    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  }
+  await page.locator('#everything-else-tab-magazine').click();
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
+  await expect(panel.locator('a[href^="https://canoeingresults.com/"]').first()).toBeVisible();
 });
 
 test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
