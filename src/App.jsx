@@ -38,6 +38,8 @@ const ContactUsPage = lazy(pageModules['contact-us']);
 const SafeguardingPage = lazy(pageModules.safeguarding);
 const NoticesPage = lazy(pageModules.notices);
 const AccessProjectPage = lazy(pageModules['access-project']);
+const AccessProjectDonatePage = lazy(pageModules['access-project-donate']);
+const AccessProjectThanksPage = lazy(pageModules['access-project-thank-you']);
 const EverythingElsePage = lazy(pageModules['everything-else']);
 const AdminPage = lazy(pageModules.admin);
 const AdminReportsPage = lazy(pageModules['admin-reports']);
@@ -436,6 +438,7 @@ export default function App() {
     if (currentPage === 'payment-success') return <PaymentSuccessPage />;
     if (currentPage === 'payment-issue') return <PaymentIssuePage />;
     if (currentPage === 'subscription') return <SubscriptionContinuationPage />;
+    if (currentPage === 'access-project-thank-you') return <AccessProjectThanksPage />;
     if (currentPage === 'checkout') {
       return cart.length ? (
         <CheckoutPage
@@ -509,6 +512,8 @@ export default function App() {
         return <NoticesPage />;
       case 'access-project':
         return <AccessProjectPage />;
+      case 'access-project-donate':
+        return <AccessProjectDonatePage />;
       case 'everything-else':
         return <EverythingElsePage />;
       default:

@@ -41,6 +41,11 @@
       "id": "tile4",
       "group": "tiles",
       "type": "existing"
+    },
+    {
+      "id": "get-involved",
+      "group": "getInvolved",
+      "type": "existing"
     }
   ],
   "banner": {

@@ -2,20 +2,28 @@ import { BANNER_PAGES, currentTileLayout, getBanner, getSupporterTiles } from '.
 import { validateContentLinks } from '../utils/contentLinks.js';
 
 const field = (label, value, multiline = false) => ({ label, value, multiline });
+const ACCESS_DONATION_URL = 'https://www.justgiving.com/campaign/forth-access-project';
+const HUMANITIX_LISTING_URL = 'https://events.humanitix.com/host/forth-canoe-club';
 
 export const PAGE_CONTENT = {
   home: {
     label: 'Home',
     fields: {
       welcomeTitle: field('Welcome tile heading', 'Welcome'),
+      heroBookEyebrow: field('Hero public booking label', 'Public · Humanitix'),
+      heroBookAction: field('Hero public booking button', 'Open Night dates'),
+      heroBookUrl: field('Hero public booking URL', HUMANITIX_LISTING_URL),
+      heroJoinEyebrow: field('Hero club booking label', 'Club website'),
+      heroJoinAction: field('Hero club booking button', 'Membership & Events'),
+      heroJoinUrl: field('Hero club booking URL', '/membership'),
       welcome1: field('Welcome paragraph 1', "Welcome to Forth Canoe Club. We're a local, open, active, and friendly kayaking / canoeing club, right in the heart of Edinburgh. We can't wait to have you join us on the water!", true),
-      welcome2: field('Welcome paragraph 2', "If you're a complete beginner or a bit scared to start, don't let that get in the way — that's what we're here for!", true),
-      welcome3: field('Welcome paragraph 3 before link', 'We also cater to experienced, adventurous paddlers, already involved in a specific discipline or keen to compete.' , true),
-      welcome3Link: field('Welcome paragraph 3 link text', 'All are most welcome members.'),
-      welcome3After: field('Welcome paragraph 3 after link', '.'),
-      welcome4Before: field('Welcome paragraph 4 before link', 'Total beginners might find the easiest way to get started is at one of our', true),
-      welcome4Link: field('Welcome paragraph 4 link text', 'open nights'),
-      welcome4After: field('Welcome paragraph 4 after link', '— usually held on the first Thursday of every month.', true),
+      welcome2: field('Welcome paragraph 2', '', true),
+      welcome3: field('Welcome paragraph 3 before link', '', true),
+      welcome3Link: field('Welcome paragraph 3 link text', ''),
+      welcome3After: field('Welcome paragraph 3 after link', ''),
+      welcome4Before: field('Welcome paragraph 4 before link', '', true),
+      welcome4Link: field('Welcome paragraph 4 link text', ''),
+      welcome4After: field('Welcome paragraph 4 after link', '', true),
       welcome5Before: field('Welcome paragraph 5 before link', 'Any questions,'),
       welcome5Link: field('Welcome paragraph 5 link text', 'get in touch'),
       welcome5After: field('Welcome paragraph 5 after link', '.'),
@@ -23,15 +31,19 @@ export const PAGE_CONTENT = {
       welcome4Text: field('Welcome paragraph 4', '', true),
       welcome5Text: field('Welcome paragraph 5', '', true),
       startTitle: field('Where to Start heading', 'Where to Start'),
-      startIntro: field('Where to Start intro', 'Here are a few useful details:'),
+      startIntro: field('Where to Start intro', "New to paddling? We provide kit and coaching, and your first three trial sessions are free. Already paddle? Explore our disciplines and weekly timetable."),
+      startBeginnerAction: field('Where to Start beginners button', 'Beginners'),
+      startBeginnerUrl: field('Where to Start beginners URL', '/beginners'),
+      startDisciplinesAction: field('Where to Start disciplines button', 'Disciplines'),
+      startDisciplinesUrl: field('Where to Start disciplines URL', '/disciplines'),
       start1: field('Where to Start item 1 after map link', "marks our clubhouse on Edinburgh's Union Canal, where many of our activities take place.", true),
       start1Link: field('Map link text', 'This map'),
       start1Url: field('Map URL', 'https://www.google.com/maps/search/?api=1&query=Forth+Canoe+Club%2C+Harrison+Park%2C+Polwarth%2C+Edinburgh+EH11+1ED'),
       start2Before: field('Where to Start item 2 before link', 'Our'),
       start2Link: field('Contact link text', 'contact details are here'),
       start2After: field('Where to Start item 2 after link', '.'),
-      start3: field('Where to Start item 3', 'Children need to be 8 or older to join a kids class or to paddle in a one-person boat. Children under 8 can come to an open night, paddling together with a supervising adult in an open canoe.', true),
-      start4: field('Where to Start item 4', 'Young people under 16 must be supervised by an accompanying adult at club nights.', true),
+      start3: field('Welcome note about children', "Families are welcome. Children aged 8 and over can join a kids' class or paddle in a one-person boat. Younger children can come to an open night and share an open canoe with a supervising adult.", true),
+      start4: field('Welcome note about supervision', 'Young people under 16 must be accompanied and supervised by an adult at club nights.', true),
       start5Before: field('Where to Start item 5 before link', 'Information about our classes is on the'),
       start5Link: field('Disciplines link text', 'disciplines page'),
       start5After: field('Where to Start item 5 after link', '.'),
@@ -48,6 +60,8 @@ export const PAGE_CONTENT = {
       mission3: field('Mission item 3 text', 'To strive to increase participation in sport and recreation for individuals with disabilities or those facing barriers to other sports, by creating supportive environments, providing necessary resources, and championing adaptive sports initiatives.', true),
       charityLink: field('Charity register button', 'View on Charity Register'),
       charityUrl: field('Charity register URL', 'https://www.oscr.org.uk/about-charities/search-the-register/charity-details?number=SC050275'),
+      heroSupportAction: field('Access Project donation button', 'Donate to Access Project'),
+      heroSupportUrl: field('Access Project donation URL', '/access-project-donate'),
       quick1Eyebrow: field('Beginner tile label', 'Get Started'),
       quick1Title: field('Beginner tile heading', 'New to Paddling?'),
       quick1Body: field('Beginner tile text', 'Come along to one of our beginner sessions — no experience needed. We provide all kit and coaching. Your first 3 trial sessions are free.', true),
@@ -72,7 +86,7 @@ export const PAGE_CONTENT = {
     label: 'Membership & Events',
     fields: {
       title: field('Page heading', 'Membership and Events'),
-      intro: field('Page introduction', 'The club year runs from 1 March. Membership and annual kit hire cover the current club year. Subscriptions carry on until you cancel them, paid monthly on the 1st or yearly on 1 March.', true),
+      intro: field('Page introduction', 'Join the club or book courses, trips and other club events here. Some events are open to non-members; check the individual listing. The club year runs from 1 March. Membership and annual kit hire cover the current club year. Subscriptions carry on until you cancel them, paid monthly on the 1st or yearly on 1 March.', true),
       memberEyebrow: field('Membership tile label', 'MEMBERSHIP'),
       memberTitle: field('Membership tile heading', 'Club Membership'),
       memberBody: field('Membership tile text', "Join directly through our website. We'll set up your JustGo & Paddle Scotland membership for you. Select your tier below.", true),
@@ -90,10 +104,10 @@ export const PAGE_CONTENT = {
       intro: field('Page introduction', "Whether you're a complete beginner or returning after a long break, we welcome you. No prior experience needed. We provide all the kit and qualified instructors to help you get started safely on the water.", true),
       openEyebrow: field('Open night tile label', 'Every Thursday (April–October)'),
       openTitle: field('Open night tile heading', 'Open Night'),
-      openBody: field('Open night tile text', 'No membership required. Just book online and come along. Our qualified instructors will help you get fitted with kit and guide your first steps into paddling. Sessions are around 1.5 hours and run between April and October.', true),
+      openBody: field('Open night tile text', 'No membership required. Book your place on Humanitix and come along. Our qualified instructors will help you get fitted with kit and guide your first steps into paddling. Sessions are around 1.5 hours and run between April and October.', true),
       youthNote: field('Open night youth note', 'For young people: Under 16s must be supervised by an adult. Children under 8 can paddle in an open canoe with a supervising adult.', true),
-      openAction: field('Open night button', 'Book Open Night'),
-      openUrl: field('Open night booking URL', 'https://events.humanitix.com/host/forth-canoe-club'),
+      openAction: field('Open night button', 'See all dates'),
+      openUrl: field('Open night booking URL', HUMANITIX_LISTING_URL),
       clubEyebrow: field('Club night tile label', 'Members Only'),
       clubTitle: field('Club night tile heading', 'Club Night'),
       clubBody: field('Club night tile text', "After joining, come down for regular uncoached paddling sessions on Thursdays between April and October. Works best if you've attended an intro course or several open nights first.", true),
@@ -101,6 +115,8 @@ export const PAGE_CONTENT = {
       coursesEyebrow: field('Courses tile label', 'Guided Learning'),
       coursesTitle: field('Courses tile heading', 'Paddle Courses'),
       coursesBody: field('Courses tile text', 'Open to members and non-members. Learn the basics and progress to more technical skills. Discover and Explore courses cover kayak, canoe, and paddle board. Kids and teens courses available during holidays and after school.', true),
+      coursesAction: field('Courses tile button', 'Browse courses and events'),
+      coursesUrl: field('Courses tile URL', '/membership'),
       essentialsEyebrow: field('Essentials tile label', 'What to Bring'),
       essentialsTitle: field('Essentials tile heading', 'Essentials'),
       essentialsBody: field('Essentials tile text', 'Towel\nClothes for paddling (will get wet)\nWarm change of clothes\nFlat shoes that stay on in water\n\nNo wetsuit needed, but helpful if you have one. Basic changing rooms and portaloo available.', true)
@@ -111,6 +127,7 @@ export const PAGE_CONTENT = {
     fields: {
       title: field('Page heading', 'Disciplines'),
       intro: field('Page introduction', 'From competitive racing to relaxed touring, Forth Canoe Club covers a wide range of paddling disciplines.', true),
+      communityBody: field('WhatsApp and trial sessions text', "Club members can join our WhatsApp community, where paddlers discuss session details and plan trips. You don't need to be a member to try up to three free sessions. Please [get in touch](/contact-us) first if you can, or come along to a regular session.", true),
       slalomTitle: field('Slalom tile heading', 'Slalom'),
       slalomBody: field('Slalom tile text', 'Navigate downstream through hanging gates against the clock. A technical challenge that develops precise boat control. Included in session subscriptions.', true),
       poloTitle: field('Polo tile heading', 'Polo'),
@@ -196,7 +213,14 @@ export const PAGE_CONTENT = {
       tile3Body: field('Affiliation tile text', 'We are affiliated with Paddle Scotland (formerly SCA) and Paddle UK. Club membership includes PS affiliation, giving you access to coaching awards, insurance, competitions, and events across Scotland.', true),
       tile4Eyebrow: field('Safeguarding tile label', 'Safeguarding'),
       tile4Title: field('Safeguarding tile heading', 'Safety First'),
-      tile4Body: field('Safeguarding tile text', 'We take safeguarding seriously. All coaches hold current PVG disclosures and follow Paddle Scotland safeguarding policies. We have a dedicated Safeguarding Officer to ensure a safe environment for all members, especially young people and vulnerable adults.', true)
+      tile4Body: field('Safeguarding tile text', 'We take safeguarding seriously. All coaches hold current PVG disclosures and follow Paddle Scotland safeguarding policies. We have a dedicated Safeguarding Officer to ensure a safe environment for all members, especially young people and vulnerable adults.', true),
+      getInvolvedTitle: field('Get involved heading', 'Get Involved'),
+      joinAction: field('Join button', 'Join'),
+      joinUrl: field('Join URL', '/membership'),
+      volunteerAction: field('Volunteer button', 'Volunteer'),
+      volunteerUrl: field('Volunteer URL', '/volunteering'),
+      donateAction: field('Donate button', 'Donate'),
+      donateUrl: field('Donate URL', ACCESS_DONATION_URL)
     }
   },
   'access-project': {
@@ -219,7 +243,9 @@ export const PAGE_CONTENT = {
       tile4Title: field('Fundraising tile heading', 'Support Our Work'),
       tile4Body: field('Fundraising tile text', 'Help us make paddling accessible to everyone. Volunteer with the project, contribute skills, or donate to the fundraiser.', true),
       donateAction: field('Donation button', 'Donate Now'),
-      donateUrl: field('Donation URL', 'https://www.justgiving.com/campaign/forth-access-project')
+      donateUrl: field('Donation URL', ACCESS_DONATION_URL),
+      sponsorAction: field('Sponsorship button', 'Become a Sponsor'),
+      sponsorUrl: field('Sponsorship URL', '/contact-us')
     }
   },
   contact: {
@@ -261,8 +287,8 @@ export const getPageCopy = (pageId, saved = {}) => {
     }
     const link = (text, url) => text ? `[${text}](${String(url).replace(/\(/g, '%28').replace(/\)/g, '%29')})` : '';
     const paragraphs = {
-      welcome3Text: `${copy.welcome3} ${link(copy.welcome3Link, '/membership')}${copy.welcome3After}`,
-      welcome4Text: `${copy.welcome4Before} ${link(copy.welcome4Link, '/beginners')} ${copy.welcome4After}`,
+      welcome3Text: `${copy.welcome3} ${link(copy.welcome3Link, '/membership')}${copy.welcome3After}`.trim(),
+      welcome4Text: `${copy.welcome4Before} ${link(copy.welcome4Link, '/beginners')} ${copy.welcome4After}`.trim(),
       welcome5Text: `${copy.welcome5Before} ${link(copy.welcome5Link, '/contact-us')}${copy.welcome5After}`,
       start1Text: `${link(copy.start1Link, copy.start1Url)} ${copy.start1}`,
       start2Text: `${copy.start2Before} ${link(copy.start2Link, '/contact-us')}${copy.start2After}`,
@@ -274,6 +300,9 @@ export const getPageCopy = (pageId, saved = {}) => {
     }
   }
   if (pageId === 'membership') copy.memberBody = copy.memberBody.replace(/\bSCA\b/g, 'Paddle Scotland');
+  if (pageId === 'beginners' && copy.openUrl === fields.openUrl.value && copy.openAction === 'Book Open Night') {
+    copy.openAction = fields.openAction.value;
+  }
   if (pageId === 'access-project' && /^https:\/\/(?:www\.|new\.)?forthcanoeclub\.co\.uk\/access-project\/?$/.test(copy.timelineUrl)) {
     copy.timelineUrl = fields.timelineUrl.value;
   }

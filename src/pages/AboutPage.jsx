@@ -26,7 +26,7 @@ export default function AboutPage() {
         </div></div>
       </div>
 
-      <div className="SectionBottom">
+      <div className="SectionContent">
         <div className="tile_grid_two" data-tile-group="tiles">
           <div className="main_tile" data-tile-id="tile1">
             <span className="tile_eyebrow" data-content-field="tile1Eyebrow">{copy.tile1Eyebrow}</span>
@@ -53,6 +53,17 @@ export default function AboutPage() {
           </div>
         </div>
       </div>
+
+      <div className="SectionBottom"><div data-tile-group="getInvolved">
+        <section className="main_tile main_tile_grey" data-tile-id="get-involved">
+          <h2 className="tile_heading_bold_1" data-content-field="getInvolvedTitle">{copy.getInvolvedTitle}</h2>
+          <div className="PageActions SpaceT4">
+            <a className="PrimaryActionButtonCompact" data-content-field="joinAction" data-link-field="joinUrl" href={copy.joinUrl}>{copy.joinAction}</a>
+            <a className="PrimaryActionButtonCompact" data-content-field="volunteerAction" data-link-field="volunteerUrl" href={copy.volunteerUrl}>{copy.volunteerAction}</a>
+            <a className="PrimaryActionButtonCompact" data-content-field="donateAction" data-link-field="donateUrl" href={copy.donateUrl}>{copy.donateAction}</a>
+          </div>
+        </section>
+      </div></div>
     </EditablePage>
   );
 }
