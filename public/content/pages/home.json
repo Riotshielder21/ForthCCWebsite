@@ -1,29 +1,17 @@
 {
   "welcomeTitle": "Welcome",
   "welcome1": "Welcome to Forth Canoe Club. We're a local, open, active, and friendly kayaking / canoeing club, right in the heart of Edinburgh. We can't wait to have you join us on the water!",
-  "welcome2": "If you're a complete beginner or a bit scared to start, don't let that get in the way — that's what we're here for!",
-  "welcome3": "We also cater to experienced, adventurous paddlers, already involved in a specific discipline or keen to compete.",
-  "welcome3Link": "",
-  "welcome3After": "",
-  "welcome4Before": "Total beginners might find the easiest way to get started is at one of our",
-  "welcome4Link": "open nights",
-  "welcome4After": "— usually held on the first Thursday of every month.",
   "welcome5Before": "Any questions,",
   "welcome5Link": "get in touch",
   "welcome5After": ".",
-  "welcome3Text": "We also cater to experienced, adventurous paddlers, already involved in a specific discipline or keen to compete. ",
-  "welcome4Text": "Total beginners might find the easiest way to get started is at one of our [open nights](/beginners) — usually held on the first Thursday of every month.",
   "welcome5Text": "Any questions, [get in touch](/contact-us).",
   "startTitle": "Where to Start",
-  "startIntro": "Here are a few useful details:",
   "start1": "marks our clubhouse on Edinburgh's Union Canal, where many of our activities take place.",
   "start1Link": "This map",
   "start1Url": "https://www.google.com/maps/search/?api=1&query=Forth+Canoe+Club%2C+Harrison+Park%2C+Polwarth%2C+Edinburgh+EH11+1ED",
   "start2Before": "Our",
   "start2Link": "contact details are here",
   "start2After": ".",
-  "start3": "Children need to be 8 or older to join a kids class or to paddle in a one-person boat. Children under 8 can come to an open night, paddling together with a supervising adult in an open canoe.",
-  "start4": "Young people under 16 must be supervised by an accompanying adult at club nights.",
   "start5Before": "Information about our classes is on the",
   "start5Link": "disciplines page",
   "start5After": ".",
@@ -92,11 +80,6 @@
     {
       "id": "supporters",
       "group": "supporters",
-      "type": "existing"
-    },
-    {
-      "id": "location",
-      "group": "location",
       "type": "existing"
     }
   ],

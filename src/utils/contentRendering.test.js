@@ -28,11 +28,14 @@ test('published content renders safe inline links and configurable buttons witho
     assert.match(inline, /&lt;script&gt;/);
     assert.match(inline, /<a href="\/beginners">classes<\/a>/);
     assert.doesNotMatch(inline, /href="javascript:/);
-    const original = renderHome({});
-    assert.match(original, /open nights<\/a>/);
+    const original = renderHome({ welcome5Text: 'Any questions, [get in touch](/contact-us).' });
+    assert.match(original, /get in touch<\/a>/);
     assert.match(original, /Beginners<\/span>/);
     const updated = renderHome({
       welcome1: 'Try [new classes](/?page=beginners).',
+      heroBookEyebrow: 'Club coaching',
+      heroBookAction: 'Find a trial session',
+      heroBookUrl: '/beginners?trial=1',
       tileLayout: [
         { id: 'welcome', group: 'intro', type: 'existing', button: { label: 'Choose a session', url: 'https://www.forthcanoeclub.co.uk/beginners' } },
         { id: 'quick1', group: 'quick', type: 'existing', button: { label: 'Contact instead', url: '/?page=contact' } },
@@ -43,6 +46,7 @@ test('published content renders safe inline links and configurable buttons witho
     });
     assert.match(updated, /new classes<\/a>/);
     assert.match(updated, /Choose a session/);
+    assert.match(updated, /href="\/beginners\?trial=1"><span[^>]*>Club coaching<\/span><span[^>]*>Find a trial session<\/span><\/a>/);
     assert.match(updated, /Contact instead/);
     assert.match(updated, /Explore/);
     assert.doesNotMatch(updated, /href="(?:\/\?page=|https:\/\/www\.forthcanoeclub\.co\.uk\/)/);

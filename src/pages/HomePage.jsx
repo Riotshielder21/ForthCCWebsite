@@ -3,20 +3,32 @@ import { ArrowRight, MapPin, ExternalLink, Heart } from 'lucide-react';
 import { usePageContent } from '../utils/PageContentContext';
 import EditablePage, { SupporterTiles } from '../components/EditablePage';
 
-export default function HomePage({ onNavigate }) {
+export default function HomePage() {
   const copy = usePageContent('home');
   return (
     <EditablePage pageId="home">
       {/* Welcome + Where to Start */}
-      <div className="SectionHero">
+      <div className="SectionHero HomeHero">
         <div className="tile_grid_two_desktop" data-tile-group="intro">
           <div className="main_tile" data-tile-id="welcome">
             <h1 className="tile_heading_large_bold_1" data-content-field="welcomeTitle">{copy.welcomeTitle}</h1>
+            <div className="HomeBookingActions SpaceB4">
+              <a data-link-field="heroBookUrl" href={copy.heroBookUrl}>
+                <span className="tile_eyebrow" data-content-field="heroBookEyebrow">{copy.heroBookEyebrow}</span>
+                <span data-content-field="heroBookAction">{copy.heroBookAction}</span>
+              </a>
+              <a className="HomeClubBooking" data-link-field="heroJoinUrl" href={copy.heroJoinUrl}>
+                <span className="tile_eyebrow" data-content-field="heroJoinEyebrow">{copy.heroJoinEyebrow}</span>
+                <span data-content-field="heroJoinAction">{copy.heroJoinAction}</span>
+              </a>
+            </div>
             <div className="text_container text_container_spaced">
               <p data-content-field="welcome1">{copy.welcome1}</p>
               <p data-content-field="welcome2">{copy.welcome2}</p>
               <p data-content-field="welcome3Text">{copy.welcome3Text}</p>
               <p data-content-field="welcome4Text">{copy.welcome4Text}</p>
+              <p data-content-field="start3">{copy.start3}</p>
+              <p data-content-field="start4">{copy.start4}</p>
               <p data-content-field="welcome5Text">{copy.welcome5Text}</p>
             </div>
           </div>
@@ -25,24 +37,19 @@ export default function HomePage({ onNavigate }) {
             <h2 className="tile_heading_large_bold_1" data-content-field="startTitle">{copy.startTitle}</h2>
             <div className="text_container">
               <p className="SpaceB3" data-content-field="startIntro">{copy.startIntro}</p>
-              <ul>
-                <li>
-                  <span data-content-field="start1Text">{copy.start1Text}</span>
-                </li>
-                <li>
-                  <span data-content-field="start2Text">{copy.start2Text}</span>
-                </li>
-                <li>
-                    <span data-content-field="start3">{copy.start3}</span>
-                </li>
-                <li>
-                    <span data-content-field="start4">{copy.start4}</span>
-                </li>
-                <li>
-                  <span data-content-field="start5Text">{copy.start5Text}</span>
-                </li>
-              </ul>
             </div>
+            <div className="PageActions SpaceB4">
+              <a className="PrimaryActionButtonCompact" data-content-field="startBeginnerAction" data-link-field="startBeginnerUrl" href={copy.startBeginnerUrl}>{copy.startBeginnerAction}</a>
+              <a className="PrimaryActionButtonCompact" data-content-field="startDisciplinesAction" data-link-field="startDisciplinesUrl" href={copy.startDisciplinesUrl}>{copy.startDisciplinesAction}</a>
+            </div>
+            <div className="EyebrowRow">
+              <MapPin className="IconMd IconAccent" aria-hidden="true" />
+              <span className="tile_eyebrow" data-content-field="locationEyebrow">{copy.locationEyebrow}</span>
+            </div>
+            <h3 className="tile_heading_bold_compact" data-content-field="locationTitle">{copy.locationTitle}</h3>
+            <p className="text_container" data-content-field="locationBody">{copy.locationBody}</p>
+            <p className="text_container" data-content-field="start1Text">{copy.start1Text}</p>
+            <p className="text_container" data-content-field="start2Text">{copy.start2Text}</p>
           </div>
         </div>
       </div>
@@ -75,7 +82,7 @@ export default function HomePage({ onNavigate }) {
               </div>
             </li>
           </ol>
-          <div className="SpaceT8">
+          <div className="PageActions SpaceT8">
             <a
               data-link-field="charityUrl"
               href={copy.charityUrl}
@@ -85,6 +92,7 @@ export default function HomePage({ onNavigate }) {
             >
               <span data-content-field="charityLink">{copy.charityLink}</span> <ExternalLink className="IconSm" />
             </a>
+            <a className="PrimaryActionButtonCompact HomeDonateAction" data-content-field="heroSupportAction" data-link-field="heroSupportUrl" href={copy.heroSupportUrl}>{copy.heroSupportAction}</a>
           </div>
         </div></div>
       </div>
@@ -150,17 +158,7 @@ export default function HomePage({ onNavigate }) {
         </div></div>
       </div>
 
-      {/* Location */}
-      <div className="SectionBottom"><div data-tile-group="location">
-        <div className="main_tile main_tile_grey" data-tile-id="location">
-          <div className="EyebrowRow">
-            <MapPin className="IconLg IconAccent" />
-            <span className="tile_eyebrow" data-content-field="locationEyebrow">{copy.locationEyebrow}</span>
-          </div>
-          <h3 className="tile_heading_bold_compact" data-content-field="locationTitle">{copy.locationTitle}</h3>
-          <p className="text_container" data-content-field="locationBody">{copy.locationBody}</p>
-        </div></div>
-      </div>
+      <div className="SectionBottom"><div data-tile-group="location" /></div>
     </EditablePage>
   );
 }

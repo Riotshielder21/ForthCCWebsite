@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { PRODUCTS } from '../fixtures/products.js';
 import { DEFAULT_CONSENT_WORDING } from '../../src/utils/consentWordingStore.js';
+import { DEFAULT_TIMETABLE, publicTimetable } from '../../src/utils/timetable.js';
 
 const publishedWording = Object.fromEntries(Object.entries(DEFAULT_CONSENT_WORDING).map(([key, statement]) => [
   key,
@@ -46,6 +47,149 @@ test('returning to a page loads published edits without a full reload', async ({
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   expect(requests).toBeGreaterThanOrEqual(2);
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
+});
+
+test('both published home booking links fit above the fold at 390 × 844', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/');
+  await expect(page.locator('.PageBannerCredit')).toHaveText('Photo: Forth Canoe Club');
+  const hero = page.locator('.HomeHero');
+  const consent = page.getByRole('region', { name: 'Google Analytics choice' });
+  const humanitix = hero.getByRole('link', { name: 'Public · Humanitix Open Night dates', exact: true });
+  const club = hero.getByRole('link', { name: 'Club website Membership & Events', exact: true });
+  const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
+  const actions = [
+    [humanitix, humanitixUrl],
+    [club, '/membership']
+  ];
+  for (const [link, href] of actions) {
+    await expect(link).toHaveAttribute('href', href);
+    await expect(link).toBeInViewport({ ratio: 1 });
+    const box = await link.boundingBox();
+    expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
+  }
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await club.click();
+  await expect(page).toHaveURL(/\/membership$/);
+  await expect(page.getByRole('heading', { name: 'Membership and Events' })).toBeVisible();
+
+  await page.goto('/beginners');
+  await expect(page.getByRole('link', { name: 'See all dates', exact: true })).toHaveAttribute('href', humanitixUrl);
+  await expect(page.getByRole('link', { name: 'Browse courses and events', exact: true })).toHaveAttribute('href', '/membership');
+});
+
+test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/');
+  const mission = page.locator('.main_tile[data-tile-id="mission"]');
+  const donate = mission.getByRole('link', { name: 'Donate to Access Project', exact: true });
+  const register = mission.getByRole('link', { name: 'View on Charity Register', exact: true });
+  await expect(donate).toHaveAttribute('href', '/access-project-donate');
+  await expect(register).toHaveAttribute('href', /oscr\.org\.uk\/.*SC050275$/);
+  await expect(page.getByRole('link', { name: 'Donate to Access Project', exact: true })).toHaveCount(1);
+  const donateBox = await donate.boundingBox();
+  const registerBox = await register.boundingBox();
+  expect(registerBox.x + registerBox.width).toBeLessThan(donateBox.x);
+  expect(donateBox.y).toBeLessThan(registerBox.y + registerBox.height);
+  expect(donateBox.height).toBeLessThanOrEqual(registerBox.height);
+  const registerColors = await register.evaluate((link) => {
+    const { color, backgroundColor } = window.getComputedStyle(link);
+    return { color, backgroundColor };
+  });
+  await expect(donate).toHaveCSS('background-color', registerColors.color);
+  await expect(donate).toHaveCSS('color', registerColors.backgroundColor);
+  await donate.click();
+  await expect(page).toHaveURL(/\/access-project-donate$/);
+  await expect(page.getByRole('heading', { name: 'Donate to the Access Project', exact: true })).toBeVisible();
+});
+
+const SDI_CHECKOUT = 'https://link.justgiving.com/v1/campaign/donate/campaignGuid/4ee38311-1ab2-4066-b4e1-8370b81906ae';
+
+test('on a phone, the donation page takes ad visits to a pre-filled checkout without appearing in menus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/access-project-donate?utm_source=google&utm_medium=cpc');
+  await expect(page).toHaveTitle('Donate to the Access Project | Forth Canoe Club SCIO');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://forthcanoeclub.co.uk/access-project-donate');
+  await expect(page.getByRole('heading', { name: 'Why we need your help now', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '£25', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Donate £25 now', exact: true }).first()).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.getByRole('navigation', { name: 'Site menu' }).locator('a[href="/access-project-donate"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close menu' }).click();
+  await page.getByRole('button', { name: 'No thanks' }).click();
+
+  const other = page.getByRole('textbox', { name: 'Other amount (£)' });
+  await other.fill('1');
+  await expect(page.getByRole('alert')).toHaveText('Enter an amount between £2 and £100,000.');
+  await expect(page.getByRole('button', { name: 'Donate now', exact: true }).first()).toBeDisabled();
+  await other.fill('15.50');
+  await page.route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
+  await page.getByRole('button', { name: 'Donate £15.50 now', exact: true }).last().click();
+  await expect(page).toHaveURL((url) => url.href.startsWith(SDI_CHECKOUT));
+  const checkout = new URL(page.url());
+  expect(checkout.searchParams.get('amount')).toBe('15.50');
+  expect(checkout.searchParams.get('exitUrl')).toBe('http://127.0.0.1:4175/access-project-thank-you?jgDonationId=JUSTGIVING-DONATION-ID');
+
+  await page.goto('/access-project-thank-you?jgDonationId=1234567');
+  await expect(page.getByRole('heading', { name: 'Thank you for supporting the Access Project', exact: true })).toBeVisible();
+  await expect(page.getByText('JustGiving donation reference: 1234567')).toBeVisible();
+  await expect(page).toHaveURL(/\/access-project-thank-you$/);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
+});
+
+test('on a desktop, checkout opens in a JustGiving window over the page and hands the thank-you back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/access-project-donate');
+  await page.getByRole('button', { name: 'No thanks' }).click();
+  await page.getByRole('button', { name: '£50', exact: true }).click();
+  await page.context().route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
+  const [checkout] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Donate £50 now' }).first().click()]);
+  expect(new URL(checkout.url()).searchParams.get('amount')).toBe('50.00');
+  const dialog = page.getByRole('dialog', { name: 'Your secure checkout is open' });
+  await expect(dialog).toContainText('Finish your £50 donation');
+
+  await checkout.close();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('status')).toContainText('closed before your donation finished');
+
+  const [again] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Donate £50 now' }).first().click()]);
+  await again.waitForLoadState();
+  const closed = again.waitForEvent('close');
+  // JustGiving's exitUrl redirect is a page-initiated navigation, which keeps the link back to this page.
+  await again.evaluate(() => { window.location.href = 'http://127.0.0.1:4175/access-project-thank-you?jgDonationId=987654'; });
+  await closed;
+  await expect(page.getByRole('heading', { name: 'Thank you for supporting the Access Project', exact: true })).toBeVisible();
+  await expect(page.getByText('JustGiving donation reference: 987654')).toBeVisible();
+});
+
+test('published discipline, About and sponsorship actions lead to their next steps', async ({ page }) => {
+  await page.unroute('**/content/pages/*.json');
+  await page.route('**/api/timetable', (route) => route.fulfill({ json: { days: publicTimetable(DEFAULT_TIMETABLE) } }));
+  await page.goto('/disciplines');
+  const tiles = page.locator('.discipline_tile_grid');
+  for (const id of ['slalom', 'polo', 'sprint']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"]`).getByRole('link', { name: 'See timetable' })).toHaveAttribute('href', '#timetable');
+  }
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"]`).getByRole('link', { name: 'Ask to join WhatsApp' })).toHaveAttribute('href', '/contact-us');
+  }
+  await page.getByRole('button', { name: 'No thanks' }).click();
+  await tiles.getByRole('link', { name: 'See timetable' }).first().click();
+  await expect(page).toHaveURL(/\/disciplines#timetable$/);
+  await expect(page.getByRole('heading', { name: 'Weekly timetable' })).toBeInViewport();
+
+  await page.goto('/about');
+  const closing = page.locator('section[data-tile-id="get-involved"]');
+  await expect(closing.getByRole('link', { name: 'Join', exact: true })).toHaveAttribute('href', '/membership');
+  await expect(closing.getByRole('link', { name: 'Volunteer', exact: true })).toHaveAttribute('href', '/volunteering');
+  await expect(closing.getByRole('link', { name: 'Donate', exact: true })).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
+
+  await page.goto('/access-project');
+  await expect(page.getByRole('link', { name: 'Become a Sponsor' })).toHaveAttribute('href', '/contact-us');
+  await expect(page.getByRole('link', { name: /Donate/ })).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
 });
 
 test('the Everything Else heading fits on narrow screens', async ({ page }) => {

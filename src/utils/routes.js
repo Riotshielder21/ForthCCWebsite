@@ -9,13 +9,14 @@ export const PUBLIC_ROUTES = {
   safeguarding: { path: '/safeguarding', title: 'Safeguarding' },
   notices: { path: '/notices', title: 'Notices' },
   'access-project': { path: '/access-project', title: 'Access Project', content: 'access-project' },
+  'access-project-donate': { path: '/access-project-donate', title: 'Donate to the Access Project' },
   'everything-else': { path: '/everything-else', title: 'Everything Else', content: 'everything-else' }
 };
 
 export const PRIVATE_ROUTES = {
   admin: '/admin', 'admin-reports': '/admin/reports', 'club-night': '/check-ins',
   'my-details': '/my-details', checkout: '/checkout', 'payment-success': '/payment-success', 'payment-issue': '/payment-issue',
-  subscription: '/subscription'
+  subscription: '/subscription', 'access-project-thank-you': '/access-project-thank-you'
 };
 export const LEGACY_REDIRECTS = {
   '/home': '/', '/activites': '/disciplines', '/activities': '/disciplines', '/contact': '/contact-us', '/club-night': '/check-ins',

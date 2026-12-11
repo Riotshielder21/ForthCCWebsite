@@ -23,10 +23,10 @@ export const tileAppearanceClass = (tile) => ({ white: 'main_tile_white', grey: 
 export const tileIsWide = (tile, templateWide = false) => tile.width === 'wide' || (tile.width !== 'standard' && templateWide);
 
 export const PAGE_TILE_GROUPS = {
-  home: { intro: ['welcome', 'start'], mission: ['mission'], quick: ['quick1', 'quick2', 'quick3'], supporters: ['supporters'], location: ['location'] },
+  home: { intro: ['welcome', 'start'], mission: ['mission'], quick: ['quick1', 'quick2', 'quick3'], supporters: ['supporters'], location: [] },
   beginners: { hero: ['hero'], tiles: ['open', 'club', 'courses', 'essentials'] },
   disciplines: { hero: ['hero'], tiles: ['slalom', 'polo', 'sprint', 'whitewater', 'touring', 'surf', 'canoe', 'paddleboarding'], support: ['supported'] },
-  about: { hero: ['hero'], tiles: ['tile1', 'tile2', 'tile3', 'tile4'] },
+  about: { hero: ['hero'], tiles: ['tile1', 'tile2', 'tile3', 'tile4'], getInvolved: ['get-involved'] },
   'access-project': { hero: ['hero'], tiles: ['tile1', 'tile2', 'tile3', 'tile4'] },
   'everything-else': { hero: ['hero'], faq: ['trial', 'membership', 'what-to-bring', 'children', 'club-night', 'courses', 'polo', 'slalom', 'hire', 'trips', 'experienced', 'supported', 'access', 'volunteering', 'socials'], history: ['history'], magazine: ['magazine'] },
   contact: { hero: ['hero'], tiles: ['address', 'email', 'social'], support: ['support'] }
@@ -76,7 +76,11 @@ export const validateBanner = (pageId, banner) => {
 export const defaultTileLayout = (pageId) => Object.entries(PAGE_TILE_GROUPS[pageId] || {})
   .flatMap(([group, ids]) => ids.map((id) => ({ id, group, type: 'existing' })));
 
-export const currentTileLayout = (pageId, saved) => Array.isArray(saved) ? saved : defaultTileLayout(pageId);
+export const currentTileLayout = (pageId, saved) => {
+  if (!Array.isArray(saved)) return defaultTileLayout(pageId);
+  // The original location content now lives in Where to Start; retain any custom tiles.
+  return pageId === 'home' ? saved.filter((tile) => !(tile?.id === 'location' && tile.type === 'existing')) : saved;
+};
 
 export const getSupporterTiles = (saved, legacy = '') => saved ?? legacy.split('\n').map((line, index) => {
   const [name, url = ''] = line.split('|').map((part) => part.trim());
