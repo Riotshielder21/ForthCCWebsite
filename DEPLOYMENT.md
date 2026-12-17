@@ -242,6 +242,13 @@ Enable and rehearse live-ready checkout separately, verify Source cancellation p
 the cohort and product mapping. Do not bulk-cancel the old subscriptions in advance; non-responders
 keep their old subscriptions.
 
+To identify the Source price IDs before deciding the mapping, use a **restricted read-only** Source live
+key with account, subscription and product read permissions. Set `STRIPE_REPLACEMENT_PREVIEW_SOURCE_KEY`
+and `STRIPE_SOURCE_ACCOUNT_ID` in a private environment, then run
+`node scripts/inventory-source-subscriptions.mjs`. It only makes Stripe GET requests and prints aggregated
+product and price groups, not customer or subscription IDs. It does not send emails or change subscriptions.
+Review the price names and quantities manually; this inventory does not approve any mapping.
+
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
 use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%
 steps, rounded down (for example, 2 months left of 12 is under 20%, so no credit). The credit comes off
