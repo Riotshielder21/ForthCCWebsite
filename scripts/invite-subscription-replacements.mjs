@@ -6,7 +6,7 @@ import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { emailBlockId, normalEmailBlocked } from '../src/server/emailSuppression.js';
 import { replacementCredit } from '../src/server/replacementCredit.js';
-import { replacementInvites, replacementSource, replacementTokenHash } from '../src/server/subscriptionReplacement.js';
+import { replacementInvites, replacementSource, replacementSourceTerms, replacementTokenHash } from '../src/server/subscriptionReplacement.js';
 import { buildRawEmail } from '../src/utils/mail.js';
 import { subscriptionReplacementEmail } from '../src/utils/subscriptionReplacementEmail.js';
 
@@ -175,7 +175,8 @@ async function main() {
       report.checked++;
       const email = normalize(original.customer?.email);
       const prices = original.items?.data?.map(item => item.price?.id).sort() || [];
-      if (!/^sub_[A-Za-z0-9]+$/.test(original.id) || original.livemode !== false || original.schedule || original.items?.has_more || !prices.length ||
+      const sourceTerms = replacementSourceTerms(original);
+      if (!/^sub_[A-Za-z0-9]+$/.test(original.id) || original.livemode !== false || original.schedule || !sourceTerms ||
         prices.some(id => !Object.hasOwn(mapping, id)) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         report.needsReview++;
         continue;
@@ -198,7 +199,7 @@ async function main() {
       const token = `${id}.${createHmac('sha256', sendSettings.tokenSecret).update(`${id}:${destinationAccount}`).digest('hex')}`;
       const ref = db.collection(replacementInvites).doc(id);
       const productIds = targets.map(target => target.id).sort();
-      const invite = { sourceId: original.id, sourceAccount, destinationAccount, sourcePriceIds: prices, interval: plan.interval,
+      const invite = { sourceId: original.id, sourceAccount, destinationAccount, sourceTerms, interval: plan.interval,
         productIds, emailHash: emailBlockId(email), tokenHash: replacementTokenHash(token) };
       const send = await db.runTransaction(async tx => {
         const prior = (await tx.get(ref)).data();

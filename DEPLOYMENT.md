@@ -192,10 +192,11 @@ node scripts/invite-subscription-replacements.mjs --dry-run replacement-map.json
 This checks active and trialling Source subscriptions and sends the same single fictional preview. It
 does not email the cohort, write to Stripe or Firestore, or verify the Destination catalogue. Separately
 check that each mapped product can actually be bought on staging with the same payment frequency as the
-old subscription. The check accepts one-item monthly or yearly subscriptions whose last invoice is a
-settled GBP payment with an unrefunded, undisputed charge, and reports under `credit` how many are monthly,
+old subscription. The check accepts one-item, quantity-one monthly or yearly subscriptions whose last invoice is a
+settled GBP payment with an unrefunded, undisputed charge and quantity one, and reports under `credit` how many are monthly,
 yearly and card-only, with an estimate of the total credit today. Mixed, unsupported or unverifiable cases
-need review and are never invited.
+need review and are never invited. The source item ID, price and quantity are rechecked at checkout and before
+cancellation. Older sandbox invitations without these recorded terms are rejected and must be reviewed rather than reused.
 
 #### 3. Rehearse one real sandbox checkout
 

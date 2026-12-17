@@ -9,7 +9,7 @@ import { claimReplacement, completeReplacement, replacementItems, replacementTok
 function fixture() {
   const email = 'subscriber@example.test';
   const invite = { sourceAccount: 'acct_source', destinationAccount: 'acct_dest', sourceId: 'sub_old',
-    orderRef: 'order', emailHash: emailBlockId(email), productIds: ['product'], sourcePriceIds: ['price_old'] };
+    orderRef: 'order', emailHash: emailBlockId(email), productIds: ['product'], sourceTerms: { itemId: 'si_old', priceId: 'price_old', quantity: 1 } };
   const order = { email, status: 'paid', stripe: { mode: 'test' },
     items: [{ id: 'product', monthly: true, debits: 2, lineId: 'line', stripeSubscriptionItemId: 'si_new' }],
     subscriptionPlan: { status: 'active', groups: [{ lineIds: ['line'], recorded: true, created: true, stripeSubscriptionId: 'sub_new' }] } };
@@ -19,7 +19,7 @@ function fixture() {
     if (path === 'account') return { id: 'acct_source' };
     if (path.startsWith('invoices?')) return { data: [] };
     if (method === 'DELETE') return { id: 'sub_old', status: 'canceled' };
-    return { id: 'sub_old', livemode: false, status: 'active', customer: { email }, items: { data: [{ price: { id: 'price_old' } }] } };
+    return { id: 'sub_old', livemode: false, status: 'active', customer: { email }, items: { data: [{ id: 'si_old', price: { id: 'price_old' }, quantity: 1 }] } };
   };
   const destination = async path => path === 'account' ? { id: 'acct_dest' } : {
     livemode: false, status: 'active', items: { data: [{ id: 'si_new', metadata: { line_id: 'line', order_ref: 'order' } }] }
@@ -46,6 +46,21 @@ test('unpaid, unrelated, inactive, or misattributed checkouts cannot cancel Sour
         livemode: false, status: 'active', items: { data: [{ id: 'si_new', metadata: { line_id: 'line', order_ref: 'another-order' } }] }
       };
     }
+  ];
+  for (const change of cases) {
+    const { params, calls } = fixture();
+    change(params);
+    await assert.rejects(stopReplacedSubscription(params));
+    assert.equal(calls.some(call => call.method === 'DELETE'), false);
+  }
+});
+
+test('changed or unsupported source items and duplicate replacement lines never cancel Source', async () => {
+  const cases = [
+    params => { params.invite.sourceTerms.quantity = 2; },
+    params => { params.invite.sourceTerms.itemId = 'si_changed'; },
+    params => { delete params.invite.sourceTerms; },
+    params => { params.order.items.push({ ...params.order.items[0], lineId: 'other' }); params.order.subscriptionPlan.groups[0].lineIds.push('other'); }
   ];
   for (const change of cases) {
     const { params, calls } = fixture();
@@ -204,13 +219,13 @@ test('local link refuses live checkout keys and remote database or website targe
 const paidInvoice = (subscription, price, start, end, amount) => ({
   status: 'paid', currency: 'gbp', subscription: subscription.id, amount_paid: amount, amount_due: amount,
   charge: { paid: true, currency: 'gbp', amount, amount_refunded: 0, disputed: false },
-  lines: { data: [{ type: 'subscription', proration: false, period: { start, end }, price }] }
+  lines: { data: [{ type: 'subscription', proration: false, quantity: 1, period: { start, end }, price }] }
 });
 const day = 86400;
 
 test('yearly credit is the unused share in 20% steps, rounded down; over 300 days left is card only until the next 1 March', () => {
   const price = { id: 'price_annual', recurring: { interval: 'year', interval_count: 1 } };
-  const subscription = { id: 'sub_annual', items: { data: [{ price }] } };
+  const subscription = { id: 'sub_annual', items: { data: [{ price, quantity: 1 }] } };
   const start = Date.parse('2027-01-01T00:00:00Z') / 1000;
   const end = start + 365 * day;
   const invoice = paidInvoice(subscription, price, start, end, 12000);
@@ -225,12 +240,17 @@ test('yearly credit is the unused share in 20% steps, rounded down; over 300 day
 
 test('monthly credit is the whole unused days of the last payment', () => {
   const price = { id: 'price_monthly', recurring: { interval: 'month', interval_count: 1 } };
-  const subscription = { id: 'sub_monthly', items: { data: [{ price }] } };
+  const subscription = { id: 'sub_monthly', items: { data: [{ price, quantity: 1 }] } };
   const start = Date.parse('2026-11-17T00:00:00Z') / 1000;
   const end = start + 30 * day;
   const plan = replacementCredit(subscription, paidInvoice(subscription, price, start, end, 2500), end - 27.5 * day);
   assert.deepEqual([plan.interval, plan.unusedDays, plan.creditPence, plan.cardOnly], ['month', 27, 2250, false]);
   assert.equal(replacementCredit(subscription, paidInvoice(subscription, price, start, end, 2500), start - day), null, 'a payment for a future period is not checked');
+  assert.equal(replacementCredit({ ...subscription, items: { data: [{ price, quantity: 2 }] } },
+    paidInvoice(subscription, price, start, end, 2500), start), null);
+  const invoice = paidInvoice(subscription, price, start, end, 2500);
+  invoice.lines.data[0].quantity = 2;
+  assert.equal(replacementCredit(subscription, invoice, start), null);
 });
 
 test('credit comes off the replaced lines\' first payments, and what is left is carried forward', () => {

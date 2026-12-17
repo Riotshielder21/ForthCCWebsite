@@ -19,11 +19,11 @@ export function replacementCredit(subscription, invoice, now = Math.floor(Date.n
   const charge = invoice?.charge;
   const start = line?.period?.start;
   const end = line?.period?.end;
-  if (subscription.items?.has_more || subscription.items?.data?.length !== 1 ||
+  if (subscription.items?.has_more || subscription.items?.data?.length !== 1 || subscription.items.data[0].quantity !== 1 ||
     !['month', 'year'].includes(interval) || price.recurring.interval_count !== 1 ||
     invoice?.status !== 'paid' || invoice.currency !== 'gbp' || idOf(invoice.subscription) !== subscription.id ||
     !Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid <= 0 || invoice.amount_paid !== invoice.amount_due ||
-    invoice.lines?.has_more || invoice.lines?.data?.length !== 1 || line?.type !== 'subscription' || line.proration !== false ||
+    invoice.lines?.has_more || invoice.lines?.data?.length !== 1 || line?.type !== 'subscription' || line.proration !== false || line.quantity !== 1 ||
     idOf(line.price) !== price.id || charge?.paid !== true || charge.currency !== 'gbp' || charge.amount !== invoice.amount_paid ||
     charge.amount_refunded !== 0 || charge.disputed !== false ||
     !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || start > now) {

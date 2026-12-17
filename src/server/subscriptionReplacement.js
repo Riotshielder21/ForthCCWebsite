@@ -10,6 +10,18 @@ export const replacementTokenHash = token => createHash('sha256').update(token).
 const subId = (value) => /^sub_[A-Za-z0-9]+$/.test(value || '');
 const stripeId = (value) => typeof value === 'string' ? value : value?.id;
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
+export const replacementSourceTerms = (subscription) => {
+  const items = subscription?.items;
+  if (items?.has_more || !Array.isArray(items?.data) || items.data.length !== 1) return null;
+  const item = items.data[0];
+  if (!/^si_[A-Za-z0-9]+$/.test(item.id || '') || !/^price_[A-Za-z0-9]+$/.test(stripeId(item.price) || '') || item.quantity !== 1) return null;
+  return { itemId: item.id, priceId: stripeId(item.price), quantity: item.quantity };
+};
+const sameSourceTerms = (subscription, invite) => {
+  const terms = replacementSourceTerms(subscription);
+  return Boolean(terms && invite.sourceTerms && terms.itemId === invite.sourceTerms.itemId
+    && terms.priceId === invite.sourceTerms.priceId && terms.quantity === invite.sourceTerms.quantity);
+};
 const localPreview = invite => invite.previewOnly === true && process.env.LOCAL_FIREBASE_EMULATORS === 'true' &&
   /^(?:localhost|127\.0\.0\.1):[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || '') &&
   (process.env.GCLOUD_PROJECT || '').startsWith('demo-');
@@ -21,7 +33,8 @@ const replacesLine = (invite, order) => item => isRecurringLine(item) && (item.y
 
 export function replacementItems(invite, order) {
   if (localPreview(invite)) return order.items.some(replacesLine(invite, order));
-  return invite.productIds.length > 0 && invite.productIds.every(id => order.items.some(item => item.id === id && replacesLine(invite, order)(item)));
+  return Array.isArray(invite.productIds) && invite.productIds.length === 1
+    && order.items.filter(item => item.id === invite.productIds[0] && replacesLine(invite, order)(item)).length === 1;
 }
 
 export async function replacementSource(path, method = 'GET', params) {
@@ -69,7 +82,8 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   let plan = null;
   if (!invite.previewOnly) {
     const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=latest_invoice.charge`);
-    plan = original?.id === invite.sourceId && ['active', 'trialing'].includes(original.status) ? replacementCredit(original, original.latest_invoice) : null;
+    plan = original?.id === invite.sourceId && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
+      ? replacementCredit(original, original.latest_invoice) : null;
     if (!plan || plan.interval !== replacementInterval(invite)) {
       throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
     }
@@ -132,9 +146,7 @@ export async function stopReplacedSubscription(params) {
   if (original.id !== invite.sourceId || original.livemode !== false || !original.customer?.email ||
     emailBlockId(original.customer.email) !== invite.emailHash) throw new Error('Source subscription or billing address changed.');
   if (original.status === 'canceled') return targets;
-  if (!['active', 'trialing'].includes(original.status) || original.schedule || original.items?.has_more ||
-    !Array.isArray(original.items?.data) || !Array.isArray(invite.sourcePriceIds) ||
-    original.items.data.map(item => stripeId(item.price)).sort().join(',') !== invite.sourcePriceIds.join(',')) {
+  if (!['active', 'trialing'].includes(original.status) || original.schedule || !sameSourceTerms(original, invite)) {
     throw new Error('Source terms changed or the subscription needs manual cancellation.');
   }
   const [open, draft] = await Promise.all(['open', 'draft'].map(status =>
