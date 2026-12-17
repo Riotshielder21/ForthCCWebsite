@@ -90,15 +90,6 @@ def http_transport(method, url, headers, body, timeout):
         return response.status, response.read()
 
 
-def error_message(raw):
-    """JustGo's short error message, without its field-level details (they can echo personal data)."""
-    try:
-        message = json.loads(raw).get("message") if raw else ""
-    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
-        return ""
-    return f" JustGo said: {text(message)[:160]}" if isinstance(message, str) and text(message) else ""
-
-
 class JustGoClient:
     def __init__(self, *, enabled=False, writes_enabled=False, secret="", transport=http_transport, clock=time.time):
         self.enabled = enabled
@@ -138,18 +129,15 @@ class JustGoClient:
             status, raw = self.transport(method, url, headers, payload, 30)
         except urllib.error.HTTPError as error:
             status = error.code
-            try:
-                message = error_message(error.read())
-            finally:
-                error.close()
+            error.close()
             if write and (status >= 500 or status in (408, 409)):
-                raise JustGoReviewRequired(f"JustGo write returned HTTP {status}; reconcile before retrying.{message}") from None
-            raise JustGoError(f"JustGo returned HTTP {status} for {method} {path.split('/')[0]}.{message}") from None
+                raise JustGoReviewRequired(f"JustGo write returned HTTP {status}; reconcile before retrying.") from None
+            raise JustGoError(f"JustGo returned HTTP {status} for {method} {path.split('/')[0]}.") from None
         except (OSError, JustGoError):
             raise uncertain("JustGo request did not complete; " + ("reconcile the write before retrying." if write else "try again later.")) from None
         if not 200 <= status < 300:
             kind = JustGoReviewRequired if write and (status >= 500 or status in (408, 409)) else JustGoError
-            raise kind(f"JustGo returned HTTP {status}.{error_message(raw)}")
+            raise kind(f"JustGo returned HTTP {status}.")
         try:
             result = json.loads(raw) if raw else {}
             if not isinstance(result, dict):

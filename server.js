@@ -15,7 +15,7 @@ import { appCheckMiddleware } from './src/server/appCheck.js';
 import { getFirestore as getAdminFirestore, Timestamp, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { contentDisposition, findSafeguardingPolicy, isPdf } from './src/utils/safeguardingPolicies.js';
 import { calculateCart, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew, NEXT_YEAR_LINE_SUFFIX } from './src/utils/pricing.js';
-import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, londonMidnight, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
+import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
 import { createRecurringSubscription, nextBillingDate } from './src/server/recurringSubscription.js';
 import { summariseVoucherCodes, voucherScope } from './src/utils/vouchers.js';
 import { DISCOUNT_TYPES, discountDisplayStatus, discountFailure } from './src/utils/discountCodes.js';
@@ -84,7 +84,7 @@ import { createAttention, registerAttentionRoutes } from './src/server/attention
 import { RETRY_LINK_DAYS, invoiceFailureEmail, invoicePeriodStart, orderFailureEmail, subscriptionPaymentReceipt, paidUpTo, restartBasket, retryBasket,
   subscriptionStoppedEmail, treasurerFailureEmail } from './src/utils/failedPayments.js';
 import { writePurchaseTerms, loadTerms, loadEntitlements, loadPurchases, endTermItems } from './src/server/membershipTerms.js';
-import { membershipRenewalFailureEmail, membershipRenewalGraceEnd } from './src/utils/membershipRenewal.js';
+import { membershipRenewalGraceEnd } from './src/utils/membershipRenewal.js';
 import { createPaymentLink, resolvePaymentLink } from './src/server/paymentLinks.js';
 import { normalEmailBlocked, suppressesNormalEmail } from './src/server/emailSuppression.js';
 
@@ -1542,7 +1542,7 @@ app.post('/api/stripe/webhook', rateLimit(100, 60 * 1000), express.raw({ type: '
     }
     res.json({ received: true });
   } catch (error) {
-    console.error('Stripe webhook error:', error.message);
+    console.error('Stripe webhook processing failed.');
     res.status(500).send('Payment processing could not complete.');
   }
 });
@@ -1971,7 +1971,7 @@ const deleteRecords = async (req, res, ids) => {
       try { results.push({ id, ...await deleteReportRecord({ db: adminDb, kind: req.params.kind, id, reason, admin, auditSecret,
         stopSubscriptionItems, resolveOrderPeople, readStock, limitedProductIds, dropHold }) }); }
       catch (error) {
-        console.error('Admin record deletion failed:', id, error.message);
+        console.error('Admin record deletion failed.');
         results.push({ id, status: 502, error: 'Could not complete deletion. Payments may have stopped; check and retry.' });
       }
     }
