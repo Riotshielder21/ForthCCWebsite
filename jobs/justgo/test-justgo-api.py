@@ -10,7 +10,9 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import urllib.error
 from unittest import mock
 
@@ -124,17 +126,33 @@ raises(jg.JustGoError, client(Fake()).members)
 
 
 # --- Write failures with uncertain outcomes need staff review; refusals are ordinary errors.
-def http_error(code):
+def http_error(code, response_body=None):
     def route(body, query):
-        raise urllib.error.HTTPError("u", code, "x", {}, None)
+        raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(response_body) if response_body else None)
     return route
 
 
 fake = Fake({("POST", "Organisations/AddMember"): http_error(500)})
 raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
+private_message = "private@example.test"
+fake = Fake({("POST", "Organisations/AddMember"): http_error(500, json.dumps({"message": private_message}).encode())})
+error = raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
+assert "reconcile before retrying" in str(error) and private_message not in str(error)
 fake = Fake({("POST", "Organisations/AddMember"): http_error(400)})
 error = raises(jg.JustGoError, client(fake).add_to_club, M1, ORG, "Member")
 assert not isinstance(error, jg.JustGoReviewRequired)
+fake = Fake({("GET", "Members/FindByAttributes"):
+             lambda body, query: (400, json.dumps({"message": private_message}).encode())})
+error = raises(jg.JustGoError, client(fake).members, ORG)
+assert "HTTP 400" in str(error) and private_message not in str(error)
+with tempfile.TemporaryDirectory() as directory:
+    result = subprocess.run(
+        [sys.executable, os.path.join(os.path.dirname(__file__), "justgo-admin.py"),
+         "create-member", "--confirm-write", "--payload", os.path.join(directory, "private@example.test.json")],
+        env={**os.environ, **ENV}, capture_output=True, text=True, check=False,
+    )
+assert result.returncode == 1 and private_message not in result.stderr
+assert "JustGo command failed" in result.stderr
 fake = Fake({("POST", "Organisations/AddMember"): lambda body, query: ok({"refrence": "REF-1"})})
 assert client(fake).add_to_club(M1, ORG, "Member") == {"reference": "REF-1"}
 fake = Fake({("DELETE", "Organisations/DeleteMember"): lambda body, query: ok({"refrence": "REF-2"})})

@@ -7,13 +7,14 @@ Writes (also need JUSTGO_API_WRITES_ENABLED=true and --confirm-write):
   add-membership --member-id --tier adult|junior --club-year YYYY | update-membership --membership-id --payload
 There is deliberately no command that deletes or suspends a JustGo account. remove-from-club only unlinks FCC.
 Printed results redact personal fields; record IDs and operational status remain available for reconciliation.
+Failure output never includes upstream messages or local file paths; uncertain writes must be reconciled before retry.
 """
 import argparse
 import json
 import os
 import sys
 
-from justgo_api import JustGoClient, JustGoError, club_snapshot, club_year_period, guid, integration_config
+from justgo_api import JustGoClient, JustGoError, JustGoReviewRequired, club_snapshot, club_year_period, guid, integration_config
 
 READS = ("discover", "find-member", "member", "snapshot")
 WRITES = ("create-member", "update-member", "add-to-club", "update-club-role", "remove-from-club", "add-membership", "update-membership")
@@ -128,7 +129,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (JustGoError, OSError, ValueError) as error:
-        # Messages never contain the secret, token or request bodies.
-        print(f"JustGo command failed: {error}", file=sys.stderr)
+    except JustGoReviewRequired:
+        print("JustGo write may have succeeded; reconcile in JustGo before retrying.", file=sys.stderr)
+        sys.exit(1)
+    except (JustGoError, OSError, ValueError):
+        print("JustGo command failed. Check the command inputs, configuration and API status.", file=sys.stderr)
         sys.exit(1)
