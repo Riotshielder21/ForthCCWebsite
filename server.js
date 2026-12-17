@@ -40,7 +40,7 @@ import { CURRENT_MEMBERSHIP_VERSION, CURRENT_ORDER_VERSION } from './src/utils/s
 import { toPence, toPounds, newOrderGroups, paymentFailureRecord, orderPersonReference } from './src/utils/orders.js';
 import { resolveOrderPeople } from './src/server/orderPeople.js';
 import { householdForPerson, HOUSEHOLD_MEMBER_FIELDS, householdGroupKey } from './src/utils/households.js';
-import { lineHolders, stripeItemLines, activeSubscriptionItems, subscriptionLive, endedAtCutoff, isRecurringLine } from './src/utils/subscriptions.js';
+import { lineHolders, stripeItemLines, activeSubscriptionItems, subscriptionLive, endedAtCutoff, isRecurringLine, memberSubscriptionItemMatches } from './src/utils/subscriptions.js';
 import { pricingYear, renewalPrice } from './src/utils/subscriptionContinuation.js';
 import { registerGdprRoutes } from './src/server/gdpr.js';
 import { registerPagePublishingRoutes } from './src/server/pagePublishing.js';
@@ -923,7 +923,7 @@ const recordSubscriptionGroup = async ({ order, orderRef, group, subscription, c
   for (const membershipId of membershipIds) {
     // Members see what they receive and who pays for it, even when the subscription belongs to someone else.
     const received = items.filter((item) => item.membershipIds.includes(membershipId)).map(({ lineId, productId, name, monthlyAmount, yearlyAmount, clubYear, membershipAutoRenew, membershipTier }) => ({
-      subscriptionId: subscription.id, lineId, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear, membershipAutoRenew, membershipTier,
+      subscriptionId: subscription.id, lineId, orderRef, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear, membershipAutoRenew, membershipTier,
       payerEmail: order.email, status: 'active', startedAt: order.paidAt || now }));
     batch.set(adminDb.collection('memberships').doc(membershipId), {
       subscriptionIds: FieldValue.arrayUnion(subscription.id), subscriptionItems: FieldValue.arrayUnion(...received) }, { merge: true });
@@ -1885,7 +1885,7 @@ const stopSubscriptionItems = async (reference, record, ending, admin, action, r
     const data = member.data();
     endTermItems(batch, terms.get(member.id) || [], (item) => isEnding(item), paidUntil || now);
     batch.update(member.ref, {
-      subscriptionItems: (data.subscriptionItems || []).map((item) => isEnding(item) && item.status === 'active'
+      subscriptionItems: (data.subscriptionItems || []).map((item) => memberSubscriptionItemMatches(item, document.id, record, endingKeys)
         ? { ...item, status: 'cancelled', cancelledAt: now, ...(paidUntil ? { paidUntil } : {}) } : item),
       updatedAt: now
     });
@@ -2497,13 +2497,13 @@ const startCheckout = async (req, res, credit = null) => {
     }
     const now = requestNow(req);
     const checkoutHasMembership = catalogItems.some(isMembership);
-    if (checkoutHasMembership && typeof req.body.membershipAutoRenew !== 'boolean') {
+    if (!credit && checkoutHasMembership && typeof req.body.membershipAutoRenew !== 'boolean') {
       return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
     }
     if (req.body.membershipAutoRenew !== undefined && typeof req.body.membershipAutoRenew !== 'boolean') {
       return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
     }
-    const membershipAutoRenew = checkoutHasMembership && req.body.membershipAutoRenew === true;
+    const membershipAutoRenew = !credit && checkoutHasMembership && req.body.membershipAutoRenew === true;
     const selected = catalogItems.map((item, index) => ({ ...item, lineId: lineIds[index],
       ...(isMerchandise(item) ? { size: typeof requestedItems[index]?.size === 'string' ? requestedItems[index].size.trim().slice(0, 40) : '' } : {}),
       ...(clubYearKind(item) ? { clubYearChoice: resolveClubYearChoice(item, requestedItems[index]?.clubYearChoice, now) } : {}) }));
@@ -2760,7 +2760,7 @@ const startCheckout = async (req, res, credit = null) => {
       discountCode: discountDocument?.id || '', stripeSessionId: freeSessionId || creditId,
       people: storedPeople, siteUrl, billingMode: hasRecurringItem ? 'monthly' : 'annual', receiptTokenHash: hashAccessToken(receiptToken), stockProductIds: reservedStockIds, policyVersions,
       noticeAgreement: notices.versions.length ? { versions: notices.versions, agreedAt: Timestamp.now(), ...(credit ? { recordedBy: credit.creditedBy } : {}) } : null, subscriptionPlan,
-      membershipRenewalConsent: selected.some(isMembership) ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
+      membershipRenewalConsent: !credit && checkoutHasMembership ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
       photoConsentAsked: people.length > 0, payment: credit,
       retryOf: retried && retried.order.status === 'payment_failed' ? retried.reference.id : '', restartOf });
     orderCreated = true;

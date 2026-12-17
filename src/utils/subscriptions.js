@@ -17,6 +17,14 @@ export const subscriptionLive = (subscription) => ['active', 'trialing'].include
 /** Monthly and yearly subscription lines on an order; both are set up as Stripe subscriptions after payment. */
 export const isRecurringLine = (item) => Boolean(item?.monthly || item?.yearly);
 
+export const memberSubscriptionItemMatches = (item, subscriptionId, subscription, itemKeys) => {
+  if (item.subscriptionId !== subscriptionId || item.status !== 'active') return false;
+  if (item.orderRef) return itemKeys.has(`${item.orderRef}/${item.lineId}`);
+  // Some member summaries were written without an order reference. Only recover an unambiguous match.
+  const matches = (subscription.items || []).filter((entry) => entry.lineId === item.lineId);
+  return matches.length === 1 && itemKeys.has(`${matches[0].orderRef || subscription.orderRef}/${item.lineId}`);
+};
+
 /**
  * A member who cancels from the continue/cancel email stops at the club-year end (metadata `cutoff_at`): after the
  * 1 February debit, or before the 1 March yearly payment. Ending there is expected, not a failure.
