@@ -7,7 +7,7 @@ import { auditEntry } from '../utils/auditLog.js';
 import { clubYearDates, clubYearOf, holdsSubscriptionFrom } from '../utils/clubYear.js';
 import { loadEntitlements } from './membershipTerms.js';
 import { renewalEmail } from '../utils/renewals.js';
-import { activeSubscriptionItems, itemPrice } from '../utils/subscriptions.js';
+import { activeSubscriptionItems, itemPrice, memberSubscriptionItemMatches } from '../utils/subscriptions.js';
 import { continuationAnswer, continuationOpen, continuationResult, needsContinuation, renewalPrice } from '../utils/subscriptionContinuation.js';
 
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -210,8 +210,8 @@ export const registerContinuationRoutes = (app, { db, stripeRequest, sendEmail, 
       items: (record.items || []).map((item) => changing.has(`${item.orderRef || record.orderRef}/${item.lineId}`) ? { ...item, endsAt } : item) });
     const latest = members.length ? await db().getAll(...members.map((member) => member.ref)) : [];
     for (const member of latest.filter((entry) => entry.exists)) {
-      batch.update(member.ref, { subscriptionItems: (member.data().subscriptionItems || []).map((item) => item.subscriptionId === document.id && item.status === 'active'
-        && changing.has(`${item.orderRef}/${item.lineId}`) ? { ...item, endsAt } : item) });
+      batch.update(member.ref, { subscriptionItems: (member.data().subscriptionItems || []).map((item) =>
+        memberSubscriptionItemMatches(item, document.id, record, changing) ? { ...item, endsAt } : item) });
     }
     batch.set(db().collection('auditLog').doc(), auditEntry({ kind: 'subscription', action: wanted === 'cancelled' ? 'member-cancel-at-year-end' : 'member-continue',
       reason: wanted === 'cancelled' ? 'The payer cancelled from the renewal email' : 'The payer confirmed from the renewal email',
