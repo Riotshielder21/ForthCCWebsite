@@ -199,6 +199,52 @@ test('local preview can claim and verify a sandbox order but can never cancel th
   await assert.rejects(claimReplacement(db, { token, email: params.order.email }), /unavailable/);
 });
 
+test('a replacement retry requires a confirmed expired, unpaid Stripe checkout for the same order', async t => {
+  for (const [key, value] of Object.entries({ LOCAL_FIREBASE_EMULATORS: 'true', FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', GCLOUD_PROJECT: 'demo-fcc' })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const { params } = fixture();
+  const token = `${'a'.repeat(64)}.${'b'.repeat(64)}`;
+  const id = 'a'.repeat(64);
+  const originalInvite = { ...params.invite, previewOnly: true, productIds: [], sourceId: 'sub_preview', orderRef: 'old-order',
+    expiresAt: { toMillis: () => Date.now() + 60000 }, tokenHash: replacementTokenHash(token) };
+  const originalOrder = { email: params.order.email, status: 'failed', replacementInvite: id,
+    stripe: { mode: 'test', sessionId: 'cs_test_old' } };
+  const run = async (session, changeOrder = () => {}) => {
+    const invite = { ...originalInvite };
+    const order = structuredClone(originalOrder);
+    const references = {
+      subscriptionReplacementInvites: { get: async () => ({ data: () => invite }) },
+      orders: { get: async () => ({ data: () => order }) }
+    };
+    const db = {
+      collection: name => ({ doc: () => references[name] || {} }),
+      getAll: async (...refs) => refs.map(() => ({ exists: false, data: () => undefined })),
+      runTransaction: async action => action({ get: ref => ref.get(), update: (_ref, fields) => Object.assign(invite, fields) })
+    };
+    const destination = async path => {
+      if (path === 'account') return { id: 'acct_dest' };
+      changeOrder(order);
+      return session;
+    };
+    await claimReplacement(db, { token, email: params.order.email, orderRef: 'new-order',
+      items: params.order.items, subscriptionPlan: params.order.subscriptionPlan, destination });
+    return invite.orderRef;
+  };
+  const expired = { id: 'cs_test_old', livemode: false, metadata: { order_ref: 'old-order' }, status: 'expired', payment_status: 'unpaid' };
+  assert.equal(await run(expired), 'new-order');
+  for (const session of [
+    { ...expired, status: 'open' },
+    { ...expired, status: 'complete', payment_status: 'paid' },
+    { ...expired, metadata: { order_ref: 'another-order' } },
+    { ...expired, livemode: true }
+  ]) await assert.rejects(run(session), /not been confirmed expired/);
+  await assert.rejects(run(expired, order => { order.status = 'paid'; }), /already started/);
+  await assert.rejects(run(expired, order => { order.stripe.sessionId = 'cs_test_other'; }), /already started/);
+});
+
 test('local link refuses live checkout keys and remote database or website targets before sending', () => {
   const script = fileURLToPath(new URL('../../scripts/invite-subscription-replacements.mjs', import.meta.url));
   for (const settings of [

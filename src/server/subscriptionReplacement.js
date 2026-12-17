@@ -61,6 +61,24 @@ export async function verifyReplacementAccounts(invite, source, destination) {
   }
 }
 
+const retryableOrder = (order, inviteId, email) => order?.replacementInvite === inviteId
+  && emailBlockId(order.email) === emailBlockId(email)
+  && ['expired', 'payment_failed', 'cancelled', 'failed'].includes(order.status)
+  && order.stripe?.mode === 'test' && /^cs_test_[A-Za-z0-9]+$/.test(order.stripe?.sessionId || '');
+
+async function verifiedExpiredCheckout(db, inviteId, orderRef, email, destination) {
+  const order = (await db.collection('orders').doc(orderRef).get()).data();
+  if (!retryableOrder(order, inviteId, email)) throw refused('A previous checkout needs staff review before this link can be used again.');
+  const sessionId = order.stripe.sessionId;
+  const session = await destination(`checkout/sessions/${encodeURIComponent(sessionId)}`, null, 'GET');
+  if (session.id !== sessionId || session.livemode !== false || session.metadata?.order_ref !== orderRef
+    || session.status !== 'expired' || !(session.payment_status === 'unpaid'
+      || (session.mode === 'setup' && session.payment_status === 'no_payment_required'))) {
+    throw refused('A previous checkout has not been confirmed expired. Contact the club before trying again.');
+  }
+  return sessionId;
+}
+
 export async function claimReplacement(db, { token, email, orderRef, items, subscriptionPlan, destination }) {
   const id = replacementTokenId(token);
   if (!id) throw refused('This replacement link is unavailable.');
@@ -88,12 +106,15 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
       throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
     }
   }
+  const previousRef = invite.orderRef && invite.orderRef !== orderRef ? invite.orderRef : '';
+  const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, destination) : '';
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
     if (!current || current.tokenHash !== invite.tokenHash || current.stopped || current.expiresAt.toMillis() <= Date.now()) throw refused('This replacement link is unavailable.');
     if (current.orderRef && current.orderRef !== orderRef) {
+      if (current.orderRef !== previousRef) throw refused('A checkout has already started for this link. Check its status before paying again.');
       const previous = (await tx.get(db.collection('orders').doc(current.orderRef))).data();
-      if (!['expired', 'payment_failed', 'cancelled'].includes(previous?.status)) {
+      if (!retryableOrder(previous, id, email) || previous.stripe.sessionId !== expiredSessionId) {
         throw refused('A checkout has already started for this link. Check its status before paying again.');
       }
     }

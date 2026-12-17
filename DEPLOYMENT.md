@@ -232,6 +232,10 @@ Gmail has no send idempotency key. A functional invitation is recorded before se
 send blocks automatic resending. Reconcile Gmail Sent and the private Firestore invitation record before
 retrying; never delete the record merely to force a resend. Successful sends are skipped on subsequent runs.
 
+If an earlier replacement checkout fails, the invitation can be reused only after Stripe confirms that the
+same checkout session expired without payment. A missing or uncertain session requires staff review; do not
+delete the invitation or ask the subscriber to pay again until its outcome is known.
+
 #### Before a live cutover
 
 Enable and rehearse live-ready checkout separately, verify Source cancellation permissions, and approve
