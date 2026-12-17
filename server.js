@@ -49,7 +49,7 @@ import { registerConsentWordingRoutes } from './src/server/consentWording.js';
 import { freezePreLiveNotices, loadNotices, registerNoticeRoutes } from './src/server/notices.js';
 import { checkNoticeAgreement, noticeVersionMap } from './src/utils/notices.js';
 import { consentPrefill, photoConsentRecord, photoHistoryAdditions, retryConsentPrefill, wordingMatches } from './src/utils/consents.js';
-import { isLive, liveReadinessProblems } from './src/utils/live.js';
+import { isLive, liveReadinessProblems, stripeKey, stripeMode } from './src/utils/live.js';
 import { allowedOrigins, isAllowedOrigin } from './src/utils/cors.js';
 import { registerVolunteerRoutes } from './src/server/volunteers.js';
 import { registerContactRoutes } from './src/server/contact.js';
@@ -367,10 +367,8 @@ app.use(appCheckMiddleware({
 }));
 
 const stripeRequest = async (path, params, method = 'POST', { idempotencyKey } = {}) => {
-  const secretKey = process.env.STRIPE_SECRET_KEY || '';
-  if (!secretKey.startsWith('sk_test_')) {
-    throw new Error('Stripe checkout requires a test-mode secret key. Live payments are disabled.');
-  }
+  const secretKey = stripeKey('STRIPE_SECRET_KEY');
+  if (!secretKey) throw new Error(`Stripe is not configured: STRIPE_SECRET_KEY must be a ${stripeMode()}-mode key.`);
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method,
     headers: {
@@ -1503,6 +1501,11 @@ app.post('/api/stripe/webhook', rateLimit(100, 60 * 1000), express.raw({ type: '
     }
 
     const event = JSON.parse(req.body.toString());
+    // A test event on the live site (or the reverse) is a misconfigured endpoint: acknowledge it, change nothing.
+    if (typeof event.livemode === 'boolean' && event.livemode !== (stripeMode() === 'live')) {
+      console.warn(`Ignored a ${event.livemode ? 'live' : 'test'}-mode Stripe event ${event.id} on a ${stripeMode()}-mode site.`);
+      return res.json({ received: true, ignored: 'mode' });
+    }
     if (event.type === 'checkout.session.expired') {
       await recordUnsuccessfulCheckout(event.data.object, 'expired');
       return res.json({ received: true });
@@ -1688,9 +1691,9 @@ app.get('/api/admin/reports', rateLimit(60, 60 * 1000), async (req, res) => {
       if (cursor !== undefined && (typeof cursor !== 'string' || !/^sub_[a-zA-Z0-9]+$/.test(cursor))) {
         return res.status(400).json({ error: 'Invalid Stripe report cursor.' });
       }
-      const secret = process.env.STRIPE_REPORT_SECRET_KEY || process.env.STRIPE_SECRET_KEY || '';
-      if (!/^(sk|rk)_(test|live)_/.test(secret)) return res.status(503).json({ error: 'Stripe reporting is not configured. Set a server-only Stripe report key with read access.' });
-      const mode = secret.includes('_live_') ? 'live' : 'test';
+      const secret = stripeKey('STRIPE_REPORT_SECRET_KEY') || stripeKey('STRIPE_SECRET_KEY');
+      if (!secret) return res.status(503).json({ error: `Stripe reporting is not configured. Set a server-only ${stripeMode()}-mode Stripe report key with read access.` });
+      const mode = stripeMode();
       if (localFirebase && mode === 'live') return res.status(400).json({ error: 'Use Stripe test data with local emulators.' });
       const { payerEmails, ...result } = await loadStripeSubscribers(stripeReportRequest(secret), cursor);
       const records = await withMemberNames(await importStripeSubscribers(adminDb, result.records, mode, result.checkedAt, payerEmails));
@@ -1930,9 +1933,9 @@ app.post('/api/admin/subscribers/:id/cancel', rateLimit(10, 60 * 1000), async (r
     const reason = requiredReason(req.body);
     if (!reason) return res.status(400).json({ error: REASON_REQUIRED });
     if (localFirebase && mode === 'live') return res.status(400).json({ error: 'Live billing changes are disabled with local emulators.' });
-    const secret = process.env.STRIPE_SUBSCRIPTION_ADMIN_KEY || '';
-    if (!/^(sk|rk)_(test|live)_/.test(secret)) return res.status(503).json({ error: 'Subscription cancellation is not configured. Set STRIPE_SUBSCRIPTION_ADMIN_KEY on the server.' });
-    if ((secret.includes('_live_') ? 'live' : 'test') !== mode) return res.status(400).json({ error: 'Stripe write key and report mode do not match.' });
+    const secret = stripeKey('STRIPE_SUBSCRIPTION_ADMIN_KEY');
+    if (!secret) return res.status(503).json({ error: `Subscription cancellation is not configured. Set a ${stripeMode()}-mode STRIPE_SUBSCRIPTION_ADMIN_KEY on the server.` });
+    if (stripeMode() !== mode) return res.status(400).json({ error: 'Stripe write key and report mode do not match.' });
     const registry = adminDb.collection('stripeSubscriptions').doc(`FCC-${mode}-${id}`);
     const existing = await registry.get();
     if (!existing.exists || existing.data().clubCustomerId !== clubCustomerId) {
@@ -2471,7 +2474,7 @@ const startCheckout = async (req, res, credit = null) => {
     const { items: requestedItems } = req.body;
     // Credits are priced as one payment: there is no Stripe subscription to take monthly debits.
     const billingMode = credit ? 'annual' : req.body.billingMode ?? 'annual';
-    if (!credit && !process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'Stripe test mode is not configured.' });
+    if (!credit && !stripeKey('STRIPE_SECRET_KEY')) return res.status(503).json({ error: 'Online payments are not configured.' });
     if (!isValidEmail(email) || !Array.isArray(requestedItems) || requestedItems.length === 0 || requestedItems.length > 20 || !['annual', 'monthly'].includes(billingMode)) {
       return res.status(400).json({ error: 'Enter a valid email address and include at least one item.' });
     }

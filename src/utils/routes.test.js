@@ -17,10 +17,13 @@ test('public paths resolve directly and legacy links canonicalise without losing
   assert.equal(resolveRoute('/_preview/contact').page, 'contact-us');
   assert.equal(resolveRoute('/_preview/contact').preview, true);
   assert.deepEqual(resolveRoute('/faq'), { page: 'everything-else', url: '/everything-else#faq', preview: false });
+  assert.deepEqual(resolveRoute('/timetable'), { page: 'disciplines', url: '/disciplines#timetable', preview: false });
+  assert.equal(resolveRoute('/activites/polo-tactics').page, 'disciplines');
+  assert.equal(resolveRoute('/volunteering/Coaching').page, 'volunteering');
   assert.deepEqual(resolveRoute('/history'), { page: 'everything-else', url: '/everything-else#history', preview: false });
   assert.equal(resolveRoute('/history#magazine').url, '/everything-else#magazine');
   assert.deepEqual(resolveRoute('/magazine'), { page: 'everything-else', url: '/everything-else#magazine', preview: false });
-  for (const path of ['/unknown', '/timetable', '/?page=unknown']) assert.equal(resolveRoute(path).page, 'not-found');
+  for (const path of ['/unknown', '/activites/unknown', '/?page=unknown']) assert.equal(resolveRoute(path).page, 'not-found');
 });
 
 test('hosting serves canonical paths and revalidates pages and the worker separately from immutable hashed assets', () => {
