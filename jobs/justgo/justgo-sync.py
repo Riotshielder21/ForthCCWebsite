@@ -20,7 +20,7 @@ async def run_sync():
     snapshot = club_snapshot(client, integration_config())
     if not snapshot["listedIds"]:
         raise JustGoError("JustGo returned an empty club; review the scope before confirming a sync.")
-    db = firestore_database()
+    db = firestore_database(client)
     await sync_snapshot_to_firestore(snapshot)
 
 

@@ -247,6 +247,8 @@ test('JustGo status follows the upload attempts, and the staff list holds only m
   assert.equal(rows.length, 1);
   assert.equal(rows[0].length, justgoUploadHeaders.length);
   assert.deepEqual([rows[0][0], rows[0][1], rows[0][10], rows[0][11], rows[0][12]], ['M3', 'Ann', 'PS123', 3, 'JustGo said no']);
+  assert.ok(!justgoUploadHeaders.includes('Medical') && !justgoUploadHeaders.includes('Emergency contact'));
+  assert.ok(!rows[0].includes('Asthma'));
 });
 
 test('the JustGo profile shows suspensions, unlinks and unverified emails', () => {

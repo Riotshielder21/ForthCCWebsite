@@ -84,13 +84,22 @@ set_schedule_enabled() {
 deploy() {
   local api_url="${API_URL:?Set API_URL to the deployed API URL.}"
   local reads="${JUSTGO_API_ENABLED:-false}" writes="${JUSTGO_API_WRITES_ENABLED:-false}"
+  case "${JUSTGO_API_ENVIRONMENT:-production}" in
+    production|sandbox) ;;
+    *) echo "JUSTGO_API_ENVIRONMENT must be production or sandbox." >&2; return 1 ;;
+  esac
+  if [ "${JUSTGO_API_ENVIRONMENT:-production}" = sandbox ] && { [ "$PROJECT" = fccwebsite-23cfc ] || [ "${JUSTGO_SANDBOX_FIREBASE_PROJECT_ID:-}" != "$PROJECT" ]; }; then
+    echo "JustGo sandbox jobs require a separate project matching JUSTGO_SANDBOX_FIREBASE_PROJECT_ID." >&2
+    return 1
+  fi
   env_file="$(mktemp)"
   trap 'rm -f "$env_file"' EXIT
   # JSON is valid YAML, and keeps the JSON-valued settings intact.
   node --input-type=module -e '
-    const names = ["JUSTGO_API_ENABLED", "JUSTGO_API_WRITES_ENABLED", "JUSTGO_ORGANISATION_ID", "JUSTGO_MEMBERSHIP_DEFINITIONS",
+    const names = ["JUSTGO_API_ENABLED", "JUSTGO_API_WRITES_ENABLED", "JUSTGO_API_ENVIRONMENT", "JUSTGO_SANDBOX_FIREBASE_PROJECT_ID", "JUSTGO_ORGANISATION_ID", "JUSTGO_MEMBERSHIP_DEFINITIONS",
       "JUSTGO_CREDENTIAL_DEFINITIONS", "JUSTGO_ACTIVE_MEMBERSHIP_STATUSES", "JUSTGO_ACTIVE_MEMBER_STATUSES",
-      "JUSTGO_CLUB_MEMBER_ROLE", "JUSTGO_UNSUSPENDED_LEVELS", "JUSTGO_UPLOAD_MAX_ATTEMPTS", "JUSTGO_UPLOAD_STAFF_AFTER"];
+      "JUSTGO_CLUB_MEMBER_ROLE", "JUSTGO_UNSUSPENDED_LEVELS", "JUSTGO_ALLOW_EXISTING_MEMBER_LINK", "JUSTGO_ALLOW_MEMBERSHIP_CREATE",
+      "JUSTGO_UPLOAD_MAX_ATTEMPTS", "JUSTGO_UPLOAD_STAFF_AFTER"];
     const env = Object.fromEntries(names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
     env.JUSTGO_API_ENABLED ??= "false";
     env.JUSTGO_API_WRITES_ENABLED ??= "false";

@@ -233,6 +233,27 @@ venv/bin/python jobs/justgo/justgo-admin.py snapshot
 
 From its output set the variables `JUSTGO_ORGANISATION_ID`, `JUSTGO_MEMBERSHIP_DEFINITIONS`, `JUSTGO_CREDENTIAL_DEFINITIONS`, `JUSTGO_ACTIVE_MEMBERSHIP_STATUSES`, `JUSTGO_ACTIVE_MEMBER_STATUSES`, `JUSTGO_CLUB_MEMBER_ROLE` and optionally `JUSTGO_UNSUSPENDED_LEVELS`. Check the snapshot, then set `JUSTGO_API_ENABLED=true` (starts the daily sync) and later `JUSTGO_API_WRITES_ENABLED=true` (starts the hourly upload). Run a job once with `gcloud run jobs execute fcc-justgo-sync --region europe-west2 --wait`; output is in the Cloud Run job logs. Output may contain personal IDs and free text: do not publish it.
 
+For local sandbox testing, set `JUSTGO_API_ENVIRONMENT=sandbox`, use the sandbox secret and organisation ID, and keep
+`JUSTGO_API_WRITES_ENABLED` false unless testing an explicitly approved synthetic record. The environment value accepts
+only `production` or `sandbox`. Sandbox jobs must use the Firestore emulator or a non-production Google Cloud project
+whose ID matches `JUSTGO_SANDBOX_FIREBASE_PROJECT_ID`; the production project `fccwebsite-23cfc` is rejected. For a
+test-project deployment, set `GOOGLE_CLOUD_PROJECT` and `JUSTGO_SANDBOX_FIREBASE_PROJECT_ID` to that project and use
+its own secret and test data. The website API's GDPR unlink operation still targets production.
+
+Automatic linking of existing accounts and creation of membership assignments are disabled by default, even if API
+writes are enabled. Cases requiring those operations go to staff review until JustGo confirms support. Set
+`JUSTGO_ALLOW_EXISTING_MEMBER_LINK=true` or `JUSTGO_ALLOW_MEMBERSHIP_CREATE=true` only after confirming the relevant
+operation and permissions for the target environment. A newly created account is read back to check whether JustGo
+linked it automatically.
+
+Sandbox checks found read access to organisation details, roles, schemas, membership definitions and credential
+definitions. Member creation returned HTTP 403; the current key later returned HTTP 400 during authentication.
+Membership searches returned unrelated records for random member/owner filters, so the client now rejects results
+whose member, organisation or definition IDs do not match the request. The sandbox already contains member records;
+do not assume they are synthetic or modify them. Writes, detail reads, renewal and the manual-upload file format need
+designated test records and confirmation from JustGo. The staff upload CSV excludes medical and emergency-contact
+data not required by the documented member-create schema.
+
 Writes from `justgo-admin.py` need both the write flag and `--confirm-write`.
 
 ## When The API Is Down

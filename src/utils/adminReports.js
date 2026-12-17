@@ -223,12 +223,12 @@ export const eventAttendeeRows = (records, scheduleLabel) => records.flatMap((re
   ]);
 });
 
-export const justgoUploadHeaders = ['Membership ID', 'First name', 'Last name', 'Date of birth', 'Email', 'Phone', 'Address', 'Postcode', 'Tier', 'Valid until', 'Affiliation number', 'Failed attempts', 'Last problem', 'Emergency contact', 'Parent or guardian', 'Medical'];
+export const justgoUploadHeaders = ['Membership ID', 'First name', 'Last name', 'Date of birth', 'Email', 'Phone', 'Address', 'Postcode', 'Tier', 'Valid until', 'Affiliation number', 'Failed attempts', 'Last problem', 'Parent or guardian'];
 
 // The staff list: members the automatic upload could not complete, with everything needed to add them by hand.
 export const justgoUploadRows = (records) => records.filter((record) => record.justgo === 'Needs staff upload').map((record) => [
   record.id, record.firstName, record.lastName, record.dob, record.email, record.phone, record.address.split(', ')[0] || '', record.postcode,
-  record.tier, record.expiry, record.affiliationNumber, record.uploadFailures, record.uploadError, record.emergencyContact, record.parent, record.medical
+  record.tier, record.expiry, record.affiliationNumber, record.uploadFailures, record.uploadError, record.parent
 ]);
 
 export const uniqueReportEmails = (records) => [...new Set(records.map((record) => String(record.email || '').trim().toLowerCase())

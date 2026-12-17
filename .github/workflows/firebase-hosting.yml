@@ -169,6 +169,8 @@ jobs:
           JUSTGO_ACTIVE_MEMBER_STATUSES: ${{ vars.JUSTGO_ACTIVE_MEMBER_STATUSES }}
           JUSTGO_CLUB_MEMBER_ROLE: ${{ vars.JUSTGO_CLUB_MEMBER_ROLE }}
           JUSTGO_UNSUSPENDED_LEVELS: ${{ vars.JUSTGO_UNSUSPENDED_LEVELS }}
+          JUSTGO_ALLOW_EXISTING_MEMBER_LINK: ${{ vars.JUSTGO_ALLOW_EXISTING_MEMBER_LINK }}
+          JUSTGO_ALLOW_MEMBERSHIP_CREATE: ${{ vars.JUSTGO_ALLOW_MEMBERSHIP_CREATE }}
 
       - name: Configure outage, browser, scheduled-job and budget alerts
         run: node scripts/setup-site-monitoring.mjs

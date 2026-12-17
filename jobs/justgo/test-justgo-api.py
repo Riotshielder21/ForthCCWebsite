@@ -34,7 +34,7 @@ ENV = {
     "JUSTGO_ORGANISATION_ID": ORG, "JUSTGO_MEMBERSHIP_DEFINITIONS": json.dumps({"adult": ADULT, "junior": JUNIOR}),
     "JUSTGO_CREDENTIAL_DEFINITIONS": json.dumps({"pvg": PVG, "safeguarding": SAFE}),
     "JUSTGO_ACTIVE_MEMBERSHIP_STATUSES": "Active", "JUSTGO_ACTIVE_MEMBER_STATUSES": "Active",
-    "JUSTGO_CLUB_MEMBER_ROLE": "Member",
+    "JUSTGO_CLUB_MEMBER_ROLE": "Member", "JUSTGO_ALLOW_EXISTING_MEMBER_LINK": "true", "JUSTGO_ALLOW_MEMBERSHIP_CREATE": "true",
 }
 CONFIG = jg.integration_config(ENV)
 
@@ -108,6 +108,22 @@ raises(jg.JustGoError, client(fake, JUSTGO_API_WRITES_ENABLED="false").add_to_cl
 assert fake.calls == [], "a blocked write does not even authenticate"
 assert jg.JustGoClient.from_env({}).enabled is False and jg.JustGoClient.from_env({}).writes_enabled is False, "default off"
 raises(jg.JustGoError, jg.JustGoClient.from_env({}).require_enabled)
+assert jg.JustGoClient.from_env({}).base_url == jg.BASE_URL
+sandbox = jg.JustGoClient.from_env({**ENV, "JUSTGO_API_ENVIRONMENT": "sandbox"})
+assert sandbox.base_url == jg.SANDBOX_BASE_URL
+calls = []
+sandbox.transport = lambda method, url, headers, body, timeout: (calls.append(url) or ok({"accessToken": "tok", "tokenType": "Bearer", "expiresIn": 3600}))
+sandbox.authenticate()
+assert calls == [jg.SANDBOX_BASE_URL + "Auth"]
+raises(jg.JustGoError, jg.JustGoClient.from_env, {**ENV, "JUSTGO_API_ENVIRONMENT": "https://example.test/"})
+jg.require_sandbox_database(sandbox, "demo-fcc", {"FIRESTORE_EMULATOR_HOST": "127.0.0.1:8080"})
+jg.require_sandbox_database(sandbox, "test-project", {"JUSTGO_SANDBOX_FIREBASE_PROJECT_ID": "test-project"})
+raises(jg.JustGoError, jg.require_sandbox_database, sandbox, "fccwebsite-23cfc", {})
+raises(jg.JustGoError, jg.require_sandbox_database, sandbox, "fccwebsite-23cfc", {"JUSTGO_SANDBOX_FIREBASE_PROJECT_ID": "fccwebsite-23cfc"})
+raises(jg.JustGoError, jg.require_sandbox_database, sandbox, "other-project", {"JUSTGO_SANDBOX_FIREBASE_PROJECT_ID": "test-project"})
+jg.require_sandbox_database(jg.JustGoClient(), "fccwebsite-23cfc", {})
+default_capabilities = jg.integration_config({key: value for key, value in ENV.items() if not key.startswith("JUSTGO_ALLOW_")})
+assert not default_capabilities["allow_existing_link"] and not default_capabilities["allow_membership_create"]
 
 # --- Auth token reuse, bearer header and paging.
 fake = Fake({("GET", "Members/FindByAttributes"): lambda body, query: page([{"id": M1}, {"id": M2}][int("PageNumber=2" in query)::2][:1],
@@ -124,6 +140,27 @@ fake = Fake({("GET", "Members/FindByAttributes"): lambda body, query: page([{"id
 raises(jg.JustGoError, client(fake).members, ORG)
 raises(jg.JustGoError, client(Fake()).members)
 
+membership = {"id": OTHER, "memberId": M1, "ownerId": ORG}
+fake = Fake({("GET", "Memberships/Member/FindByAttributes"): lambda body, query: page([membership])})
+assert client(fake).memberships(M1, ORG) == [membership]
+for incorrect in ({**membership, "memberId": M2}, {**membership, "ownerId": OTHER}, {**membership, "memberId": None}, {**membership, "ownerId": None}):
+    fake = Fake({("GET", "Memberships/Member/FindByAttributes"): lambda body, query: page([incorrect])})
+    raises(jg.JustGoError, client(fake).memberships, M1, ORG)
+
+definition = {"id": ADULT, "ownerId": ORG}
+fake = Fake({("GET", "Memberships/FindByAttributes"): lambda body, query: page([definition])})
+assert client(fake).membership_definitions(ORG) == [definition]
+for incorrect in ({**definition, "ownerId": OTHER}, {**definition, "ownerId": None}):
+    fake = Fake({("GET", "Memberships/FindByAttributes"): lambda body, query: page([incorrect])})
+    raises(jg.JustGoError, client(fake).membership_definitions, ORG)
+
+credential = {"id": OTHER, "memberId": M1, "definitionId": PVG}
+fake = Fake({("GET", "Credentials/Member/FindByAttributes"): lambda body, query: page([credential])})
+assert client(fake).credentials(M1, PVG) == [credential] and client(fake).credentials(M1) == [credential]
+for incorrect in ({**credential, "memberId": M2}, {**credential, "definitionId": SAFE}, {**credential, "memberId": None}, {**credential, "definitionId": None}):
+    fake = Fake({("GET", "Credentials/Member/FindByAttributes"): lambda body, query: page([incorrect])})
+    raises(jg.JustGoError, client(fake).credentials, M1, PVG)
+
 
 # --- Write failures with uncertain outcomes need staff review; refusals are ordinary errors.
 def http_error(code, response_body=None):
@@ -134,6 +171,11 @@ def http_error(code, response_body=None):
 
 fake = Fake({("POST", "Organisations/AddMember"): http_error(500)})
 raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
+for status in (401, 403):
+    fake = Fake({("POST", "Organisations/AddMember"): http_error(status)})
+    raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
+    fake = Fake({("POST", "Organisations/AddMember"): lambda body, query: (status, b'{}')})
+    raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
 private_message = "private@example.test"
 fake = Fake({("POST", "Organisations/AddMember"): http_error(500, json.dumps({"message": private_message}).encode())})
 error = raises(jg.JustGoReviewRequired, client(fake).add_to_club, M1, ORG, "Member")
@@ -210,7 +252,7 @@ def website_member(**extra):
 
 
 def upload(fake, member, **overrides):
-    return asyncio.run(jg.APIUploader(client(fake, **overrides), CONFIG, TODAY).upload(member))
+    return asyncio.run(jg.APIUploader(client(fake, **overrides), jg.integration_config({**ENV, **overrides}), TODAY).upload(member))
 
 
 def search(results):
@@ -220,6 +262,7 @@ def search(results):
 created = {}
 fake = Fake({("GET", "Members/FindByAttributes"): search([]),
              ("POST", "Members"): lambda body, query: created.update(body) or ok({"id": NEW, "memberNumber": "777777"}),
+             ("GET", "Members/" + NEW): lambda body, query: ok(detail(NEW, number="777777", organisations=[], memberships=[])),
              ("POST", "Organisations/AddMember"): lambda body, query: ok({"refrence": "LINK-1"}),
              ("POST", "Memberships/Member/" + NEW): lambda body, query: ok({"id": "bbbbbbbb-0000-0000-0000-000000000001", "reference": "MS-1"})})
 result = upload(fake, website_member())
@@ -227,6 +270,21 @@ assert result == {"status": "submitted", "createdAccount": True, "clubLinkRefere
                   "membershipIds": ["bbbbbbbb-0000-0000-0000-000000000001"]}, result
 assert created["forcedCreate"] is False and created["emailAddress"] == "alex@example.test"
 assert fake.calls[-1][3] == {"id": ADULT, "startDate": "2026-03-01", "endDate": "2027-02-28"}
+
+fake_linked = Fake({("GET", "Members/FindByAttributes"): search([]),
+                    ("POST", "Members"): lambda body, query: ok({"id": NEW}),
+                    ("GET", "Members/" + NEW): lambda body, query: ok(detail(NEW, number="777777", memberships=[])),
+                    ("POST", "Memberships/Member/" + NEW): lambda body, query: ok({"id": M2})})
+assert upload(fake_linked, website_member())["createdAccount"] is True
+assert ("POST", "Organisations/AddMember") not in fake_linked.paths(), "new accounts are checked for automatic club linking"
+fake_unreadable = Fake({("GET", "Members/FindByAttributes"): search([]),
+                        ("POST", "Members"): lambda body, query: ok({"id": NEW}),
+                        ("GET", "Members/" + NEW): http_error(500)})
+raises(jg.JustGoReviewRequired, upload, fake_unreadable, website_member())
+assert ("POST", "Organisations/AddMember") not in fake_unreadable.paths(), "unreadable new accounts are reconciled, not rewritten"
+fake_unconfirmed = Fake({("GET", "Members/FindByAttributes"): search([])})
+raises(jg.JustGoReviewRequired, upload, fake_unconfirmed, website_member(), JUSTGO_ALLOW_MEMBERSHIP_CREATE="false")
+assert not [call for call in fake_unconfirmed.calls if call[0] != "GET" and call[1] != "Auth"]
 
 created.clear()
 upload(fake, website_member(firstName="Young", dob="2015-02-01", membershipTier="junior", contactName="Pat Parent", email="pat@example.test"))
@@ -257,6 +315,13 @@ fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Mem
              ("POST", "Memberships/Member/" + M1): http_error(400)})
 error = raises(jg.JustGoReviewRequired, upload, fake, website_member())
 assert M1 in str(error), "a part-way upload is never retried blindly"
+fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(detail(organisations=[], memberships=[])),
+             ("POST", "Organisations/AddMember"): lambda body, query: ok({}),
+             ("POST", "Memberships/Member/" + M1): http_error(400)})
+raises(jg.JustGoReviewRequired, upload, fake, website_member())
+fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(detail(organisations=[], memberships=[]))})
+raises(jg.JustGoReviewRequired, upload, fake, website_member(), JUSTGO_ALLOW_EXISTING_MEMBER_LINK="false")
+assert not [call for call in fake.calls if call[0] != "GET" and call[1] != "Auth"]
 fake = Fake()
 raises(jg.JustGoError, upload, fake, website_member(), JUSTGO_API_WRITES_ENABLED="false")
 assert fake.calls == [], "the uploader checks the write guard before any request"

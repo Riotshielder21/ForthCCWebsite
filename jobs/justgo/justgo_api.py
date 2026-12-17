@@ -14,6 +14,7 @@ import urllib.request
 import uuid
 
 BASE_URL = "https://api.justgo.com/api/v2.2/"
+SANDBOX_BASE_URL = "https://api-sandbox.justgo.com/api/v2.2/"
 PAGE_SIZE = 100
 MAX_PAGES = 10000
 TIERS = ("adult", "junior", "family")
@@ -91,10 +92,13 @@ def http_transport(method, url, headers, body, timeout):
 
 
 class JustGoClient:
-    def __init__(self, *, enabled=False, writes_enabled=False, secret="", transport=http_transport, clock=time.time):
+    def __init__(self, *, enabled=False, writes_enabled=False, secret="", environment="production", transport=http_transport, clock=time.time):
         self.enabled = enabled
         self.writes_enabled = writes_enabled
         self.secret = (secret or "").strip()
+        if environment not in ("production", "sandbox"):
+            raise JustGoError("JUSTGO_API_ENVIRONMENT must be production or sandbox.")
+        self.base_url = SANDBOX_BASE_URL if environment == "sandbox" else BASE_URL
         self.transport = transport
         self.clock = clock
         self.token = None
@@ -105,7 +109,8 @@ class JustGoClient:
         environ = os.environ if environ is None else environ
         return cls(enabled=environ.get("JUSTGO_API_ENABLED") == "true",
                    writes_enabled=environ.get("JUSTGO_API_WRITES_ENABLED") == "true",
-                   secret=environ.get("JUSTGO_API_SECRET", ""))
+                   secret=environ.get("JUSTGO_API_SECRET", ""),
+                   environment=environ.get("JUSTGO_API_ENVIRONMENT", "production"))
 
     def require_enabled(self, write=False):
         if not self.enabled:
@@ -117,7 +122,7 @@ class JustGoClient:
 
     def _send(self, method, path, *, body=None, query=None, token=None, write=False):
         self.require_enabled(write)
-        url = BASE_URL + path
+        url = self.base_url + path
         if query:
             url += "?" + urllib.parse.urlencode({key: value for key, value in query.items() if value is not None})
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -130,13 +135,13 @@ class JustGoClient:
         except urllib.error.HTTPError as error:
             status = error.code
             error.close()
-            if write and (status >= 500 or status in (408, 409)):
-                raise JustGoReviewRequired(f"JustGo write returned HTTP {status}; reconcile before retrying.") from None
+            if write and (status >= 500 or status in (401, 403, 408, 409)):
+                raise JustGoReviewRequired(f"JustGo write returned HTTP {status}; review access and reconcile before retrying.") from None
             raise JustGoError(f"JustGo returned HTTP {status} for {method} {path.split('/')[0]}.") from None
         except (OSError, JustGoError):
             raise uncertain("JustGo request did not complete; " + ("reconcile the write before retrying." if write else "try again later.")) from None
         if not 200 <= status < 300:
-            kind = JustGoReviewRequired if write and (status >= 500 or status in (408, 409)) else JustGoError
+            kind = JustGoReviewRequired if write and (status >= 500 or status in (401, 403, 408, 409)) else JustGoError
             raise kind(f"JustGo returned HTTP {status}.")
         try:
             result = json.loads(raw) if raw else {}
@@ -216,7 +221,13 @@ class JustGoClient:
         return self._data("Credentials/Schema")
 
     def membership_definitions(self, organisation_id):
-        return list(self._pages("Memberships/FindByAttributes", OwnerId=guid(organisation_id)))
+        organisation_id = guid(organisation_id)
+        definitions = []
+        for definition in self._pages("Memberships/FindByAttributes", OwnerId=organisation_id):
+            if text(definition.get("ownerId")).lower() != organisation_id:
+                raise JustGoError("JustGo returned a membership definition outside the requested organisation.")
+            definitions.append(definition)
+        return definitions
 
     def membership_definition(self, definition_id):
         return self._data("Memberships/" + guid(definition_id))
@@ -243,14 +254,27 @@ class JustGoClient:
         return result
 
     def memberships(self, member_id, organisation_id):
-        return list(self._pages("Memberships/Member/FindByAttributes", MemberId=guid(member_id), OwnerId=guid(organisation_id)))
+        member_id, organisation_id = guid(member_id), guid(organisation_id)
+        memberships = []
+        for membership in self._pages("Memberships/Member/FindByAttributes", MemberId=member_id, OwnerId=organisation_id):
+            if text(membership.get("memberId")).lower() != member_id or text(membership.get("ownerId")).lower() != organisation_id:
+                raise JustGoError("JustGo returned a membership outside the requested member or organisation.")
+            memberships.append(membership)
+        return memberships
 
     def membership(self, membership_id):
         return self._data("Memberships/Member/" + guid(membership_id))
 
     def credentials(self, member_id, definition_id=None):
-        return list(self._pages("Credentials/Member/FindByAttributes", MemberId=guid(member_id),
-                                DefinitionId=guid(definition_id) if definition_id else None))
+        member_id = guid(member_id)
+        definition_id = guid(definition_id) if definition_id else None
+        credentials = []
+        for credential in self._pages("Credentials/Member/FindByAttributes", MemberId=member_id, DefinitionId=definition_id):
+            if (text(credential.get("memberId")).lower() != member_id
+                    or (definition_id and text(credential.get("definitionId")).lower() != definition_id)):
+                raise JustGoError("JustGo returned a credential outside the requested member or definition.")
+            credentials.append(credential)
+        return credentials
 
     def credential(self, credential_id):
         return self._data("Credentials/Member/" + guid(credential_id))
@@ -355,7 +379,9 @@ def integration_config(environ=None):
             "credentials": {key: guid(value) for key, value in credentials.items()},
             "active_statuses": statuses, "active_member_statuses": member_statuses,
             "unsuspended_levels": _env_set(environ, "JUSTGO_UNSUSPENDED_LEVELS", DEFAULT_UNSUSPENDED_LEVELS),
-            "club_role": text(environ.get("JUSTGO_CLUB_MEMBER_ROLE"))}
+            "club_role": text(environ.get("JUSTGO_CLUB_MEMBER_ROLE")),
+            "allow_existing_link": environ.get("JUSTGO_ALLOW_EXISTING_MEMBER_LINK") == "true",
+            "allow_membership_create": environ.get("JUSTGO_ALLOW_MEMBERSHIP_CREATE") == "true"}
 
 
 def club_memberships(member, config):
@@ -557,29 +583,52 @@ class APIUploader:
                 raise JustGoReviewRequired("An overlapping JustGo membership (possibly a pending request) needs review before changing coverage.")
             missing.append((start, end))
 
+        if missing and not self.config.get("allow_membership_create"):
+            raise JustGoReviewRequired("Membership assignment is not confirmed for this JustGo account; staff must handle it manually.")
+        if remote and not any(text(entry.get("id")).lower() == self.config["organisation"] for entry in remote.get("organisations") or []):
+            if not self.config.get("allow_existing_link"):
+                raise JustGoReviewRequired("Linking existing JustGo members is not confirmed; staff must handle it manually.")
+
         result = {"status": "submitted", "createdAccount": False, "clubLinkReference": "", "membershipIds": []}
         if not remote:
             remote = self.client.create_member(self._new_member(member, first, last, dob, email, today))
             result["createdAccount"] = True
         remote_id = guid(remote["id"])
         result["justgoMemberId"] = remote_id
+        linked_account = False
         try:
+            if result["createdAccount"]:
+                remote = self.client.member(remote_id)
             if not any(text(entry.get("id")).lower() == self.config["organisation"] for entry in remote.get("organisations") or []):
+                if not self.config.get("allow_existing_link"):
+                    raise JustGoReviewRequired("The new account is not linked to the club; staff must handle it manually.")
                 result["clubLinkReference"] = self.client.add_to_club(remote_id, self.config["organisation"], self.config["club_role"])["reference"]
+                linked_account = True
             for start, end in missing:
                 result["membershipIds"].append(self.client.create_membership(remote_id, definition, start.isoformat(), end.isoformat())["id"])
         except JustGoError as error:
-            if not result["createdAccount"] and not result["clubLinkReference"] and not result["membershipIds"]:
+            if not result["createdAccount"] and not linked_account and not result["membershipIds"]:
                 raise
             # Something was already written; a blind retry could double-link or double-assign.
             raise JustGoReviewRequired(f"JustGo upload stopped part-way for member {remote_id}: {error}") from None
         return result
 
 
-def firestore_database():
+def require_sandbox_database(client, project, environ=None):
+    environ = os.environ if environ is None else environ
+    if client.base_url != SANDBOX_BASE_URL or environ.get("FIRESTORE_EMULATOR_HOST"):
+        return
+    test_project = environ.get("JUSTGO_SANDBOX_FIREBASE_PROJECT_ID", "").strip()
+    if not test_project or test_project == "fccwebsite-23cfc" or project != test_project:
+        raise JustGoError("Sandbox jobs require the Firestore emulator or a matching, non-production JUSTGO_SANDBOX_FIREBASE_PROJECT_ID.")
+
+
+def firestore_database(client):
     import firebase_admin
     from firebase_admin import credentials, firestore
     if not firebase_admin._apps:
         path = os.environ.get("FIREBASE_SERVICE_ACCOUNT_PATH")
         firebase_admin.initialize_app(credentials.Certificate(path) if path else None)
-    return firestore.client()
+    database = firestore.client()
+    require_sandbox_database(client, database.project)
+    return database
