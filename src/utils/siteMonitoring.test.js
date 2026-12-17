@@ -64,6 +64,8 @@ test('budget setup leaves unrelated/account-wide budgets untouched and updates o
 test('log alerts include partial job failures and throttle duplicate notifications', () => {
   const policies = siteLogPolicies(['channel']);
   assert.match(policies[0].conditions[0].conditionMatchedLog.filter, /fcc-client-error/);
+  assert.deepEqual(policies[0].conditions[0].conditionMatchedLog.labelExtractors,
+    { kind: 'EXTRACT(jsonPayload.kind)', page: 'EXTRACT(jsonPayload.page)' });
   assert.match(policies[1].conditions[0].conditionMatchedLog.filter, /fcc-job-problems/);
   for (const policy of policies) assert.equal(policy.alertStrategy.notificationRateLimit.period, '3600s');
 });

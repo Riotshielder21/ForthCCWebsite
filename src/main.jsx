@@ -5,8 +5,9 @@ import './index.css';
 import PageLoadBoundary from './components/PageLoadBoundary';
 import { installClientErrorListeners } from './utils/clientErrors';
 import { reportClientError } from './utils/reportClientError';
+import { reloadForNewBuild } from './utils/staleBuild';
 
-const removeErrorListeners = installClientErrorListeners(window, reportClientError);
+const removeErrorListeners = installClientErrorListeners(window, reportClientError, { recover: reloadForNewBuild });
 if (import.meta.hot) import.meta.hot.dispose(removeErrorListeners);
 
 ReactDOM.createRoot(document.getElementById('root')).render(
