@@ -43,7 +43,8 @@ export default function BeginnersPage({ products = [] }) {
           <div className="main_tile" data-tile-id="courses">
             <span className="tile_eyebrow" data-content-field="coursesEyebrow">{copy.coursesEyebrow}</span>
             <h3 className="tile_heading_bold_2" data-content-field="coursesTitle">{copy.coursesTitle}</h3>
-            <p className="text_container" data-content-field="coursesBody">{copy.coursesBody}</p>
+            <p className="text_container SpaceB4" data-content-field="coursesBody">{copy.coursesBody}</p>
+            <a className="PrimaryActionButton" data-content-field="coursesAction" data-link-field="coursesUrl" href={copy.coursesUrl}>{copy.coursesAction}</a>
           </div>
 
           <div className="main_tile main_tile_flex" data-tile-id="essentials">

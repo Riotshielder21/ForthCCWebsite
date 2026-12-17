@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash, createHmac } from 'node:crypto';
 import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
-import { PRODUCTS } from '../src/constants/products.js';
+import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assignLines } from '../src/utils/checkout.js';
 import { DEFAULT_TRIP_DISCOUNTS, applyTripDiscounts } from '../src/utils/tripDiscount.js';
 import { calculateCart } from '../src/utils/pricing.js';
@@ -87,7 +87,7 @@ const currentNoticeVersions = async () => Object.fromEntries((await db.collectio
   .filter((document) => document.data().currentVersion > 0).map((document) => [document.id, document.data().currentVersion]));
 const checkout = async (emailAddress, { lines, people }, extra = {}, headers = {}) => call('POST', '/api/checkout-session', { body: {
   email: emailAddress, items: lines.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })), people, billingMode: 'annual',
-  noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
+  membershipAutoRenew: true, noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
 const sendWebhook = async (event) => {
   const payload = JSON.stringify(event);
   const timestamp = Math.floor(Date.now() / 1000);
@@ -982,7 +982,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
   const report = (await reportFor('orders', first.json.orderRef)).json.records.find((record) => record.id === first.json.orderRef);
   assert.deepEqual(report.items.map((item) => item.name).sort(), ['Club tee (M)', 'Club tee (S)']);
 
-  const remove = (orderRef) => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, acknowledgeStripe: true, reason: 'Refunded' } });
+  const remove = (orderRef) => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason: 'Refunded' } });
   assert.equal((await remove(first.json.orderRef)).status, 200);
   assert.deepEqual((await stock(tee)).remaining, { S: 1, M: 2 }, 'deleting the refunded order returns its stock');
 
@@ -1006,7 +1006,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
 await test('deleted orders keep a masked audit entry and GDPR erasure removes a person everywhere but keeps the accounts', async () => {
   const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', ...body } });
   const preview = (body) => call('POST', '/api/admin/gdpr/preview', { headers: admin, body });
-  const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, acknowledgeStripe: true, reason } });
+  const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason } });
 
   const gdpr = email('gdpr');
   const details = adultDetails({ firstName: 'Gail', lastName: 'Erase', dob: yearsAgo(41, 3, 3), email: gdpr });
@@ -1049,11 +1049,11 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const before = (await db.collection('orders').doc(membershipOrder).get()).data();
   const total = before.totalPence;
   assert.ok(before.receiptTokenHash);
-  const noReason = await erase({ ...identity, scope: 'person', confirm: 'ERASE', reason: '' });
+  const noReason = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: '' });
   assert.equal(noReason.status, 400, 'erasure needs a reason');
   assert.match(noReason.json.error, /reason/i);
   assert.equal((await membershipsFor(gdpr)).length, 1, 'nothing is erased without a reason');
-  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE' });
+  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(erased.status, 200, erased.text);
   assert.equal(erased.json.erased, 1);
   assert.equal((await membershipsFor(gdpr)).length, 0);
@@ -1071,7 +1071,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   assert.ok(trail, 'the erasure itself is recorded');
   assert.deepEqual([trail.kind, trail.reason], ['deletion', 'Asked to be forgotten']);
   assert.equal(JSON.stringify(trail.summary).includes(gdpr), false);
-  assert.equal((await erase({ ...identity, scope: 'person', confirm: 'ERASE' })).status, 404, 'nothing is left to erase');
+  assert.equal((await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true })).status, 404, 'nothing is left to erase');
 
   const family = email('gdpr-family');
   const familyLines = [{ ...lineFor('membership-family', 0), lineId: `gdpr-family-${run}` }];
@@ -1085,15 +1085,15 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const kid = people.find((record) => record.firstName === 'Kit');
   const shown = await preview({ membershipId: parent.id });
   assert.deepEqual([shown.json.family.length, shown.json.remaining.length], [3, 2]);
-  assert.equal((await erase({ membershipId: parent.id, confirm: 'ERASE' })).json.requiresFamilyChoice, true);
-  const missing = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE' });
+  assert.equal((await erase({ membershipId: parent.id, confirm: 'ERASE', confirmCancellation: true })).json.requiresFamilyChoice, true);
+  const missing = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(missing.status, 400);
   assert.equal(missing.json.requiresSharedDetails, true);
   assert.equal((await membershipsFor(family)).length, 3, 'nothing was erased');
 
   const sharedDetails = { contactName: 'Sam New', contactRelationship: 'Parent', phone: '+447911123462', email: email('gdpr-new'), address: '9 New Road', postcode: 'EH9 9ZZ',
     emergencyName: 'Pat New', emergencyPhone: '+447911123463', emergencyRelationship: 'Friend' };
-  const only = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', sharedDetails });
+  const only = await erase({ membershipId: parent.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, sharedDetails });
   assert.equal(only.status, 200, only.text);
   const stayed = await membershipsFor(sharedDetails.email);
   assert.equal(stayed.length, 2, 'the rest of the family moves to the new shared details');
@@ -1101,7 +1101,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
     && record.household.contactName === 'Sam New'));
   assert.equal((await db.collection('orders').doc(familyOrder).get()).data().email, '***', 'the removed household contact email is redacted');
 
-  const everyone = await erase({ membershipId: kid.id, scope: 'family', confirm: 'ERASE' });
+  const everyone = await erase({ membershipId: kid.id, scope: 'family', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(everyone.status, 200, everyone.text);
   assert.equal(everyone.json.erased, 2);
   assert.equal((await membershipsFor(sharedDetails.email)).length, 0);
@@ -1111,7 +1111,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const subDetails = adultDetails({ firstName: 'Sub', lastName: 'Erase', dob: yearsAgo(44, 4, 4), email: subscriber });
   await buy(subscriber, build(['membership-adult', 'blue-sub'], [subDetails]), { billingMode: 'monthly' });
   const [subscriberRecord] = await membershipsFor(subscriber);
-  const cancelled = await erase({ membershipId: subscriberRecord.id, scope: 'person', confirm: 'ERASE' });
+  const cancelled = await erase({ membershipId: subscriberRecord.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
   assert.equal(cancelled.status, 200, cancelled.text);
   assert.equal(cancelled.json.subscriptionsCancelled, 1);
   assert.ok(cancelled.json.manual.some((step) => /Stripe/.test(step)));
@@ -1520,8 +1520,13 @@ await test('single-day trips are £10 off with annual boat hire and £10 off wit
     'boat hire in the same basket discounts the single-day trip only');
   assert.deepEqual(first[0].tripDiscountReasons, ['annual boat hire']);
 
-  const held = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
-  assert.equal(held[0].pricePence, 2500, 'boat hire bought earlier this club year still counts');
+  await db.collection('products').doc('boat-hire').update({ active: false });
+  try {
+    const held = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
+    assert.equal(held[0].pricePence, 2500, 'boat hire bought earlier still counts when it is no longer on sale');
+  } finally {
+    await db.collection('products').doc('boat-hire').update({ active: true });
+  }
   await buy(tripper, basket(['blue-sub'], [], returning));
   const both = await ticketLines(await buy(tripper, basket([], [tripId], returning)));
   assert.equal(both[0].pricePence, 1500);
@@ -1914,12 +1919,11 @@ await test('deleting a member stops their monthly payments without a refund; the
   const remove = (body) => call('DELETE', `/api/admin/records/members/${doraId}`, { headers: admin, body: { confirmId: doraId, reason: 'Left the club', ...body } });
 
   const unchecked = await remove({});
-  assert.equal(unchecked.status, 409, 'Stripe must still be checked for subscriptions set up outside the website');
-  assert.equal(unchecked.json.requiresStripeAcknowledgement, true);
+  assert.equal(unchecked.status, 400, 'payment cancellation must be confirmed');
   assert.ok(activeSubscriptionItems((await db.collection('subscriptions').doc(subscriptionId).get()).data()).some((item) => item.membershipIds.includes(doraId)),
     'nothing is cancelled until the deletion is confirmed');
 
-  const deleted = await remove({ acknowledgeStripe: true });
+  const deleted = await remove({ confirmDeletion: true, confirmCancellation: true });
   assert.equal(deleted.status, 200, deleted.text);
   assert.deepEqual(deleted.json.stoppedMonthly.map((entry) => entry.id), [subscriptionId]);
   assert.equal((await db.collection('memberships').doc(doraId).get()).exists, false);
@@ -1947,9 +1951,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   const [subscriptionId] = order.stripeSubscriptionIds;
 
   const blocked = await call('DELETE', `/api/admin/records/orders/${result.json.orderRef}`, { headers: admin, body: { confirmId: result.json.orderRef, reason: 'Test order' } });
-  assert.equal(blocked.status, 409, 'an order cannot be deleted while its monthly payments run');
-  assert.equal(blocked.json.code, 'active_monthly_payments');
-  assert.deepEqual(blocked.json.activeMonthly.map((entry) => entry.id), [subscriptionId]);
+  assert.equal(blocked.status, 400, 'an order cannot be deleted without payment cancellation confirmation');
 
   const session = await detailsSession(payer);
   const details = await call('GET', '/api/my-details', { headers: session });
@@ -2316,7 +2318,7 @@ await test('GDPR suppresses normal payment emails during erasure and for late we
   assert.equal((await reference.get()).data().status, 'active', 'a webhook must not race the erasure workflow');
   assert.equal((await mails()).length, before);
   const erased = await call('POST', '/api/admin/gdpr/erase', { headers: admin, body: {
-    membershipId: member.id, scope: 'person', confirm: 'ERASE', reason: 'Asked to be forgotten'
+    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten'
   } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal((await sendWebhook(ended)).status, 200);
@@ -2561,7 +2563,9 @@ await test('renewal emails: one per contact address, a basket link, sent on 1 Fe
   assert.deepEqual(link.json.people.map((person) => [person.firstName, person.returning, person.junior, person.lineIds.length]).sort(), [['Ren', true, false, 2], ['Rio', true, true, 1]]);
   assert.deepEqual(link.json.people.map((person) => [person.firstName, person.prefill.disclaimer, person.prefill.photoConsent]).sort(), [['Ren', true, true], ['Rio', true, false]],
     'each person is offered their own answers, including a no to photos');
-  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(londonNoon(autumnYear + 1, 3, 2)) })).json.code, 'renewal_expired', 'expires after 31 March');
+  await db.collection('renewalInvites').doc(sha256(token)).update({ expiresAt: Timestamp.fromDate(new Date(`${autumnYear + 1}-04-01T00:00:00Z`)) });
+  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(londonNoon(autumnYear + 1, 2, 21)) })).status, 200, 'existing links work on 21 March');
+  assert.equal((await call('GET', `/api/renewals/${token}`, { headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).json.code, 'renewal_expired', 'existing links expire at the start of 22 March');
   assert.equal((await call('GET', `/api/renewals/${'0'.repeat(64)}`)).status, 404);
 
   // The prefilled basket checks out as these returning members.
@@ -2691,6 +2695,10 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   assert.match(mail.body, /\(Vera Volunteer\): £96\.00 a year if Vera volunteers again, otherwise £288\.00 a year/, 'both prices until she signs up again');
   assert.match(mail.html, />Confirm volunteering for Vera</);
   const [, key, basket] = /\/subscription\?all=([a-f0-9]{64})&basket=([a-f0-9]{64})/.exec(mail.body);
+  await db.collection('renewalConfirmations').doc(sha256(key)).update({ expiresAt: Timestamp.fromDate(new Date(`${autumnYear + 1}-04-01T00:00:00Z`)) });
+  assert.equal((await call('GET', `/api/renewal-confirmation/${key}`, { headers: testNow(londonNoon(autumnYear + 1, 2, 21)) })).status, 200);
+  assert.equal((await call('GET', `/api/renewal-confirmation/${key}`, { headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).status, 404);
+  assert.equal((await call('POST', `/api/renewal-confirmation/${key}`, { body: {}, headers: testNow(`${autumnYear + 1}-03-22T00:00:00Z`) })).status, 404);
   const shown = await call('GET', `/api/renewal-confirmation/${key}`, { headers: january });
   assert.equal(shown.status, 200, shown.text);
   assert.deepEqual([shown.json.volunteers, shown.json.subscriptions[0].status], [[{ name: 'Vera Volunteer', renewed: false }], 'unconfirmed'], 'opening the link changes nothing');
@@ -2722,16 +2730,20 @@ await test('next club year\'s price is quoted and charged for next year, this ye
     const order = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub'], [adultDetails({ firstName: 'Nia', lastName: 'Next', email: payer })]), 'this'),
       { billingMode: 'monthly' }, autumn));
     const [subscriptionId] = order.stripeSubscriptionIds;
+    await gold.update({ active: false });
     assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
     const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
-    assert.match(mail.body, /\(Nia Next\): £35\.00 a month\n/, 'the renewal email quotes next year\'s price');
+    assert.match(mail.body, /\(Nia Next\): £35\.00 a month\n/, 'the renewal email quotes next year\'s price even when the product is not on sale');
+    await gold.update({ active: true });
     assert.deepEqual([(await goldLine('Jan', 'this', january)).monthlyPence, (await goldLine('Neve', 'next', january)).monthlyPence], [3000, 3500],
       'in January this year\'s price still applies to this year, and next year\'s to next year');
+    await gold.update({ active: false });
     assert.equal((await call('POST', '/api/jobs/renewals', { body: {}, headers: { Authorization: `Bearer ${process.env.RENEWAL_JOB_TOKEN}`, ...testNow(londonNoon(autumnYear + 1, 1, 15)) } })).status, 200);
-    assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].monthlyAmount, 35, 'charged from 1 March');
+    assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].monthlyAmount, 35, 'existing subscriptions are repriced even when the product is not on sale');
+    await gold.update({ active: true });
     assert.equal((await goldLine('Mae', 'this', testNow(londonNoon(autumnYear + 1, 2, 10)))).monthlyPence, 3500, 'from 1 March it is the price');
   } finally {
-    await gold.update({ nextYearPrice: FieldValue.delete(), nextYearPriceFrom: FieldValue.delete() });
+    await gold.update({ active: true, nextYearPrice: FieldValue.delete(), nextYearPriceFrom: FieldValue.delete() });
   }
 });
 

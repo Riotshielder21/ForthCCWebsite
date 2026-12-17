@@ -17,7 +17,7 @@ import { PolicyTick } from '../components/NoticeDocument';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], onBack, onReset, onPay, makeId, labels = {} }) {
+export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {} }) {
   const { disclaimer: DISCLAIMER, photoVideo: PHOTO_CONSENT } = useConsentWording();
   const text = { back: 'Back to basket', review: 'Review and pay', submit: 'Continue to payment', submitting: 'Starting payment…', ...labels };
   const addOnLines = lines.filter((line) => needsPerson(line) && !isMembership(line));
@@ -488,13 +488,20 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                       <span className="ReviewPrice">{money(price)}</span>
                     </div>
                     {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
-                      yearly > 0 ? `then ${money(yearly)} a year from 1 March until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
+                      yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
                     {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}
                     {promo > 0 && <div className="ReviewRow ReviewDiscount"><span>Discount code applied</span><span>-{money(promo)}</span></div>}
                   </div>
                 );
               })}
             </div>
+            {lines.some(isMembership) && <div className="CheckoutSection">
+              <label className="CheckoutCheck">
+                <input type="checkbox" checked={membershipAutoRenew} disabled={busy}
+                  onChange={(event) => onMembershipAutoRenewChange?.(event.target.checked)} />
+                <span>Automatically renew these memberships each year on 1 March. The first renewal date and amount are shown above. We will use the payment method from this checkout; you can request cancellation in My details before renewal.</span>
+              </label>
+            </div>}
             {noticeState.notices?.length > 0 && <div className="CheckoutSection">
               <label className="CheckoutCheck"><input type="checkbox" checked={noticesAgreed} onChange={(event) => setAgreedNotices(event.target.checked ? noticeKey : '')} />
                 <span>I have read and agree to the club's Notices listed below, for myself and everyone I am booking for.</span></label>

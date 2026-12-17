@@ -119,9 +119,8 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const [erasure, setErasure] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [confirmation, setConfirmation] = useState('');
-  const [stripeRequired, setStripeRequired] = useState(false);
-  const [stripeAcknowledged, setStripeAcknowledged] = useState(false);
-  const [activeMonthly, setActiveMonthly] = useState([]);
+  const [paymentsConfirmed, setPaymentsConfirmed] = useState(false);
+  const [deleteSelection, setDeleteSelection] = useState([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [reason, setReason] = useState('');
   const generation = useRef(0);
@@ -156,6 +155,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
       if (!response.ok) throw new Error(result.error || 'Could not load report.');
       if (generation.current !== revision) return;
       setRecords((current) => nextCursor ? [...current, ...result.records.filter((record) => !current.some((item) => item.id === record.id))] : result.records);
+      if (!nextCursor) setDeleteSelection([]);
       setCursor(result.nextCursor);
       setCheckedAt(result.checkedAt || null);
       setStripeMode(result.mode || '');
@@ -260,7 +260,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
       return;
     }
     const headers = purchaseReport
-      ? ['Order ID', 'Email', 'Status', 'Created', 'Paid', kind === 'events' ? 'Event tickets total GBP' : 'Total GBP', 'Items and schedules', 'Stripe subscription ID', 'Stripe check required',
+      ? ['Order ID', 'Email', 'Status', 'Created', 'Paid', kind === 'events' ? 'Event tickets total GBP' : 'Total GBP', 'Items and schedules', 'Stripe subscription ID', 'Recurring purchase',
         'Paid via', 'Stripe GBP', 'Received outside Stripe GBP', 'Received on', 'Payment reference', 'Credited by', 'Payment note']
       : kind === 'subscribers' ? ['Subscription ID', 'Customer ID', 'Club customer ID', 'Club subscription ID', 'Order', 'Members', 'Eligibility', 'Stripe status', 'Reason', 'Plans', 'Period end', 'Cancellation date', 'Payment reversed', 'Refund check available', 'Checked at', 'Stripe mode']
       : ['Membership ID', 'Membership number', 'Name', 'Date of birth', 'Email', 'Phone', 'Address', 'Affiliation number', 'Tier', 'Status', 'Valid until', 'Includes', 'Emergency contact', 'Parent or guardian', 'Medical', 'Swimming', 'Photo consent', 'PVG', 'Safeguarding', 'JustGo', 'Renews via', 'Last updated'];
@@ -274,36 +274,14 @@ export default function AdminReportsPage({ onNavigate, products }) {
       : [record.id, record.membershipNumber, record.name, record.dob, record.email, record.phone, record.address, record.affiliationNumber, record.includedWith ? `${record.tier} (included with ${record.includedWith})` : record.tier, record.status, record.expiry, record.privileges.join('; '), record.emergencyContact, record.parent, record.medical, record.swimming, record.photoConsent ? 'Yes' : 'No', record.pvg, record.safeguarding, record.justgo, record.renewalMethod, record.lastUpdated]);
     download(`fcc-${kind}-${new Date().toISOString().slice(0, 10)}.csv`, reportCsv(headers, rows));
   };
-  const beginDelete = (record) => {
+  const beginDelete = (entries) => {
     setSelected(null);
-    setDeleting(record);
+    setDeleting(entries);
     setConfirmation('');
     setReason('');
-    setStripeRequired(kind === 'members' || record.subscriptionWarning);
-    setStripeAcknowledged(false);
-    setActiveMonthly([]);
+    setPaymentsConfirmed(false);
     setMessage('');
     setError('');
-  };
-  // Stops the monthly payments the server listed for this record, then lets the deletion go ahead.
-  const cancelActiveMonthly = async () => {
-    setDeleteBusy(true);
-    setError('');
-    try {
-      const token = await adminUser.getIdToken();
-      for (const path of activeMonthly.flatMap((subscription) => subscription.cancelPaths)) {
-        const response = await apiFetch(apiUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ reason }) });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok && response.status !== 409) throw new Error(result.error || 'Could not cancel the monthly payments.');
-      }
-      setActiveMonthly([]);
-      setMessage('Monthly payments cancelled. You can now delete the record.');
-    } catch (cancelError) {
-      setError(cancelError.message);
-    } finally {
-      setDeleteBusy(false);
-    }
   };
   const scheduleCancellation = async () => {
     setScheduleBusy(true);
@@ -332,19 +310,21 @@ export default function AdminReportsPage({ onNavigate, products }) {
     setError('');
     try {
       const token = await adminUser.getIdToken();
-      const response = await apiFetch(apiUrl(`/api/admin/records/${kind}/${encodeURIComponent(deleting.id)}`), {
-        method: 'DELETE', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ confirmId: confirmation, acknowledgeStripe: stripeAcknowledged, reason })
+      const response = await apiFetch(apiUrl(`/api/admin/records/${kind}/bulk-delete`), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ids: deleting.map((record) => record.id), confirmDeletion: confirmation === 'delete', confirmCancellation: paymentsConfirmed, reason })
       });
       const result = await response.json();
-      if (result.requiresStripeAcknowledgement) setStripeRequired(true);
-      setActiveMonthly(result.activeMonthly || []);
-      if (!response.ok) throw new Error(result.error || 'Could not delete record.');
-      setRecords((current) => current.filter((record) => record.id !== deleting.id));
-      setMessage(result.stoppedMonthly?.length
-        ? `Record ${deleting.id} deleted and its monthly payments stopped (no refund). Other records were not changed.`
-        : `Record ${deleting.id} deleted. Stripe payments and other records were not changed.`);
-      setDeleting(null);
+      if (!response.ok) throw new Error(result.error || 'Could not delete records.');
+      const succeeded = new Set(result.results.filter((entry) => entry.success).map((entry) => entry.id));
+      const failures = result.results.filter((entry) => !entry.success);
+      setRecords((current) => current.filter((record) => !succeeded.has(record.id)));
+      setDeleteSelection((current) => current.filter((id) => !succeeded.has(id)));
+      setMessage(`${succeeded.size} ${succeeded.size === 1 ? 'record' : 'records'} deleted. No refunds were issued.`);
+      if (failures.length) {
+        setDeleting((current) => current.filter((record) => !succeeded.has(record.id)));
+        setError(failures.map((entry) => `${entry.id}: ${entry.error}`).join(' '));
+      } else setDeleting(null);
     } catch (deleteError) {
       setError(deleteError.message);
     } finally {
@@ -367,7 +347,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
         setCursor(null);
         setLoading(true);
         setCheckedAt(null); setStripeMode(''); setClubYearEnd(null);
-        setKind(id); setSourceFilter('all'); setTierFilter('all'); setIncludesFilter('all'); setRenewalFilter('all'); setEventFilter('all'); setEventPeriod('current'); setPlanFilter('all'); setPurchaseType('all'); setPaidVia('all'); setStatus(id === 'members' ? 'Active' : id === 'subscribers' ? 'Active' : 'all'); setPurchaseType('all'); setSearch(''); setMessage('');
+        setKind(id); setDeleteSelection([]); setSourceFilter('all'); setTierFilter('all'); setIncludesFilter('all'); setRenewalFilter('all'); setEventFilter('all'); setEventPeriod('current'); setPlanFilter('all'); setPurchaseType('all'); setPaidVia('all'); setStatus(id === 'members' ? 'Active' : id === 'subscribers' ? 'Active' : 'all'); setPurchaseType('all'); setSearch(''); setMessage('');
       }}><Icon size={18} /> {label}</button>)}
     </div>
     {settingsSections ? <SettingsSections key={kind} title={settingsTab[2]} sections={settingsSections} adminUser={adminUser} products={products} /> : <>
@@ -389,11 +369,13 @@ export default function AdminReportsPage({ onNavigate, products }) {
       <button className="EditorIconButton" title="Refresh report" aria-label="Refresh report" disabled={loading || deleteBusy || scheduleBusy} onClick={() => load()}><RefreshCw size={18} /></button>
     </div>
     <div className="ReportsExports"><span>{filtered.length} matching records</span>
+      {['members', 'orders'].includes(kind) && <button className="EditorCommand TileRemove" disabled={!deleteSelection.length || loading} onClick={() => beginDelete(records.filter((record) => deleteSelection.includes(record.id)))}><Trash2 size={18} /> Delete selected ({deleteSelection.length})</button>}
       <button className="EditorCommand" disabled={!filtered.length || loading} onClick={exportRecords}><Download size={18} /> Download report CSV</button>
       {kind === 'members' && <button className="EditorCommand" onClick={() => setErasure({ lookup: true })}><ShieldX size={18} /> GDPR erasure lookup</button>}
       {kind === 'members' && <button className="EditorCommand" disabled={!justgoUploadRows(filtered).length || loading} onClick={() => download(`fcc-justgo-staff-upload-${new Date().toISOString().slice(0, 10)}.csv`, reportCsv(justgoUploadHeaders, justgoUploadRows(filtered)))}><Download size={18} /> Staff upload list ({justgoUploadRows(filtered).length})</button>}
       <button className="EditorCommand" disabled={!emails.length || loading} onClick={() => download(`fcc-${kind}-emails.csv`, reportCsv(['Email'], emails.map((email) => [email])))}><Mail size={18} /> Export emails ({emails.length})</button>
     </div>
+    {['members', 'orders'].includes(kind) && <p className="ReportNotice">Select individual records or all matching loaded records. Selections remain selected when filters change; load more records to include them. Delete up to 100 at a time.</p>}
     {checkedAt && <p className="ReportNotice" role="status">Stripe {stripeMode} data checked and imported at {new Date(checkedAt).toLocaleString('en-GB')}. Stable club IDs retained. Snapshot only; no automatic refresh.</p>}
     {kind === 'subscribers' && <p className="ReportNotice">Subscriptions normally end at the club-year cutoff{clubYearEnd ? ` (${dateLabel(clubYearEnd)})` : ''}. View details is information-only. Stop billing immediately cancels the entire subscription early, after confirmation, without issuing a refund. To refund a payment, or refund and cancel one item, use Purchased item actions on the order.</p>}
     {kind === 'members' && justgoSync && !justgoSync.healthy && <div className="ReportDeleteWarning" role="alert"><AlertTriangle size={22} /><div><strong>JustGo sync may have stopped</strong><p>{justgoSyncWarning(justgoSync)}</p></div></div>}
@@ -404,11 +386,12 @@ export default function AdminReportsPage({ onNavigate, products }) {
     {error && !deleting && <p className="StatusTextError" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     <div className="ReportsTableWrap" tabIndex={0} role="region" aria-label="Records, scroll horizontally for more columns"><table className="ReportsTable"><thead><tr>
+      {['members', 'orders'].includes(kind) && <th scope="col"><label><input type="checkbox" aria-label="Select matching loaded records for deletion" checked={filtered.length > 0 && filtered.every((record) => deleteSelection.includes(record.id))} onChange={(event) => setDeleteSelection(event.target.checked ? [...new Set([...deleteSelection, ...filtered.map((record) => record.id)])] : deleteSelection.filter((id) => !filtered.some((record) => record.id === id)))} /> Select</label></th>}
       {(kind === 'subscribers' ? ['Members', 'Order', 'Subscription', 'Status', 'Plans', 'Period end', ''] : purchaseReport ? ['Order', 'Customer email', kind === 'events' ? 'Event / course schedule' : 'Purchased', 'Status', kind === 'events' ? 'Tickets total' : 'Total', 'Created', ''] : ['Member', 'Email', 'Membership number', 'Tier', 'Status', 'Valid until', 'Includes', 'JustGo', '']).map((label, index) => <th key={index} scope="col" className={!label ? 'ReportsActionsCell' : undefined}>{label || 'Actions'}</th>)}
     </tr></thead><tbody>
-      {filtered.map((record) => <tr key={record.id}>{purchaseReport ? <>
+      {filtered.map((record) => <tr key={record.id}>{['members', 'orders'].includes(kind) && <td><input type="checkbox" aria-label={`Select ${record.id} for deletion`} checked={deleteSelection.includes(record.id)} onChange={(event) => setDeleteSelection((current) => event.target.checked ? [...current, record.id] : current.filter((id) => id !== record.id))} /></td>}{purchaseReport ? <>
         <td><button className="ContentLink" onClick={() => setSelected(record)}>{record.id}</button></td><td>{record.email || 'Not recorded'}</td>
-        <td>{record.items.map((item, index) => <div key={index}>{item.name}{item.eventSchedule && <p>{eventScheduleLabel(item.eventSchedule)}</p>}</div>)}{record.subscriptionWarning && <span className="ReportWarning">Stripe check</span>}</td>
+        <td>{record.items.map((item, index) => <div key={index}>{item.name}{item.eventSchedule && <p>{eventScheduleLabel(item.eventSchedule)}</p>}</div>)}{record.subscriptionWarning && <span className="text_container_note">Recurring purchase</span>}</td>
         <td>{record.status}</td><td>{money(record.total)}{record.credited && <div className="text_container_note">Credited: {money(record.amountReceived)}, {record.paidVia.toLowerCase()}</div>}</td><td>{dateLabel(record.createdAt)}</td>
       </> : kind === 'subscribers' ? <>
         <td><button className="ContentLink" onClick={() => setSelected(record)}>{record.names?.join(', ') || record.stripeCustomerId}</button><div>{record.clubCustomerId}</div></td><td>{record.orderRef || 'Not recorded'}</td>
@@ -417,7 +400,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
         <td>{record.items.map((item, index) => <div key={index}>{item.name}<br />{item.amount ?? 'Variable'} {item.currency.toUpperCase()} / {item.interval} {item.quantity > 1 ? `× ${item.quantity}` : ''}</div>)}</td>
         <td>{dateLabel(record.currentPeriodEnd)}{(record.cancelAt || record.cancelAtPeriodEnd) && <div>Ends: {dateLabel(record.cancelAt || record.currentPeriodEnd)}</div>}</td>
       </> : <><td><button className="ContentLink" onClick={() => setSelected(record)}>{record.name || record.id}</button><br /><span className="text_container_note">{record.id}</span></td><td>{record.email || 'Not recorded'}</td><td>{record.membershipNumber || 'Awaiting Paddle Scotland sync'}</td><td>{record.tier || 'Not set'}{record.includedWith && <><br /><span className="text_container_note">Included with {record.includedWith}</span></>}</td><td>{record.status}</td><td>{dateLabel(record.expiry)}</td><td>{record.privileges.join(', ') || 'Membership only'}</td><td>{record.justgo}{record.renewalMethod === 'justgo' ? ' (renews via JustGo)' : ''}</td></>}
-        <td className="ReportsActionsCell"><div className="ReportsRowActions"><button className="EditorIconButton" title="View details" aria-label={`Details for ${record.id}`} onClick={() => openRecord(record)}><FileText size={16} /></button>{canCancel(record) && <button className="EditorIconButton TileRemove" title="Stop billing immediately" aria-label={`Stop billing immediately for ${record.id}`} onClick={() => openRecord(record, true)}><CircleSlash size={16} /></button>}{!['subscribers', 'events'].includes(kind) && <button className="EditorIconButton TileRemove" title="Delete record" aria-label={`Delete ${record.id}`} onClick={() => beginDelete(record)}><Trash2 size={16} /></button>}</div></td>
+        <td className="ReportsActionsCell"><div className="ReportsRowActions"><button className="EditorIconButton" title="View details" aria-label={`Details for ${record.id}`} onClick={() => openRecord(record)}><FileText size={16} /></button>{canCancel(record) && <button className="EditorIconButton TileRemove" title="Stop billing immediately" aria-label={`Stop billing immediately for ${record.id}`} onClick={() => openRecord(record, true)}><CircleSlash size={16} /></button>}{!['subscribers', 'events'].includes(kind) && <button className="EditorIconButton TileRemove" title="Delete record" aria-label={`Delete ${record.id}`} onClick={() => beginDelete([record])}><Trash2 size={16} /></button>}</div></td>
       </tr>)}
       {!filtered.length && <tr><td colSpan="7">{loading ? 'Loading records…' : 'No matching records.'}</td></tr>}
     </tbody></table></div>
@@ -425,7 +408,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     </>}
     {(selected || deleting) && <div className="ReportsModalBackdrop"><section className="ReportsDialog" role="dialog" aria-modal="true" aria-labelledby="record-dialog-title">
       <div className="ReportsHeader"><h3 id="record-dialog-title" className="tile_heading_bold_1">{deleting ? 'Delete record' : scheduling ? 'Stop billing immediately' : 'Record details'}</h3><button ref={closeButton} className="EditorIconButton" aria-label="Close record dialog" disabled={deleteBusy || scheduleBusy} onClick={() => { setSelected(null); setDeleting(null); }}><X size={18} /></button></div>
-      <p className="ReportRecordId">{(selected || deleting).id}</p>
+      <p className="ReportRecordId">{selected ? selected.id : deleting.map((record) => record.id).join(', ')}</p>
       {selected && scheduling && <form onSubmit={(event) => { event.preventDefault(); scheduleCancellation(); }}>
         <dl className="ReportDetails">{[['Members', selected.names?.join(', ') || selected.stripeCustomerId], ['Order', selected.orderRef], ['Plans', (selected.items || []).map((item) => `${item.name} ${item.amount ?? 'Variable'} ${item.currency.toUpperCase()} / ${item.interval}`).join(', ')], ['Current period ends', dateLabel(selected.currentPeriodEnd)], ['Already scheduled to end', selected.cancelAt || selected.cancelAtPeriodEnd ? dateLabel(selected.cancelAt || selected.currentPeriodEnd) : 'No']].filter(([, value]) => value).map(([label, value]) => <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
         {canCancel(selected) ? <>
@@ -438,7 +421,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
         </> : <p className="ReportNotice">This subscription is no longer active, so there is nothing to cancel here.</p>}
         <button className="EditorCommand SpaceT4" type="button" disabled={scheduleBusy} onClick={() => setScheduling(false)}><FileText size={18} /> View full details</button>
       </form>}
-      {selected && !scheduling && <><dl className="ReportDetails">{reportDetailEntries(selected).map(([key, value]) => <React.Fragment key={key}><dt>{key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())}</dt><dd>{detailValue(value)}</dd></React.Fragment>)}</dl>
+      {selected && !scheduling && <><dl className="ReportDetails">{reportDetailEntries(selected).map(([key, value]) => <React.Fragment key={key}><dt>{key === 'subscriptionWarning' ? 'Recurring purchase' : key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())}</dt><dd>{detailValue(value)}</dd></React.Fragment>)}</dl>
         {selected.items && <ul className="ReportItems">{selected.items.map((item, index) => <li key={index}>{item.name} {kind === 'subscribers' ? `${item.amount ?? 'Variable'} ${item.currency.toUpperCase()} / ${item.interval}` : item.price === null ? '' : money(item.price)}{item.eventSchedule && <p>{eventScheduleLabel(item.eventSchedule)}</p>}</li>)}</ul>}
         {purchaseReport && selected.status === 'paid' && <PurchasedItemActions key={`purchased-items:${selected.id}`} order={selected} adminUser={adminUser} onChanged={reloadSelected} />}
         {kind === 'members' && <KeyAccessControl key={`key-access:${selected.id}`} member={selected} adminUser={adminUser} onChanged={reloadSelected} />}
@@ -458,25 +441,16 @@ export default function AdminReportsPage({ onNavigate, products }) {
           query={new URLSearchParams(kind === 'orders' ? { orderRef: selected.id } : { membershipId: selected.id }).toString()} />}
         {selected.email && <CustomerVouchers adminUser={adminUser} email={selected.email} />}
         {kind === 'members' && <button className="EditorCommand TileRemove" onClick={() => { setErasure({ membershipId: selected.id, name: selected.name }); setSelected(null); }}><ShieldX size={18} /> GDPR erasure</button>}
-        {!['subscribers', 'events'].includes(kind) && <button className="EditorCommand TileRemove" onClick={() => beginDelete(selected)}><Trash2 size={18} /> Delete this record</button>}</>}
+        {!['subscribers', 'events'].includes(kind) && <button className="EditorCommand TileRemove" onClick={() => beginDelete([selected])}><Trash2 size={18} /> Delete this record</button>}</>}
       {deleting && <form onSubmit={(event) => { event.preventDefault(); deleteRecord(); }}>
-        <p className="ReportNotice">{kind === 'orders'
-          ? 'Permanently deletes this order record only. Other customer records, Firebase login accounts, vouchers, Google Sheets, emails, and Stripe subscriptions remain unchanged. This is not complete customer erasure. Check retention requirements first.'
-          : 'Permanently deletes this member-register record and stops any monthly payments for this member straight away. Nothing is refunded, and anyone else on the same subscription keeps paying. Other customer records, Firebase login accounts, vouchers, Google Sheets and emails remain unchanged. This is not complete customer erasure. Check retention requirements first.'}</p>
-        {activeMonthly.length > 0 && <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div><strong>Monthly payments are still being collected.</strong>
-          <ul>{activeMonthly.map((subscription) => <li key={subscription.id}>{subscription.itemNames.join(', ')}{subscription.names.length ? ` for ${subscription.names.join(', ')}` : ''} — paid by {subscription.email} ({subscription.id})</li>)}</ul>
-          <p>Cancel them now (straight away, no refund), then delete the record. The reason below is recorded for both.</p>
-          <button className="EditorCommand TileRemove" type="button" disabled={deleteBusy || !reason.trim()} onClick={cancelActiveMonthly}>{deleteBusy ? 'Cancelling…' : 'Cancel them now'}</button></div></div>}
-        {stripeRequired && <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div>{kind === 'members'
-          ? <><strong>Check Stripe for subscriptions set up outside the website.</strong><p>Monthly payments recorded on the website are stopped automatically. One set up directly in Stripe is not.</p></>
-          : <><strong>Cancel active subscriptions in Stripe first.</strong><p>Deleting website data does not stop recurring payments.{deleting.stripeSubscriptionId && ` Subscription: ${deleting.stripeSubscriptionId}`}</p></>}
-          <a className="ContentLink" href="https://dashboard.stripe.com/test/subscriptions" target="_blank" rel="noreferrer">Open Stripe test subscriptions</a><label><input type="checkbox" checked={stripeAcknowledged} onChange={(event) => setStripeAcknowledged(event.target.checked)} required /> {kind === 'members'
-            ? 'I have checked Stripe for any subscription not recorded on the website.'
-            : 'I have checked Stripe and cancelled any active subscription before deletion.'}</label></div></div>}
-        <label className="AdminCheckbox SpaceT4"><input type="checkbox" checked={confirmation === deleting.id} onChange={(event) => setConfirmation(event.target.checked ? deleting.id : '')} disabled={deleteBusy} /> I want to permanently delete record {deleting.id}.</label>
+        <p className="ReportNotice">Deletes {deleting.length} selected {kind === 'orders' ? 'purchase' : 'member'} {deleting.length === 1 ? 'record' : 'records'} and stops their recorded future recurring payments. Other records remain; this is not GDPR erasure. Check retention requirements first. Refunds are not issued here: complete any refunds before deletion.</p>
+        {message && <p role="status">{message}</p>}
+        {deleting.length > 100 && <p className="StatusTextError" role="alert">Select at most 100 records at a time.</p>}
+        <label className="AdminCheckbox SpaceT4"><input type="checkbox" checked={confirmation === 'delete'} onChange={(event) => setConfirmation(event.target.checked ? 'delete' : '')} disabled={deleteBusy} /> I confirm deletion of the selected records.</label>
+        <label className="AdminCheckbox SpaceT4"><input type="checkbox" checked={paymentsConfirmed} onChange={(event) => setPaymentsConfirmed(event.target.checked)} disabled={deleteBusy} /> I confirm stopping their future recurring payments and have handled any refunds first.</label>
         <ReasonInput value={reason} onChange={setReason} disabled={deleteBusy} />
         {error && <p className="StatusTextError" role="alert">{error}</p>}
-        <button className="EditorCommand TileRemove" type="submit" disabled={deleteBusy || confirmation !== deleting.id || (stripeRequired && !stripeAcknowledged) || !reason.trim()}><Trash2 size={18} /> {deleteBusy ? 'Deleting…' : 'Permanently delete record'}</button>
+        <button className="EditorCommand TileRemove" type="submit" disabled={deleteBusy || confirmation !== 'delete' || !paymentsConfirmed || !reason.trim() || deleting.length > 100}><Trash2 size={18} /> {deleteBusy ? 'Deleting…' : 'Delete selected records'}</button>
       </form>}
     </section></div>}
     {erasure && <GdprErasurePanel adminUser={adminUser} start={erasure} onClose={() => setErasure(null)} onErased={() => load()} />}

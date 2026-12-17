@@ -22,7 +22,8 @@ export const continuationOpen = (renewalYear, now = new Date()) =>
  */
 export const needsContinuation = (subscription, renewalYear) => Boolean(subscription?.status === 'active' && subscription.email
   && !millis(subscription.cancelAt) && activeSubscriptionItems(subscription).length
-  && !(Number.isInteger(subscription.clubYear) && subscription.clubYear >= renewalYear)
+  && (!(Number.isInteger(subscription.clubYear) && subscription.clubYear >= renewalYear)
+    || activeSubscriptionItems(subscription).some((item) => item.membershipAutoRenew === true && item.clubYear === renewalYear))
   && millis(subscription.createdAt) < clubYearDates(renewalYear - 1).renewalOpens.getTime());
 
 /** The answer recorded for `renewalYear`: 'confirmed', 'cancelled', or 'unconfirmed' when there is none yet. */
@@ -48,8 +49,13 @@ export const continuationResult = (status, renewalYear) => status === 'cancelled
  */
 export const renewalPrice = ({ item, product, members = new Map(), tiers = [], renewalYear, now = new Date() }) => {
   const yearly = item.interval === 'year';
-  if ((Number(item.clubYear) || 0) >= renewalYear) return { price: Number(yearly ? item.yearlyAmount : item.monthlyAmount) || 0 };
-  const perPayment = (monthly) => twoPlaces(yearly ? monthly * 12 * (product.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1) : monthly);
+  if ((Number(item.clubYear) || 0) > renewalYear
+    || ((Number(item.clubYear) || 0) === renewalYear && item.membershipAutoRenew !== true)) {
+    return { price: Number(yearly ? item.yearlyAmount : item.monthlyAmount) || 0 };
+  }
+  const perPayment = (monthly) => twoPlaces(yearly
+    ? item.membershipAutoRenew ? monthly : monthly * 12 * (product.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1)
+    : monthly);
   // `product` is priced at `now` (see yearPrices): next club year's price is set apart until it starts.
   const basePrice = Number(renewalYear > clubYearOf(now) ? product.nextYearPrice ?? product.basePrice : product.basePrice) || 0;
   const monthlyFor = (people) => volunteerPriceFor({ productId: item.productId, basePrice, membershipIds: item.membershipIds, clubYear: renewalYear,

@@ -86,3 +86,10 @@ test('old club destinations stay local and the old Access Project timeline goes 
   assert.equal(getPageCopy('access-project', { timelineUrl: 'https://www.forthcanoeclub.co.uk/access-project' }).timelineUrl,
     'https://trello.com/b/4ABvVtTg/fcc-access-project');
 });
+
+test('only the legacy Open Night host-listing button is relabelled', () => {
+  const legacy = { openAction: 'Book Open Night', openUrl: 'https://events.humanitix.com/host/forth-canoe-club' };
+  assert.equal(getPageCopy('beginners', legacy).openAction, 'See all dates');
+  assert.equal(getPageCopy('beginners', { ...legacy, openUrl: 'https://events.humanitix.com/example-open-night' }).openAction, legacy.openAction);
+  assert.equal(getPageCopy('beginners', { ...legacy, openAction: 'Browse upcoming nights' }).openAction, 'Browse upcoming nights');
+});

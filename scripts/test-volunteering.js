@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
@@ -7,7 +8,7 @@ import { registerRenewalRoutes } from '../src/server/renewals.js';
 import { registerMemberCheckRoutes } from '../src/server/memberChecks.js';
 import { registerKeyAccessRoutes } from '../src/server/keyAccess.js';
 import { clubYearOf, clubYearDates } from '../src/utils/clubYear.js';
-import { PRODUCTS } from '../src/constants/products.js';
+import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { DEFAULT_VOLUNTEER_BENEFITS } from '../src/utils/volunteering.js';
 import { DEFAULT_VOLUNTEER_PAGE } from '../src/utils/volunteerPage.js';
@@ -216,6 +217,11 @@ try {
   assert.equal(sent.filter((message) => message.record.kind === 'volunteer-renewal').length, 2);
   const message = sent.find((message) => message.record.kind === 'volunteer-renewal');
   const token = /volunteerRenew=([a-f0-9]{64})/.exec(message.body)[1];
+  await db.collection('volunteerRenewals').doc(createHash('sha256').update(token).digest('hex'))
+    .update({ expiresAt: Timestamp.fromDate(new Date(`${year + 1}-04-01T00:00:00Z`)) });
+  assert.equal((await call(`/api/volunteers/renew/${token}`, 'GET', null, `${year + 1}-03-21T12:00:00Z`)).status, 200);
+  assert.equal((await call(`/api/volunteers/renew/${token}`, 'GET', null, `${year + 1}-03-22T00:00:00Z`)).status, 404);
+  assert.equal((await call(`/api/volunteers/renew/${token}`, 'POST', { tier: '60' }, `${year + 1}-03-22T00:00:00Z`)).status, 404);
   assert.equal((await call(`/api/volunteers/renew/${token}`)).status, 200);
   assert.equal((await member.get()).data().volunteer.years[year + 1], undefined, 'opening a link does not reactivate');
   const pendingSignup = db.collection('lists').doc(`pending-${run}`);

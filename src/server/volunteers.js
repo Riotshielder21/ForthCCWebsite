@@ -5,10 +5,10 @@ import { validateListSubmission, sheetCell, matchesVolunteer, VOLUNTEER_LIST } f
 import { membershipActivity } from '../utils/membership.js';
 import { checkSummary, checksManagedByJustgo } from '../utils/safeguarding.js';
 import { rateLimit } from './rateLimit.js';
-import { clubYearOf, clubYearDates } from '../utils/clubYear.js';
+import { clubYearOf } from '../utils/clubYear.js';
 import { normaliseVolunteerLevels, validateVolunteerBenefits, volunteerBenefitText, volunteerBenefitsEmail, volunteerLevelLabel, volunteerYear, needsVolunteerRenewal } from '../utils/volunteering.js';
 import { annualAdjustment, monthsLeftIn, nextChargeYear, subscriptionAdjustment, volunteerPriceFor, volunteerSignupYear } from '../utils/volunteerAdjustments.js';
-import { needsRenewal } from '../utils/renewals.js';
+import { needsRenewal, renewalLinkExpiresAt } from '../utils/renewals.js';
 import { allocateRecordIds, reserveRecordIds } from '../utils/recordIds.js';
 import { validateVolunteerPage, volunteerPageFromLegacy } from '../utils/volunteerPage.js';
 import { normaliseName } from '../utils/checkout.js';
@@ -94,7 +94,7 @@ export const registerVolunteerRoutes = (app, { requireAdmin, db, sheets, toMembe
     for (const member of members.filter((member) => needsVolunteerRenewal(member, year))) {
       const token = crypto.randomBytes(32).toString('hex');
       await db().collection('volunteerRenewals').doc(hash(token)).set({ memberId: member.id, year,
-        expiresAt: Timestamp.fromDate(new Date(clubYearDates(year).start.getTime() + 31 * 86400000)) });
+        expiresAt: Timestamp.fromDate(renewalLinkExpiresAt(year)) });
       const link = `${siteUrl}/volunteering?volunteerRenew=${token}`;
       const name = `${member.firstName || ''} ${member.lastName || ''}`.trim();
       const commitment = volunteerLevelLabel(levels, volunteerYear(member, year - 1).tier).replace(/ hours$/, ' hour');
@@ -142,7 +142,7 @@ export const registerVolunteerRoutes = (app, { requireAdmin, db, sheets, toMembe
     if (!/^[a-f0-9]{64}$/.test(token)) return null;
     const document = await db().collection('volunteerRenewals').doc(hash(token)).get();
     const invite = document.data();
-    if (!invite || invite.expiresAt.toMillis() <= now.getTime()) return null;
+    if (!invite || invite.expiresAt.toMillis() <= now.getTime() || renewalLinkExpiresAt(invite.year) <= now) return null;
     const member = await db().collection('memberships').doc(invite.memberId).get();
     if (!member.exists || !member.data().volunteer?.inducted) return null;
     return { document, invite, member };

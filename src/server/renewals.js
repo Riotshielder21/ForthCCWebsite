@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
 import { ageOn } from '../utils/checkout.js';
-import { needsRenewal, renewalBasket, renewalChoice, renewalEmail, renewalRound, renewalWindow } from '../utils/renewals.js';
+import { needsRenewal, renewalBasket, renewalChoice, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
 import { rateLimit } from './rateLimit.js';
 import { needsVolunteerRenewal, volunteerYear } from '../utils/volunteering.js';
 import { loadEntitlements } from './membershipTerms.js';
@@ -23,7 +23,7 @@ const DAY = 24 * 60 * 60 * 1000;
  * emailed and a reminder on 15 February to anyone not yet reminded; members who have renewed are never emailed, and
  * payers with nothing to renew are asked about their subscriptions on their own. Each run from 2 February also moves
  * subscriptions to the new club year's prices (`reprice`). Links are random tokens stored hashed in `renewalInvites`
- * (and `renewalConfirmations` for Confirm all) and expire after 31 March.
+ * (and `renewalConfirmations` for Confirm all) and expire at the start of 22 March.
  */
 const SENT = 'renewalInviteSentFor';
 const REMINDED = 'renewalReminderSentFor';
@@ -105,13 +105,13 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       parts = continuations ? await continuations.forPayer(group.email, now, { reminder }) : [];
       if (volunteers.length || parts.length) {
         confirmation = await confirmAllFor({ email: group.email, now, volunteerMemberIds: volunteers.map((entry) => entry.memberId),
-          subscriptionIds: parts.map((part) => part.id), basketToken: token });
+          subscriptionIds: parts.map((part) => part.id), basketToken: basket.items.length ? token : null });
       }
       // The catalogue is priced at `now`: next club year's price is quoted until the renewal year has started.
       const yearPrice = (product) => Number(window.renewalYear > clubYearOf(now) ? product?.nextYearPrice ?? product?.basePrice : product?.basePrice);
       const email = renewalEmail({ renewalYear: window.renewalYear, reminder, contact, volunteers, subscriptions: parts, confirmAllUrl: confirmation?.url || '',
-        basket: { ...basket, catalog, link: `${site}/membership?renew=${token}`, expiresAt: window.expiresAt,
-          items: basket.items.map((item) => ({ ...item, price: yearPrice(catalog.find((product) => product.id === item.id)) })) } });
+        basket: basket.items.length ? { ...basket, catalog, link: `${site}/membership?renew=${token}`, expiresAt: window.expiresAt,
+          items: basket.items.map((item) => ({ ...item, price: yearPrice(catalog.find((product) => product.id === item.id)) })) } : null });
       if (!await sendEmail({ to: group.email, ...email, record: { kind: 'renewal', membershipIds: members.map((member) => member.id),
         ...(parts.length ? { subscriptionIds: parts.map((part) => part.id) } : {}) } })) throw new Error('Email is not configured.');
     } catch (error) {
@@ -210,7 +210,7 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
   const confirmationFor = async (key, now) => {
     if (!/^[a-f0-9]{64}$/.test(key)) return null;
     const data = (await db().collection('renewalConfirmations').doc(hashToken(key)).get()).data();
-    return data && data.expiresAt.toMillis() > now.getTime() ? data : null;
+    return data && data.expiresAt.toMillis() > now.getTime() && renewalLinkExpiresAt(data.renewalYear) > now ? data : null;
   };
   const volunteersOn = async (data) => (data.volunteerMemberIds || []).length
     ? (await db().getAll(...data.volunteerMemberIds.map((id) => memberships().doc(id)))).filter((document) => document.exists)
@@ -220,7 +220,7 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
     volunteers: (await volunteersOn(data)).map((member) => ({ name: `${member.firstName || ''} ${member.lastName || ''}`.trim(),
       renewed: Boolean(volunteerYear(member, data.renewalYear)) })),
     subscriptions: continuations ? (await Promise.all((data.subscriptionIds || []).map((id) => continuations.view(id, now)))).filter(Boolean) : [] });
-  const expiredConfirmation = { error: 'This link has expired or is not valid. Use the separate buttons in your email instead.' };
+  const expiredConfirmation = { error: 'This link has expired or is not valid. Please contact the club if you need help.' };
 
   app.get('/api/renewal-confirmation/:key', rateLimit(20, 60 * 1000), async (req, res) => {
     try {
@@ -274,7 +274,7 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       const now = requestNow(req);
       const document = await db().collection('renewalInvites').doc(hashToken(token)).get();
       const invite = document.data();
-      if (!invite || invite.expiresAt.toMillis() <= now.getTime()) return res.status(404).json({ code: 'renewal_expired', error: 'This renewal link has expired. Add your membership to the basket instead.' });
+      if (!invite || invite.expiresAt.toMillis() <= now.getTime() || renewalLinkExpiresAt(invite.renewalYear) <= now) return res.status(404).json({ code: 'renewal_expired', error: 'This renewal link has expired. Add your membership to the basket instead.' });
       const choice = renewalChoice(invite.renewalYear, now);
       if (!choice) return res.status(404).json({ code: 'renewal_expired', error: 'This renewal link has expired. Add your membership to the basket instead.' });
       const renewedBy = clubYearDates(invite.renewalYear).end.getTime();

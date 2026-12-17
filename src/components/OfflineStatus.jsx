@@ -21,6 +21,5 @@ export default function OfflineStatus({ currentPage }) {
     {' '}Signing in, availability checks, forms and payments require a connection.
   </p>;
   if (status === 'unavailable') return <p className="OfflineStatus" role="status">Public pages could not be fully saved for offline use. Reconnect and reload to try again.</p>;
-  if (status === 'ready') return <p className="OfflineStatus" role="status">Public pages saved for offline reading. External services and live booking details require a connection.</p>;
   return null;
 }

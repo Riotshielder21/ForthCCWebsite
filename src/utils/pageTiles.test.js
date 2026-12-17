@@ -35,11 +35,13 @@ test('nested supporter tiles migrate placeholders and preserve logos, order and 
   assert.throws(() => validateSupporterTiles([{ ...tiles[0], imageUrl: 'javascript:alert(1)' }]));
 });
 
-test('legacy layouts retain all tiles and allow deletion and an empty page', () => {
+test('home layouts retain custom location tiles and allow deletion and an empty page', () => {
   const tiles = defaultTileLayout('home');
-  assert.equal(tiles.length, 8);
   assert.deepEqual(validateTileLayout('home', tiles.slice(1)), tiles.slice(1));
   assert.deepEqual(validateTileLayout('home', []), []);
+  const extra = { id: 'local-map', group: 'location', type: 'text', title: 'Local map' };
+  const legacyLocation = { id: 'location', group: 'location', type: 'existing' };
+  assert.deepEqual(getPageCopy('home', { tileLayout: [...tiles, legacyLocation, extra] }).tileLayout, [...tiles, extra]);
 });
 
 test('new tile types round-trip without losing content', () => {

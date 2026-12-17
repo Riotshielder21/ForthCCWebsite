@@ -1,4 +1,5 @@
 import { clubYearOf, recordClubYear } from './clubYear.js';
+import { CORE_PRODUCT_IDS } from '../constants/coreProducts.js';
 
 /**
  * Automatic discounts on single-day trips for attendees who hold a qualifying product: by default £10 off for annual boat
@@ -78,7 +79,7 @@ export const tripDiscountSummary = (rules = DEFAULT_TRIP_DISCOUNTS) => {
 };
 
 export const lockedProductIds = (rules = DEFAULT_TRIP_DISCOUNTS) => [...new Set(rules.flatMap((discount) => discount.productIds))];
-export const isLockedProduct = (id, rules = DEFAULT_TRIP_DISCOUNTS) => lockedProductIds(rules).includes(id);
+export const isLockedProduct = (id, rules = DEFAULT_TRIP_DISCOUNTS) => CORE_PRODUCT_IDS.includes(id) || lockedProductIds(rules).includes(id);
 export const tripDiscountForProduct = (id, rules = DEFAULT_TRIP_DISCOUNTS) => rules.find((discount) => discount.productIds.includes(id)) || null;
 
 export const isTripEvent = (item) => item?.category === 'EVENTS' && item?.eventSchedule?.mode === 'single';

@@ -41,9 +41,12 @@ export default function AccessProjectPage() {
             <span className="tile_eyebrow" data-content-field="tile4Eyebrow">{copy.tile4Eyebrow}</span>
             <h3 className="tile_heading_bold_2" data-content-field="tile4Title">{copy.tile4Title}</h3>
             <p className="text_container SpaceB4" data-content-field="tile4Body">{copy.tile4Body}</p>
-            <a data-link-field="donateUrl" href={copy.donateUrl} target="_blank" rel="noreferrer" className="PrimaryActionButton">
-              <span data-content-field="donateAction">{copy.donateAction}</span> <ExternalLink className="IconSm" />
-            </a>
+            <div className="PageActions">
+              <a data-link-field="donateUrl" href={copy.donateUrl} target="_blank" rel="noreferrer" className="PrimaryActionButton">
+                <span data-content-field="donateAction">{copy.donateAction}</span> <ExternalLink className="IconSm" />
+              </a>
+              <a className="PrimaryActionButtonCompact" data-content-field="sponsorAction" data-link-field="sponsorUrl" href={copy.sponsorUrl}>{copy.sponsorAction}</a>
+            </div>
           </div>
         </div>
       </div>

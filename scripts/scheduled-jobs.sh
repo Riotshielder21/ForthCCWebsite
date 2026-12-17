@@ -3,7 +3,7 @@
 #   fcc-justgo-sync     Cloud Run job, daily 04:00   (paused unless JUSTGO_API_ENABLED=true)
 #   fcc-justgo-upload   Cloud Run job, hourly        (paused unless JUSTGO_API_WRITES_ENABLED=true too)
 #   fcc-renewals        POST <API_URL>/api/jobs/renewals, 09:00 on 1, 15 and 27 February
-#   fcc-welcome-emails  POST <API_URL>/api/jobs/welcome-emails, daily 06:00 (after the JustGo sync)
+#   fcc-welcome-emails  POST <API_URL>/api/jobs/welcome-emails, daily 06:00 (after JustGo sync; includes membership grace notices)
 #
 #   scripts/scheduled-jobs.sh setup <deploy-account-email>   one-off, as a project owner
 #   scripts/scheduled-jobs.sh deploy                         every deployment (API_URL required)

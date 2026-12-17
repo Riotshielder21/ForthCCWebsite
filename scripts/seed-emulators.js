@@ -3,7 +3,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { ensureLocalAdmin } from './local-admin.js';
-import { PRODUCTS } from '../src/constants/products.js';
+import { PRODUCTS } from '../tests/fixtures/products.js';
 import { clubYearDates, clubYearOf } from '../src/utils/clubYear.js';
 import { termId } from '../src/utils/membershipTerms.js';
 import { CURRENT_ORDER_VERSION } from '../src/utils/schema.js';

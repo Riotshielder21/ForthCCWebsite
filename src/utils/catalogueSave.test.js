@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saveCatalogueItem } from './catalogueSave.js';
+import { copyCatalogueItem, saveCatalogueItem } from './catalogueSave.js';
+
+test('copying makes an independent unsaved product without private or server-managed fields', () => {
+  const original = { id: 'event-1', name: 'Course', category: 'EVENTS', basePrice: 40,
+    description: 'Paddling', eventSchedule: { mode: 'single', startDate: '2027-04-01' },
+    leaderEmail: 'leader@example.test', updatedAt: 'old', active: true, rosterViewers: ['private@example.test'] };
+  const copy = copyCatalogueItem(original, 'P00005', 100, []);
+  assert.deepEqual(copy, { id: 'P00005', name: 'Copy of Course', category: 'EVENTS', basePrice: 40,
+    description: 'Paddling', eventSchedule: original.eventSchedule, leaderEmail: original.leaderEmail, sortOrder: 100 });
+  copy.eventSchedule.startDate = '2027-05-01';
+  assert.equal(original.eventSchedule.startDate, '2027-04-01');
+  const voucher = copyCatalogueItem({ id: 'voucher', category: 'VOUCHERS', name: 'Voucher',
+    voucherScope: { categories: ['EVENTS'], productIds: ['course'] } }, 'P00006', 110, []);
+  assert.deepEqual(voucher.voucherScope, { categories: ['EVENTS'], productIds: ['course'] });
+  assert.throws(() => copyCatalogueItem({ id: 'membership-adult', category: 'MEMBERSHIP' }, 'new', 10, []), /cannot be copied/);
+  assert.throws(() => copyCatalogueItem({ id: 'gold-sub', category: 'SUBSCRIPTIONS' }, 'new', 10, []), /cannot be copied/);
+  assert.throws(() => copyCatalogueItem({ id: 'keyhire', category: 'SERVICES' }, 'new', 10, [{ productIds: ['keyhire'] }]), /cannot be copied/);
+});
 
 test('Save all saves new and existing event details and normalized private viewers', async () => {
   const product = { id: 'P00001', category: 'EVENTS' };

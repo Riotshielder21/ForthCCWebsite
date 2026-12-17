@@ -23,6 +23,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
   const [preview, setPreview] = useState(null);
   const [shared, setShared] = useState(EMPTY_SHARED);
   const [confirmation, setConfirmation] = useState('');
+  const [paymentsConfirmed, setPaymentsConfirmed] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -62,7 +63,8 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
   const sharedProblems = needsShared ? sharedDetailsErrors(shared) : [];
   const nothingFound = preview && !preview.people.length && !preview.deletedRecords.length;
   const familyChoiceMissing = hasFamily && !scope;
-  const ready = preview && !nothingFound && !familyChoiceMissing && !sharedProblems.length && confirmation === 'ERASE' && Boolean(reason.trim()) && !busy;
+  const ready = preview && !nothingFound && !familyChoiceMissing && !sharedProblems.length && !preview.warnings.length
+    && confirmation === 'ERASE' && paymentsConfirmed && Boolean(reason.trim()) && !busy;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -70,7 +72,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
     setBusy(true);
     setError('');
     try {
-      const data = await post('/api/admin/gdpr/erase', { ...query, scope: scope || 'person', confirm: 'ERASE', reason, ...(scope === 'person' && preview.remaining.length ? { sharedDetails: shared } : {}) });
+      const data = await post('/api/admin/gdpr/erase', { ...query, scope: scope || 'person', confirm: 'ERASE', confirmCancellation: paymentsConfirmed, reason, ...(scope === 'person' && preview.remaining.length ? { sharedDetails: shared } : {}) });
       setResult(data);
       onErased?.();
     } catch (eraseError) {
@@ -96,7 +98,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
       <ul className="ReportItems">{[...result.warnings, ...result.manual].map((step) => <li key={step}>{step}</li>)}</ul>
       <button className="EditorCommand" type="button" onClick={onClose}>Close</button>
     </> : <>
-      {!start.membershipId && <form className="CheckoutDetails" onSubmit={(event) => { event.preventDefault(); setScope(''); setConfirmation(''); setQuery({ ...lookup, affiliationNumber: lookup.affiliationNumber || undefined }); }}>
+      {!start.membershipId && <form className="CheckoutDetails" onSubmit={(event) => { event.preventDefault(); setScope(''); setConfirmation(''); setPaymentsConfirmed(false); setQuery({ ...lookup, affiliationNumber: lookup.affiliationNumber || undefined }); }}>
         <p className="ReportNotice">Find the person by email, name and date of birth. This also finds records that were deleted earlier. The membership number is optional.</p>
         <div className="CheckoutGrid">
           <label className="FormLabel">Email<input className="FormInput" type="email" required value={lookup.email} onChange={lookupChange('email')} /></label>
@@ -114,7 +116,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
 
       {preview && !nothingFound && <form onSubmit={submit}>
         <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div><strong>This cannot be undone.</strong>
-          <p>Member details are removed from club records; anonymised financial records stay for the accounts. Their monthly items stop immediately, without stopping other members' payments.
+          <p>Member details are removed from club records; anonymised financial records stay for the accounts. Their recurring items stop immediately, without stopping other members' payments. Complete any refunds before erasing; no refunds are made here.
             Stripe customer details are cleared and unused customers deleted. Stripe can retain historical invoices, payments and mandates; review these separately before treating the erasure as complete.</p></div></div>
 
         <h4 className="CartItemTitle">Member records to erase</h4>
@@ -122,7 +124,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
 
         {preview.refundChecks?.length > 0 && <fieldset className="CheckoutFieldset">
           <legend>Check refunds first</legend>
-          <p className="text_container">These event tickets are for events that have not finished. Once erased, the person is removed from the attendee list and their place is freed, but the club can no longer contact them about a refund. If a refund is due, make it from the order's Purchased item actions before erasing. This does not stop the erasure.</p>
+          <p className="text_container">These event tickets are for events that have not finished. Once erased, the person is removed from the attendee list and their place is freed, but the club can no longer contact them about a refund. If a refund is due, make it from the order's Purchased item actions before erasing.</p>
           <ul className="ReportItems">{preview.refundChecks.map((ticket) => <li key={`${ticket.orderRef}-${ticket.lineId}`}>
             {ticket.attendee || 'Attendee'}: {ticket.name}{ticket.lastDate ? ` (ends ${formatDay(ticket.lastDate)})` : ''}, paid {money(ticket.pricePence)}{ticket.refundedPence ? `, ${money(ticket.refundedPence)} already refunded` : ''}. Order {ticket.orderRef}.
           </li>)}</ul>
@@ -131,8 +133,8 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
         {hasFamily && <fieldset className="CheckoutFieldset">
           <legend>This person is part of a family membership</legend>
           <p className="text_container">{preview.family.map((member) => member.name).join(', ')}. Choose how to handle the family.</p>
-          <label className="CheckoutCheck"><input type="radio" name="gdpr-scope" checked={scope === 'family'} onChange={() => { setScope('family'); setConfirmation(''); }} /> Erase the whole family ({preview.family.length} people)</label>
-          <label className="CheckoutCheck"><input type="radio" name="gdpr-scope" checked={scope === 'person'} onChange={() => { setScope('person'); setConfirmation(''); }} /> Erase only {start.membershipId ? (start.name || 'this person') : 'the matched person'} and keep the rest of the family</label>
+          <label className="CheckoutCheck"><input type="radio" name="gdpr-scope" checked={scope === 'family'} onChange={() => { setScope('family'); setConfirmation(''); setPaymentsConfirmed(false); }} /> Erase the whole family ({preview.family.length} people)</label>
+          <label className="CheckoutCheck"><input type="radio" name="gdpr-scope" checked={scope === 'person'} onChange={() => { setScope('person'); setConfirmation(''); setPaymentsConfirmed(false); }} /> Erase only {start.membershipId ? (start.name || 'this person') : 'the matched person'} and keep the rest of the family</label>
         </fieldset>}
 
         {needsShared && <fieldset className="CheckoutFieldset">
@@ -154,8 +156,10 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
         </ul>
 
         <label className="FormLabel SpaceT4">Type ERASE to confirm<input className="FormInput" autoComplete="off" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={busy || familyChoiceMissing} /></label>
+        <label className="AdminCheckbox SpaceT4"><input type="checkbox" checked={paymentsConfirmed} onChange={(event) => setPaymentsConfirmed(event.target.checked)} disabled={busy || familyChoiceMissing} /> I confirm stopping future recurring payments and have handled any refunds first.</label>
         <ReasonInput value={reason} onChange={setReason} disabled={busy || familyChoiceMissing} />
         {familyChoiceMissing && <p className="StatusText" role="status">Choose how to handle the family first.</p>}
+        {preview.warnings.length > 0 && <p className="StatusTextError" role="alert">Resolve the subscription warnings above before erasing.</p>}
         <button className="EditorCommand TileRemove" type="submit" disabled={!ready}><ShieldX size={18} /> {busy ? 'Working…' : 'Erase personal data'}</button>
       </form>}
     </>}

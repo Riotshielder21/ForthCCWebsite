@@ -187,7 +187,7 @@ const checkMainServer = async () => {
     assert.deepEqual(billingAudit.docs.map((document) => document.data().action).sort(), ['cancel-subscription', 'refund-and-cancel']);
     await purchase.update({ itemActionPending: { request: { operationId: randomUUID() } } });
     const deletion = await fetch(`http://127.0.0.1:${port}/api/admin/records/orders/${purchase.id}`, {
-      method: 'DELETE', headers, body: JSON.stringify({ confirmId: purchase.id, acknowledgeStripe: true, reason: 'Test order' })
+      method: 'DELETE', headers, body: JSON.stringify({ confirmId: purchase.id, confirmDeletion: true, confirmCancellation: true, reason: 'Test order' })
     });
     assert.equal(deletion.status, 409, 'unfinished item actions block order deletion');
     assert.equal((await purchase.get()).exists, true);

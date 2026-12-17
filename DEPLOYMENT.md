@@ -13,7 +13,7 @@ How the live site is deployed, configured and kept running. For what each part d
 5. Rebuilds the JustGo jobs and updates the Cloud Scheduler jobs ([scheduled-jobs.sh](scripts/scheduled-jobs.sh)).
 6. Updates outage, browser-error, scheduled-job and project budget alerts ([setup-site-monitoring.mjs](scripts/setup-site-monitoring.mjs)).
 
-Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules stop admins deactivating or deleting the products a trip discount depends on (the ids in `settings/tripDiscounts`, or `boat-hire`, `blue-sub` and `gold-sub` until the rules are first saved); without them those products can be removed from the shop.
+Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of `boat-hire`, `blue-sub`, `gold-sub` and products in `settings/tripDiscounts`, but allow admins to stop selling them. At API startup missing core products are recreated at server default prices; inactive products remain inactive. Admins can check and restore missing products in the catalogue. Review prices and details after a restore.
 
 ## Secrets And Settings
 
@@ -35,6 +35,15 @@ Never commit secrets. Locally, copy [.env.example](.env.example) to the ignored 
 `STRIPE_REPORT_SECRET_KEY` (optional, server only) gives reports their own key; without it they use `STRIPE_SECRET_KEY`.
 
 **GitHub Actions secrets:** `FIREBASE_SERVICE_ACCOUNT` (the deploy account), the `VITE_FIREBASE_*` web config, `VITE_APPCHECK_SITE_KEY`, and optionally `WEBSITE_ISLIVE`.
+
+**Issue summaries:** [summary.yml](.github/workflows/summary.yml) uses Copilot CLI, not the retired GitHub Models API.
+Add the repository Actions secret `COPILOT_PAT`: a fine-grained personal access token from an account with Copilot access,
+with the **Copilot Requests** account permission. The normal workflow `GITHUB_TOKEN` posts the comment; the Copilot token
+does not need repository write permissions. Missing or expired Copilot authentication fails the workflow rather than
+posting an empty summary. To summarize an existing issue, choose **Actions → Summarize new issues → Run workflow** and
+enter its number. Each successful run posts a new comment. Old failed runs use the old workflow, so use this manual
+trigger instead of rerunning them. New issues are summarized automatically. Copilot usage is charged against the token
+owner's allowance; repository code is not checked out or needed for summarization.
 
 **GitHub Actions variables** (Settings → Secrets and variables → Actions → Variables, applied on the next deploy): `APP_CHECK_MODE`, `VITE_FIREBASE_AUTH_DOMAIN` and the `JUSTGO_*` settings ([JustGo](#justgo)). Monitoring/budget recipients are `API_ALERT_EMAILS` in the workflow file; `STAFF_ALERT_EMAIL` sets Needs attention emails. Both currently use `jack.watt@forthcanoeclub.co.uk`.
 

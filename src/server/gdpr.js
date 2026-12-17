@@ -5,6 +5,7 @@ import { lastEventDate, londonDate } from '../utils/eventRoster.js';
 import { holdsPlace, wantedQuantities } from '../utils/inventory.js';
 import { eraseStripeDetails } from './stripeErasure.js';
 import { memberOrders } from './membershipTerms.js';
+import { subscriptionSetupUnfinished } from '../utils/deletionPayments.js';
 import { lookupKey, maskEmail, maskMembershipNumber, maskName, personLookupKeys } from '../utils/privacy.js';
 import { memberIsJunior } from '../utils/households.js';
 import { rateLimit } from './rateLimit.js';
@@ -123,7 +124,8 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
     };
     const [discountCodes, lists, mirrorCustomers, mirrorSubscriptions] = await Promise.all([byEmail('discountCodes'), byEmail('lists'), byMembers('stripeCustomers'), byMembers('stripeSubscriptions')]);
     const subscriptions = new Map();
-    const warnings = [];
+    const warnings = [...orders].filter(([, order]) => subscriptionSetupUnfinished(order))
+      .map(([id]) => `Subscription setup for order ${id} is unfinished. Resolve it before erasure.`);
     // Items to stop on subscriptions that keep paying for someone staying: only those held by erased people alone.
     const itemStops = [];
     // Monthly payments are recorded per club year in `subscriptions`, which lists the members each one pays for.
@@ -238,12 +240,14 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
       const secret = auditSecret();
       if (!secret) return res.status(503).json({ error: 'Deletion audit is not configured. Set AUDIT_LOOKUP_SECRET.' });
       if (req.body?.confirm !== 'ERASE') return res.status(400).json({ error: 'Type ERASE to confirm.' });
+      if (req.body?.confirmCancellation !== true) return res.status(400).json({ error: 'Confirm cancellation of future payments and handle any refunds first.' });
       const reason = requiredReason(req.body);
       if (!reason) return res.status(400).json({ error: REASON_REQUIRED });
       const scopeName = ['family', 'person'].includes(req.body.scope) ? req.body.scope : '';
       const scope = await loadScope(req.body, scopeName || 'person', secret);
       if (scope.error) return res.status(scope.status).json({ error: scope.error });
       if (!scope.targets.length && !scope.auditDocs.size) return res.status(404).json({ error: 'No matching records were found.' });
+      if (scope.warnings.length) return res.status(409).json({ error: 'Resolve shared or unverified subscription items before erasure.', warnings: scope.warnings });
 
       const left = scope.remaining;
       if (left.length && !scopeName) return res.status(409).json({ error: 'Choose whether to erase the whole family or only this person.', requiresFamilyChoice: true });

@@ -6,7 +6,7 @@ import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithCustomToken } from 'firebase/auth';
-import { getFirestore, connectFirestoreEmulator, doc, setDoc, terminate } from 'firebase/firestore';
+import { getFirestore, connectFirestoreEmulator, deleteDoc, doc, setDoc, terminate } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, ref, uploadBytes } from 'firebase/storage';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 
@@ -71,7 +71,7 @@ try {
       }
       const write = () => setDoc(doc(db, 'products', fixture), { name: 'Domain test' });
       if (allowed) await write();
-      if (allowed) await assert.rejects(setDoc(doc(db, 'products', 'boat-hire'), { active: false }, { merge: true }), { code: 'permission-denied' }, 'the trip discount products stay active');
+      if (allowed) await assert.rejects(deleteDoc(doc(db, 'products', 'boat-hire')), { code: 'permission-denied' }, 'core product records stay protected');
       else await assert.rejects(write(), { code: 'permission-denied' }, domain);
       for (const path of images) {
         const upload = () => uploadBytes(ref(storage, path), Buffer.from('test'), { contentType: 'image/png' });

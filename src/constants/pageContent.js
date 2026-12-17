@@ -2,20 +2,28 @@ import { BANNER_PAGES, currentTileLayout, getBanner, getSupporterTiles } from '.
 import { validateContentLinks } from '../utils/contentLinks.js';
 
 const field = (label, value, multiline = false) => ({ label, value, multiline });
+const ACCESS_DONATION_URL = 'https://www.justgiving.com/campaign/forth-access-project';
+const HUMANITIX_LISTING_URL = 'https://events.humanitix.com/host/forth-canoe-club';
 
 export const PAGE_CONTENT = {
   home: {
     label: 'Home',
     fields: {
       welcomeTitle: field('Welcome tile heading', 'Welcome'),
+      heroBookEyebrow: field('Hero public booking label', 'Public · Humanitix'),
+      heroBookAction: field('Hero public booking button', 'Open Night dates'),
+      heroBookUrl: field('Hero public booking URL', HUMANITIX_LISTING_URL),
+      heroJoinEyebrow: field('Hero club booking label', 'Club website'),
+      heroJoinAction: field('Hero club booking button', 'Membership & Events'),
+      heroJoinUrl: field('Hero club booking URL', '/membership'),
       welcome1: field('Welcome paragraph 1', "Welcome to Forth Canoe Club. We're a local, open, active, and friendly kayaking / canoeing club, right in the heart of Edinburgh. We can't wait to have you join us on the water!", true),
-      welcome2: field('Welcome paragraph 2', "If you're a complete beginner or a bit scared to start, don't let that get in the way — that's what we're here for!", true),
-      welcome3: field('Welcome paragraph 3 before link', 'We also cater to experienced, adventurous paddlers, already involved in a specific discipline or keen to compete.' , true),
-      welcome3Link: field('Welcome paragraph 3 link text', 'All are most welcome members.'),
-      welcome3After: field('Welcome paragraph 3 after link', '.'),
-      welcome4Before: field('Welcome paragraph 4 before link', 'Total beginners might find the easiest way to get started is at one of our', true),
-      welcome4Link: field('Welcome paragraph 4 link text', 'open nights'),
-      welcome4After: field('Welcome paragraph 4 after link', '— usually held on the first Thursday of every month.', true),
+      welcome2: field('Welcome paragraph 2', '', true),
+      welcome3: field('Welcome paragraph 3 before link', '', true),
+      welcome3Link: field('Welcome paragraph 3 link text', ''),
+      welcome3After: field('Welcome paragraph 3 after link', ''),
+      welcome4Before: field('Welcome paragraph 4 before link', '', true),
+      welcome4Link: field('Welcome paragraph 4 link text', ''),
+      welcome4After: field('Welcome paragraph 4 after link', '', true),
       welcome5Before: field('Welcome paragraph 5 before link', 'Any questions,'),
       welcome5Link: field('Welcome paragraph 5 link text', 'get in touch'),
       welcome5After: field('Welcome paragraph 5 after link', '.'),
@@ -23,15 +31,19 @@ export const PAGE_CONTENT = {
       welcome4Text: field('Welcome paragraph 4', '', true),
       welcome5Text: field('Welcome paragraph 5', '', true),
       startTitle: field('Where to Start heading', 'Where to Start'),
-      startIntro: field('Where to Start intro', 'Here are a few useful details:'),
+      startIntro: field('Where to Start intro', "New to paddling? We provide kit and coaching, and your first three trial sessions are free. Already paddle? Explore our disciplines and weekly timetable."),
+      startBeginnerAction: field('Where to Start beginners button', 'Beginners'),
+      startBeginnerUrl: field('Where to Start beginners URL', '/beginners'),
+      startDisciplinesAction: field('Where to Start disciplines button', 'Disciplines'),
+      startDisciplinesUrl: field('Where to Start disciplines URL', '/disciplines'),
       start1: field('Where to Start item 1 after map link', "marks our clubhouse on Edinburgh's Union Canal, where many of our activities take place.", true),
       start1Link: field('Map link text', 'This map'),
       start1Url: field('Map URL', 'https://www.google.com/maps/search/?api=1&query=Forth+Canoe+Club%2C+Harrison+Park%2C+Polwarth%2C+Edinburgh+EH11+1ED'),
       start2Before: field('Where to Start item 2 before link', 'Our'),
       start2Link: field('Contact link text', 'contact details are here'),
       start2After: field('Where to Start item 2 after link', '.'),
-      start3: field('Where to Start item 3', 'Children need to be 8 or older to join a kids class or to paddle in a one-person boat. Children under 8 can come to an open night, paddling together with a supervising adult in an open canoe.', true),
-      start4: field('Where to Start item 4', 'Young people under 16 must be supervised by an accompanying adult at club nights.', true),
+      start3: field('Welcome note about children', "Families are welcome. Children aged 8 and over can join a kids' class or paddle in a one-person boat. Younger children can come to an open night and share an open canoe with a supervising adult.", true),
+      start4: field('Welcome note about supervision', 'Young people under 16 must be accompanied and supervised by an adult at club nights.', true),
       start5Before: field('Where to Start item 5 before link', 'Information about our classes is on the'),
       start5Link: field('Disciplines link text', 'disciplines page'),
       start5After: field('Where to Start item 5 after link', '.'),
@@ -48,6 +60,8 @@ export const PAGE_CONTENT = {
       mission3: field('Mission item 3 text', 'To strive to increase participation in sport and recreation for individuals with disabilities or those facing barriers to other sports, by creating supportive environments, providing necessary resources, and championing adaptive sports initiatives.', true),
       charityLink: field('Charity register button', 'View on Charity Register'),
       charityUrl: field('Charity register URL', 'https://www.oscr.org.uk/about-charities/search-the-register/charity-details?number=SC050275'),
+      heroSupportAction: field('Access Project donation button', 'Donate to Access Project'),
+      heroSupportUrl: field('Access Project donation URL', '/access-project-donate'),
       quick1Eyebrow: field('Beginner tile label', 'Get Started'),
       quick1Title: field('Beginner tile heading', 'New to Paddling?'),
       quick1Body: field('Beginner tile text', 'Come along to one of our beginner sessions — no experience needed. We provide all kit and coaching. Your first 3 trial sessions are free.', true),
@@ -72,7 +86,7 @@ export const PAGE_CONTENT = {
     label: 'Membership & Events',
     fields: {
       title: field('Page heading', 'Membership and Events'),
-      intro: field('Page introduction', 'The club year runs from 1 March. Membership and annual kit hire cover the current club year. Subscriptions carry on until you cancel them, paid monthly on the 1st or yearly on 1 March.', true),
+      intro: field('Page introduction', 'Join the club or book courses, trips and other club events here. Some events are open to non-members; check the individual listing. The club year runs from 1 March. Membership and annual kit hire cover the current club year. Subscriptions carry on until you cancel them, paid monthly on the 1st or yearly on 1 March.', true),
       memberEyebrow: field('Membership tile label', 'MEMBERSHIP'),
       memberTitle: field('Membership tile heading', 'Club Membership'),
       memberBody: field('Membership tile text', "Join directly through our website. We'll set up your JustGo & Paddle Scotland membership for you. Select your tier below.", true),
@@ -90,10 +104,10 @@ export const PAGE_CONTENT = {
       intro: field('Page introduction', "Whether you're a complete beginner or returning after a long break, we welcome you. No prior experience needed. We provide all the kit and qualified instructors to help you get started safely on the water.", true),
       openEyebrow: field('Open night tile label', 'Every Thursday (April–October)'),
       openTitle: field('Open night tile heading', 'Open Night'),
-      openBody: field('Open night tile text', 'No membership required. Just book online and come along. Our qualified instructors will help you get fitted with kit and guide your first steps into paddling. Sessions are around 1.5 hours and run between April and October.', true),
+      openBody: field('Open night tile text', 'No membership required. Book your place on Humanitix and come along. Our qualified instructors will help you get fitted with kit and guide your first steps into paddling. Sessions are around 1.5 hours and run between April and October.', true),
       youthNote: field('Open night youth note', 'For young people: Under 16s must be supervised by an adult. Children under 8 can paddle in an open canoe with a supervising adult.', true),
-      openAction: field('Open night button', 'Book Open Night'),
-      openUrl: field('Open night booking URL', 'https://events.humanitix.com/host/forth-canoe-club'),
+      openAction: field('Open night button', 'See all dates'),
+      openUrl: field('Open night booking URL', HUMANITIX_LISTING_URL),
       clubEyebrow: field('Club night tile label', 'Members Only'),
       clubTitle: field('Club night tile heading', 'Club Night'),
       clubBody: field('Club night tile text', "After joining, come down for regular uncoached paddling sessions on Thursdays between April and October. Works best if you've attended an intro course or several open nights first.", true),
@@ -101,6 +115,8 @@ export const PAGE_CONTENT = {
       coursesEyebrow: field('Courses tile label', 'Guided Learning'),
       coursesTitle: field('Courses tile heading', 'Paddle Courses'),
       coursesBody: field('Courses tile text', 'Open to members and non-members. Learn the basics and progress to more technical skills. Discover and Explore courses cover kayak, canoe, and paddle board. Kids and teens courses available during holidays and after school.', true),
+      coursesAction: field('Courses tile button', 'Browse courses and events'),
+      coursesUrl: field('Courses tile URL', '/membership'),
       essentialsEyebrow: field('Essentials tile label', 'What to Bring'),
       essentialsTitle: field('Essentials tile heading', 'Essentials'),
       essentialsBody: field('Essentials tile text', 'Towel\nClothes for paddling (will get wet)\nWarm change of clothes\nFlat shoes that stay on in water\n\nNo wetsuit needed, but helpful if you have one. Basic changing rooms and portaloo available.', true)
@@ -111,6 +127,7 @@ export const PAGE_CONTENT = {
     fields: {
       title: field('Page heading', 'Disciplines'),
       intro: field('Page introduction', 'From competitive racing to relaxed touring, Forth Canoe Club covers a wide range of paddling disciplines.', true),
+      communityBody: field('WhatsApp and trial sessions text', "Club members can join our WhatsApp community, where paddlers discuss session details and plan trips. You don't need to be a member to try up to three free sessions. Please [get in touch](/contact-us) first if you can, or come along to a regular session.", true),
       slalomTitle: field('Slalom tile heading', 'Slalom'),
       slalomBody: field('Slalom tile text', 'Navigate downstream through hanging gates against the clock. A technical challenge that develops precise boat control. Included in session subscriptions.', true),
       poloTitle: field('Polo tile heading', 'Polo'),
@@ -126,7 +143,55 @@ export const PAGE_CONTENT = {
       canoeTitle: field('Tile 8 title', ''),
       canoeBody: field('Tile 8 description', '', true),
       paddleboardingTitle: field('Tile 9 title', ''),
-      paddleboardingBody: field('Tile 9 description', '', true)
+      paddleboardingBody: field('Tile 9 description', '', true),
+      supportedTitle: field('Supported paddling heading', 'Supported and adaptive paddling'),
+      supportedBody: field('Supported paddling text', 'We welcome enquiries from paddlers with disabilities and additional support needs. Please contact the Supported Paddling coordinator before visiting to discuss your needs and confirm current arrangements. Our Access Project is working to improve independence and facilities.', true),
+      supportedCoordinatorLabel: field('Supported paddling contact link text', 'Contact the Supported Paddling coordinator'),
+      supportedCoordinatorUrl: field('Supported paddling contact URL', '/contact-us#support'),
+      supportedProjectLabel: field('Access Project link text', 'Learn about the Access Project'),
+      supportedProjectUrl: field('Access Project URL', '/access-project')
+    }
+  },
+  'everything-else': {
+    label: 'Everything Else',
+    fields: {
+      title: field('Page heading', 'Everything Else'),
+      intro: field('Page introduction', 'Frequently asked questions and a few other parts of the club website.', true),
+      faqTrialHeading: field('FAQ: sessions heading', 'How do I try paddling with the club?'),
+      faqTrialAnswer: field('FAQ: sessions answer', 'Open-night sessions run seasonally and need to be booked online. You do not need to be a member to attend, and your first three trial sessions are free. Check the [Beginners page](/beginners) for current details and booking information.', true),
+      faqMembershipHeading: field('FAQ: membership heading', 'When do I need to become a member?'),
+      faqMembershipAnswer: field('FAQ: membership answer', 'Membership is required after your first three trial sessions. Current membership options and prices are listed on the [Membership and Events page](/membership); prices can change, so check the live listing.', true),
+      faqWhatToBringHeading: field('FAQ: what to bring heading', 'What should I bring to a session?'),
+      faqWhatToBringAnswer: field('FAQ: what to bring answer', 'Bring a towel, clothes that can get wet, a warm change of clothes, and flat shoes that will stay on in the water. A wetsuit is optional. See the [Beginners page](/beginners) for current guidance.', true),
+      faqChildrenHeading: field('FAQ: children heading', 'Can children come paddling?'),
+      faqChildrenAnswer: field('FAQ: children answer', 'Young people under 16 must be supervised by an accompanying adult at club nights. Children under 8 may paddle in an open canoe with a supervising adult; children need to be at least 8 to join a kids class or paddle in a one-person boat. Check the [Beginners page](/beginners) before booking.', true),
+      faqHireHeading: field('FAQ: equipment hire heading', 'Can I hire a boat or equipment?'),
+      faqHireAnswer: field('FAQ: equipment hire answer', 'Current boat and kit hire options, prices and terms are shown on the [Membership and Events page](/membership). If you need equipment for a single visit or are not yet a member, contact the club before booking to confirm what is available and who can use it.', true),
+      faqTripsHeading: field('FAQ: trips heading', 'How do I find out about paddling trips?'),
+      faqTripsAnswer: field('FAQ: trips answer', 'White water trips are organised by request. See the [Disciplines page](/disciplines) for more information, check the [Membership and Events page](/membership) for current listings, or contact the club to ask about a trip.', true),
+      faqExperiencedHeading: field('FAQ: experienced paddlers heading', 'I have paddling experience. How do I join a session?'),
+      faqExperiencedAnswer: field('FAQ: experienced paddlers answer', 'Contact the club through the [Contact Us page](/contact-us) and describe your experience, qualifications and the discipline you are interested in. A club lead can advise which session is appropriate and whether an introduction or skills check is needed.', true),
+      faqSupportedHeading: field('FAQ: supported paddling heading', 'Can the club support paddlers with additional access needs?'),
+      faqSupportedAnswer: field('FAQ: supported paddling answer', 'Please contact our [Supported Paddling coordinator](mailto:supported.paddling@forthcanoeclub.co.uk) before visiting to discuss your needs and confirm current access arrangements. You can also read about the [Access Project](/access-project).', true),
+      faqClubNightHeading: field('FAQ: club night heading', 'How does club night work?'),
+      faqClubNightAnswer: field('FAQ: club night answer', 'On club nights the boathouse is open for members to use club boats; the [weekly timetable](/disciplines) shows the current days and times. A volunteer is on duty in or around the boathouse. They are not necessarily a coach, so club nights are for members who can get themselves safely on and off the water, though they will help if they can. Before you paddle out of sight of the boathouse we need to know you can cope with a capsize in the craft you use: you might be asked to show this, unless you have done it on a course with us or have previous experience. Kit hire charges apply on club nights.', true),
+      faqCoursesHeading: field('FAQ: adult courses heading', 'How do courses for adults work?'),
+      faqCoursesAnswer: field('FAQ: adult courses answer', 'We run courses in canoeing, kayaking and paddleboarding, including Discover (for beginners) and Explore (for people who have done some paddling before) in canoeing and kayaking. Other courses can be arranged depending on demand and coach availability: if there is something you want to learn that we are not offering, let us know, as we only need three or four people to make a course viable. Kit hire is included in courses. Current courses are on the [Membership and Events page](/membership).', true),
+      faqPoloHeading: field('FAQ: canoe polo heading', 'How does canoe polo work?'),
+      faqPoloAnswer: field('FAQ: canoe polo answer', 'Polo sessions are on the [weekly timetable](/disciplines). You need to be 14 or over and able to get out of the boat if you capsize. Members are welcome to come along and try it a few times before deciding whether to sign up.', true),
+      faqSlalomHeading: field('FAQ: slalom and sprint heading', 'How do slalom and sprint work?'),
+      faqSlalomAnswer: field('FAQ: slalom and sprint answer', 'Slalom and sprint sessions are for paddlers aged 14 and over, and are a great way to take your paddling further. See the [Disciplines page](/disciplines) for details.', true),
+      faqAccessHeading: field('FAQ: wheelchair access heading', 'The boathouse is downstairs. How can a wheelchair user get to the water?'),
+      faqAccessAnswer: field('FAQ: wheelchair access answer', 'We are working to make the site more accessible through the [Access Project](/access-project). For now, wheelchair users can come down the ramp in the park to the canal side, where we use Canadian canoes and specialist equipment to transfer paddlers, with all their equipment, across the canal to the clubhouse. Please contact our [Supported Paddling coordinator](mailto:supported.paddling@forthcanoeclub.co.uk) before your visit.', true),
+      faqVolunteeringHeading: field('FAQ: volunteering heading', 'How does volunteering work?'),
+      faqVolunteeringAnswer: field('FAQ: volunteering answer', 'The club runs on volunteer power and more volunteers are always welcome, from work days getting the boathouse in order to joining the committee. Opportunities are shared in club emails, on the club Facebook page and on the boathouse noticeboard, but if you are keen to get involved just let us know. Volunteers get benefits such as reduced costs, with more for more pledged volunteer hours. See the [Volunteering page](/volunteering) for current roles and benefits.', true),
+      faqSocialsHeading: field('FAQ: social events heading', 'What social events and meetings are there?'),
+      faqSocialsAnswer: field('FAQ: social events answer', 'The first and last club nights of the season are usually club barbecues: vegetarian food and soft drinks are free for members, you are welcome to bring your own, and children are welcome. Committee meetings and the AGM are open to all members. At the AGM we get through the formalities quickly, give out awards for the year’s achievements and then socialise. There are occasional other socials too.', true),
+      historyTitle: field('History tab heading', 'Club History'),
+      historyBody: field('History text', 'The name returned with the modern club, founded in October 1934 and now paddling from Harrison Park. It is an appealing echo of Victorian Forth, although no surviving record yet shows whether the two clubs were connected or one became the other.\n\nFollow the races and voyages through newspaper reports, club newsletters and the [Allan Sharples photo collection](https://www.canoeingphotos.com/Photo-Collections/Allan-Sharples-Collection). Some newspaper links require archive access; the illustrated book pages can be read freely.', true),
+      magazineTitle: field('Kayak Magazine tab heading', 'Kayak Magazine'),
+      magazineBody: field('Kayak Magazine text', 'Before the April 1973 newsletter, Forth Canoe Club had produced “The Spraysheet” news and also CANews. The inspiration came from the “Edinburgh Schools Newsletter”, published by Edinburgh Outdoor Pursuits Centre and Boroughmuir High School, who ran weekly Wednesday afternoon canoeing trips for school pupils. So a club newsletter started in April 1973, publishing five editions on foolscap (8 × 13 inch) paper and finishing with April 1974.\n\nOn the suggestion of Andy Morton, the newsletter grew into Kayak Magazine, sold to several hundred canoeists in Scotland and produced on the new European A4 paper. The production team was Jack, Betty, Gordon and David Cuthill, supported by many other members of Forth Canoe Club and other Scottish clubs. The first edition was published in July 1974 and the magazine ran until 1983.\n\nThese were the days before affordable photocopiers, and of course there were no mobile phones, computers or internet: if you could not get to a competition you had entered, you had to write to the organisers. Betty Cuthill typed the pages on to Roneo waxed silk stencils, and they were reproduced on the dining room table with an electric Gestetner duplicator. Advertising came in from August 1975.\n\nFrom January 1976 a larger A3 cover (420 × 279 mm) allowed photos on the cover, funded by more advertising sponsorship from Lendal Products Ltd (Prestwick), Pyranha Mouldings Ltd (Warrington), Trylon, Tulloch Boat Centre at Canonmills (Edinburgh), Strand Glass, Graham Tiso and Afton Canoes. David Cuthill drew the early covers by scratching the Roneo stencils with a pin; after that he took the photos and developed the black-and-white images. A local printer printed the A3 covers by web-offset lithography.\n\nSearchable copies of every edition are below. Selected issues are hosted here; the remaining links lead to the canoeingresults.com archive.', true),
+      magazineIssues: field('Kayak Magazine editions (one year per line, linked)', 'Club newsletter\n1973: [April](/documents/history/197304-Forth-CC-News-Letter-Apr-73.pdf) · [July](https://canoeingresults.com/wp-content/uploads/2024/07/197307-Forth-CC-News-Letter-Jul-73.pdf) · [October](https://canoeingresults.com/wp-content/uploads/2024/07/197310-Forth-CC-News-Letter-Oct-73.pdf)\n1974: [January](/documents/history/197401-Forth-CC-News-Letter-Jan-74.pdf) · [April](https://canoeingresults.com/wp-content/uploads/2024/07/197404-Forth-CC-News-Letter-Apr-74.pdf)\n\nKayak Magazine\n1974: [July (No. 1)](/documents/history/197407-Kayak-Magazine-Jul-74.pdf) · [October (No. 2)](/documents/history/197410-Kayak-Magazine-Oct-74.pdf)\n1975: [January (No. 3)](https://canoeingresults.com/wp-content/uploads/2024/07/197501-Kayak-Magazine-Jan-75.pdf) · [April (No. 4)](https://canoeingresults.com/wp-content/uploads/2024/07/197504-Kayak-Magazine-Apr-75.pdf) · [August (No. 5)](https://canoeingresults.com/wp-content/uploads/2024/07/197508-Kayak-Magazine-Aug-75-V1.pdf) · [October (No. 6)](https://canoeingresults.com/wp-content/uploads/2024/07/197510-Kayak-Magazine-Oct-75.pdf)\n1976: [January (No. 7)](https://canoeingresults.com/wp-content/uploads/2024/07/197601-Kayak-Magazine-Jan-76.pdf) · [May (No. 8)](https://canoeingresults.com/wp-content/uploads/2024/07/197605-Kayak-Magazine-May-76.pdf) · [August (No. 9)](https://canoeingresults.com/wp-content/uploads/2024/07/197608-Kayak-Magazine-Aug-76.pdf) · [November (No. 10)](https://canoeingresults.com/wp-content/uploads/2024/07/197611-Kayak-Magazine-Nov-76.pdf)\n1977: [February (No. 11)](https://canoeingresults.com/wp-content/uploads/2024/07/197702-Kayak-Magazine-Feb-77.pdf) · [May (No. 12)](https://canoeingresults.com/wp-content/uploads/2024/07/197705-Kayak-Magazine-May-77.pdf) · [August (No. 13)](https://canoeingresults.com/wp-content/uploads/2024/07/197708-Kayak-Magazine-Aug-77.pdf) · [November (No. 14)](https://canoeingresults.com/wp-content/uploads/2024/07/197711-Kayak-Magazine-Nov-77.pdf)\n1978: [February (No. 15)](https://canoeingresults.com/wp-content/uploads/2024/07/197802-Kayak-Magazine-Feb-78.pdf) · [May (No. 16)](https://canoeingresults.com/wp-content/uploads/2024/07/197805-Kayak-Magazine-May-78.pdf) · [August (No. 17)](https://canoeingresults.com/wp-content/uploads/2024/07/197808-Kayak-Magazine-Aug-78.pdf) · [November (No. 18)](https://canoeingresults.com/wp-content/uploads/2024/07/197811-Kayak-Magazine-Nov-78-V1.pdf)\n1979: [February (No. 19)](https://canoeingresults.com/wp-content/uploads/2024/07/197902-Kayak-Magazine-Feb-79.pdf) · [May (No. 20)](/documents/history/197905-Kayak-Magazine-May-79-V1.pdf) · [August (No. 21)](https://canoeingresults.com/wp-content/uploads/2024/07/197908-Kayak-Magazine-Aug-79.pdf) · [November (No. 22)](https://canoeingresults.com/wp-content/uploads/2024/07/197911-Kayak-Magazine-Nov-79.pdf)\n1980: [February (No. 23)](https://canoeingresults.com/wp-content/uploads/2024/07/198002-Kayak-Magazine-Feb-80-V1.pdf) · [May (No. 24)](https://canoeingresults.com/wp-content/uploads/2024/07/198005-Kayak-Magazine-May-80.pdf) · [August (No. 25)](https://canoeingresults.com/wp-content/uploads/2024/07/198008-Kayak-Magazine-Aug-80.pdf) · [November (No. 26)](https://canoeingresults.com/wp-content/uploads/2024/07/198011-Kayak-Magazine-Nov-80.pdf)\n1981: [February (No. 27)](https://canoeingresults.com/wp-content/uploads/2024/07/198102-Kayak-Magazine-Feb-81-V1.pdf) · [May (No. 28)](https://canoeingresults.com/wp-content/uploads/2024/07/198105-Kayak-Magazine-May-81-V1.pdf) · [August (No. 29)](https://canoeingresults.com/wp-content/uploads/2024/07/198108-Kayak-Magazine-Aug-81-V1.pdf) · [November (No. 30)](/documents/history/198111-Kayak-Magazine-Nov-81.pdf)\n1982: [February (No. 31)](https://canoeingresults.com/wp-content/uploads/2024/07/198202-Kayak-Magazine-Feb-82-V1.pdf) · [May (No. 32)](https://canoeingresults.com/wp-content/uploads/2024/07/198205-Kayak-Magazine-May-82.pdf) · [August (No. 33)](https://canoeingresults.com/wp-content/uploads/2024/07/198208-Kayak-Magazine-Aug-82-V1.pdf) · [November (No. 34)](https://canoeingresults.com/wp-content/uploads/2024/07/198211-Kayak-Magazine-Nov-82.pdf)\n1983: [February (No. 35)](https://canoeingresults.com/wp-content/uploads/2024/07/198302-Kayak-Magazine-Feb-83.pdf) · [May (No. 36)](https://canoeingresults.com/wp-content/uploads/2024/07/198305-Kayak-Magazine-May-83-V1.pdf) · [August (No. 37)](https://canoeingresults.com/wp-content/uploads/2024/07/198308-Kayak-Magazine-Aug-83.pdf) · [November (No. 38)](/documents/history/198311-Kayak-Magazine-Nov-83.pdf)', true)
     }
   },
   about: {
@@ -148,7 +213,14 @@ export const PAGE_CONTENT = {
       tile3Body: field('Affiliation tile text', 'We are affiliated with Paddle Scotland (formerly SCA) and Paddle UK. Club membership includes PS affiliation, giving you access to coaching awards, insurance, competitions, and events across Scotland.', true),
       tile4Eyebrow: field('Safeguarding tile label', 'Safeguarding'),
       tile4Title: field('Safeguarding tile heading', 'Safety First'),
-      tile4Body: field('Safeguarding tile text', 'We take safeguarding seriously. All coaches hold current PVG disclosures and follow Paddle Scotland safeguarding policies. We have a dedicated Safeguarding Officer to ensure a safe environment for all members, especially young people and vulnerable adults.', true)
+      tile4Body: field('Safeguarding tile text', 'We take safeguarding seriously. All coaches hold current PVG disclosures and follow Paddle Scotland safeguarding policies. We have a dedicated Safeguarding Officer to ensure a safe environment for all members, especially young people and vulnerable adults.', true),
+      getInvolvedTitle: field('Get involved heading', 'Get Involved'),
+      joinAction: field('Join button', 'Join'),
+      joinUrl: field('Join URL', '/membership'),
+      volunteerAction: field('Volunteer button', 'Volunteer'),
+      volunteerUrl: field('Volunteer URL', '/volunteering'),
+      donateAction: field('Donate button', 'Donate'),
+      donateUrl: field('Donate URL', ACCESS_DONATION_URL)
     }
   },
   'access-project': {
@@ -171,7 +243,9 @@ export const PAGE_CONTENT = {
       tile4Title: field('Fundraising tile heading', 'Support Our Work'),
       tile4Body: field('Fundraising tile text', 'Help us make paddling accessible to everyone. Volunteer with the project, contribute skills, or donate to the fundraiser.', true),
       donateAction: field('Donation button', 'Donate Now'),
-      donateUrl: field('Donation URL', 'https://www.justgiving.com/campaign/forth-access-project')
+      donateUrl: field('Donation URL', ACCESS_DONATION_URL),
+      sponsorAction: field('Sponsorship button', 'Become a Sponsor'),
+      sponsorUrl: field('Sponsorship URL', '/contact-us')
     }
   },
   contact: {
@@ -213,8 +287,8 @@ export const getPageCopy = (pageId, saved = {}) => {
     }
     const link = (text, url) => text ? `[${text}](${String(url).replace(/\(/g, '%28').replace(/\)/g, '%29')})` : '';
     const paragraphs = {
-      welcome3Text: `${copy.welcome3} ${link(copy.welcome3Link, '/membership')}${copy.welcome3After}`,
-      welcome4Text: `${copy.welcome4Before} ${link(copy.welcome4Link, '/beginners')} ${copy.welcome4After}`,
+      welcome3Text: `${copy.welcome3} ${link(copy.welcome3Link, '/membership')}${copy.welcome3After}`.trim(),
+      welcome4Text: `${copy.welcome4Before} ${link(copy.welcome4Link, '/beginners')} ${copy.welcome4After}`.trim(),
       welcome5Text: `${copy.welcome5Before} ${link(copy.welcome5Link, '/contact-us')}${copy.welcome5After}`,
       start1Text: `${link(copy.start1Link, copy.start1Url)} ${copy.start1}`,
       start2Text: `${copy.start2Before} ${link(copy.start2Link, '/contact-us')}${copy.start2After}`,
@@ -226,6 +300,9 @@ export const getPageCopy = (pageId, saved = {}) => {
     }
   }
   if (pageId === 'membership') copy.memberBody = copy.memberBody.replace(/\bSCA\b/g, 'Paddle Scotland');
+  if (pageId === 'beginners' && copy.openUrl === fields.openUrl.value && copy.openAction === 'Book Open Night') {
+    copy.openAction = fields.openAction.value;
+  }
   if (pageId === 'access-project' && /^https:\/\/(?:www\.|new\.)?forthcanoeclub\.co\.uk\/access-project\/?$/.test(copy.timelineUrl)) {
     copy.timelineUrl = fields.timelineUrl.value;
   }

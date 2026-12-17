@@ -29,6 +29,21 @@ export const expandPeopleLines = (people, lines) => {
     lineIds: (person.lineIds || []).flatMap((id) => both.has(id) ? [id, `${id}${NEXT_YEAR_LINE_SUFFIX}`] : [id]) }));
 };
 
+/** Only the last prepaid membership term for each person should start a future auto-renewing subscription. */
+export const withMembershipAutoRenew = (lines, people, enabled = true, now = new Date()) => {
+  const autoRenewLineIds = new Set();
+  if (enabled) {
+    for (const person of people) {
+      const membershipLines = (person.lineIds || []).map((id) => lines.find((line) => line.lineId === id))
+        .filter((line) => line?.category === 'MEMBERSHIP')
+        .map((line) => ({ line, year: line.clubYear ?? clubYearOf(now) + (line.clubYearPart === 'next' ? 1 : 0) }));
+      const lastPaidYear = Math.max(...membershipLines.map((entry) => entry.year));
+      membershipLines.filter((entry) => entry.year === lastPaidYear).forEach(({ line }) => autoRenewLineIds.add(line.lineId));
+    }
+  }
+  return lines.map((line) => autoRenewLineIds.has(line.lineId) ? { ...line, membershipAutoRenew: true } : line);
+};
+
 const monthName = (date) => date.toLocaleDateString('en-GB', { month: 'long', timeZone: 'Europe/London' });
 
 /** "£25.00 a month from 1 Dec 2026" or "£240.00 a year from 1 Mar 2027": payments that carry on until cancelled. */
@@ -76,8 +91,11 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
     const kind = clubYearKind(item);
     const nextYear = Boolean(kind) && item.clubYearPart === 'next';
     const clubYear = kind ? currentYear + (nextYear ? 1 : 0) : null;
-    const interval = subscription && recurring ? (monthlyBilling ? 'month' : 'year') : null;
-    const firstCharge = interval ? firstRecurringCharge(clubYear ?? currentYear, interval, now) : null;
+    const autoRenewMembership = recurring && item.membershipAutoRenew === true && item.category === 'MEMBERSHIP' && kind === 'membership';
+    const interval = subscription && recurring ? (monthlyBilling ? 'month' : 'year') : autoRenewMembership ? 'year' : null;
+    const firstCharge = autoRenewMembership
+      ? clubYearDates(clubYear + 1).start
+      : interval ? firstRecurringCharge(clubYear ?? currentYear, interval, now) : null;
     // A code limited to products or categories covers just those; otherwise everything except membership.
     const promoEligible = promo?.productIds?.length || promo?.categories?.length
       ? Boolean(promo.productIds?.includes(item.id) || promo.categories?.includes(item.category))
@@ -138,10 +156,19 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
       label = nextYear ? yearLabel : `Until ${dayLabel(nextClubYearStart)}`;
     }
     const recurringMonthlyCost = monthlyBilling ? monthlyRate : 0;
-    const recurringYearlyCost = interval === 'year' ? yearlyRate : 0;
+    const recurringYearlyCost = autoRenewMembership
+      ? money((item.nextYearPrice ?? item.basePrice) * (item.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1))
+      : interval === 'year' ? yearlyRate : 0;
+    if (autoRenewMembership) {
+      yearlyRate = recurringYearlyCost;
+      const firstDebitLabel = dayLabel(firstCharge);
+      label = `${yearLabel}; renews yearly for £${yearlyRate.toFixed(2)} from ${firstDebitLabel} until you cancel`;
+    }
     return { ...item, label, subtotalPrice, displayPrice, annualSaving, promoSaving, tripSaving, promoEligible, recurringMonthlyCost, recurringYearlyCost, monthlyBilling,
       clubYearInfo, ...(kind ? { clubYear, clubYearPart: nextYear ? 'next' : 'this' } : {}),
-      ...(interval ? { interval, firstDebit: firstCharge } : {}), ...(renewalAmount !== undefined ? { renewalAmount, renewsAt } : {}),
+      ...(interval ? { interval, firstDebit: firstCharge } : {}),
+      ...(autoRenewMembership ? { autoRenewClubYear: clubYear + 1 } : {}),
+      ...(!autoRenewMembership && renewalAmount !== undefined ? { renewalAmount, renewsAt } : {}),
       ...(monthlyBilling ? { monthlyAmount: monthlyRate } : {}), ...(interval === 'year' ? { yearlyAmount: yearlyRate } : {}) };
   });
   let credit = promo?.type === 'credit' ? promo.discountValue : 0;

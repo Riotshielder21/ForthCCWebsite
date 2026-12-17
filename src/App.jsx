@@ -3,7 +3,7 @@ import {
   Trash2, ShoppingBag, X, ShoppingCart, Plus, Minus,
   CreditCard, CheckCircle2, AlertCircle
 } from 'lucide-react';
-import { calculateCart, recurringText, expandClubYearLines, expandPeopleLines } from './utils/pricing';
+import { calculateCart, recurringText, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew } from './utils/pricing';
 import { clubYearChoices, clubYearDates, clubYearKind, defaultClubYearChoice, resolveClubYearChoice, clubYearOf, clubYearLabel } from './utils/clubYear';
 import { assignLines, validateCheckout, loadDraft, saveDraft, clearDraft, blankPerson, normaliseName, returningVerificationMatches, restoreDraftLines } from './utils/checkout';
 import { applyTripDiscounts } from './utils/tripDiscount';
@@ -38,6 +38,9 @@ const ContactUsPage = lazy(pageModules['contact-us']);
 const SafeguardingPage = lazy(pageModules.safeguarding);
 const NoticesPage = lazy(pageModules.notices);
 const AccessProjectPage = lazy(pageModules['access-project']);
+const AccessProjectDonatePage = lazy(pageModules['access-project-donate']);
+const AccessProjectThanksPage = lazy(pageModules['access-project-thank-you']);
+const EverythingElsePage = lazy(pageModules['everything-else']);
 const AdminPage = lazy(pageModules.admin);
 const AdminReportsPage = lazy(pageModules['admin-reports']);
 const ClubNightPage = lazy(pageModules['club-night']);
@@ -122,6 +125,7 @@ export default function App() {
     return () => { document.body.style.overflow = previousOverflow; };
   }, [isCartOpen]);
   const [isAnnual, setIsAnnual] = useState(() => replacementToken ? replacementYearly : initialDraft?.isAnnual ?? true);
+  const [membershipAutoRenew, setMembershipAutoRenew] = useState(true);
   // Monthly billing is only offered when something in the basket allows it.
   const monthlyAvailable = cart.some((item) => item.allowMonthly);
   const annualBilling = isAnnual || !monthlyAvailable;
@@ -283,6 +287,7 @@ export default function App() {
       setPeople([]);
       setCheckoutEmail('');
       setResumeLink(null);
+      setMembershipAutoRenew(true);
       return;
     }
     if (waitingDraft.current) return;
@@ -343,6 +348,7 @@ export default function App() {
           people,
           discountCode: activePromo?.code || '',
           billingMode: annualBilling ? 'annual' : 'monthly',
+          membershipAutoRenew,
           ...(resumeLink || {}),
           ...(replacementToken ? { replacementToken } : {}),
           noticeVersions,
@@ -411,7 +417,7 @@ export default function App() {
     }).catch((error) => setCheckoutError(error.message));
   }, []);
   const calculations = useMemo(() => {
-    const expanded = expandClubYearLines(cart);
+    const expanded = withMembershipAutoRenew(expandClubYearLines(cart), expandPeopleLines(people, cart), membershipAutoRenew);
     const holders = expandPeopleLines(people, cart).map((person) => ({ ...person, membershipId: person.id }));
     const records = new Map(people.filter((person) => person.volunteerPreview
       && ['firstName', 'lastName', 'dob'].every((key) => person[key] === person.volunteerPreview[key]))
@@ -422,7 +428,7 @@ export default function App() {
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
     return calculateCart(applyTripDiscounts(applyVolunteerBenefits(expanded, holders, records, volunteerTiers), holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail]);
+  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
 
   const cartGroups = useMemo(() => {
     const groups = new Map();
@@ -458,6 +464,7 @@ export default function App() {
     if (currentPage === 'payment-success') return <PaymentSuccessPage />;
     if (currentPage === 'payment-issue') return <PaymentIssuePage />;
     if (currentPage === 'subscription') return <SubscriptionContinuationPage />;
+    if (currentPage === 'access-project-thank-you') return <AccessProjectThanksPage />;
     if (currentPage === 'checkout') {
       return cart.length ? (
         <CheckoutPage
@@ -471,6 +478,8 @@ export default function App() {
           busy={checkoutBusy}
           total={calculations.total}
           pricedItems={calculations.items}
+          membershipAutoRenew={membershipAutoRenew}
+          onMembershipAutoRenewChange={setMembershipAutoRenew}
           tripDiscounts={tripDiscounts || []}
           onBack={handleBackToBasket}
           onReset={handleResetDetails}
@@ -531,6 +540,10 @@ export default function App() {
         return <NoticesPage />;
       case 'access-project':
         return <AccessProjectPage />;
+      case 'access-project-donate':
+        return <AccessProjectDonatePage />;
+      case 'everything-else':
+        return <EverythingElsePage />;
       default:
         return <NotFoundPage />;
     }
@@ -579,7 +592,7 @@ export default function App() {
             <a href="/contact-us" className="FooterLink">Contact</a>
             <a href="/safeguarding" className="FooterLink">Safeguarding</a>
             <a href="/notices" className="FooterLink">Notices</a>
-            <button type="button" className="FooterLink FooterLinkButton" onClick={() => setAnalyticsSettingsOpen(true)}>Analytics settings</button>
+            <button type="button" className="FooterLink FooterLinkButton" onClick={() => setAnalyticsSettingsOpen(true)}>Analytics Settings</button>
             <a href="/check-ins" onClick={(event) => {
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               event.preventDefault();

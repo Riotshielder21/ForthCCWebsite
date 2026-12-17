@@ -13,7 +13,7 @@ const RECENT_MS = 90 * 24 * 60 * 60 * 1000;
  * both set `welcomeEmailDue` on the membership; checkout sends straight away and the scheduled job picks up the rest.
  * `welcomeEmail.sentFor` holds the term (validUntil) last welcomed, so retries and repeat syncs never send twice.
  */
-export const registerWelcomeEmailRoutes = (app, { requireAdmin, db, sendEmail, attention }) => {
+export const registerWelcomeEmailRoutes = (app, { requireAdmin, db, sendEmail, attention, sendMembershipGraceNotices = async () => ({ sent: 0, failures: 0, checked: 0 }) }) => {
   const reference = () => db().collection('settings').doc('welcomeEmail');
   const memberships = () => db().collection('memberships');
 
@@ -145,7 +145,7 @@ export const registerWelcomeEmailRoutes = (app, { requireAdmin, db, sendEmail, a
     }
   });
 
-  /** Scheduled job (fcc-welcome-emails, after the daily JustGo sync), authorised by RENEWAL_JOB_TOKEN like the renewals job. */
+  /** Daily job after the JustGo sync; also sends membership-renewal notices after their grace period. */
   app.post('/api/jobs/welcome-emails', rateLimit(5, 60 * 1000), async (req, res) => {
     try {
       const expected = process.env.RENEWAL_JOB_TOKEN || '';
@@ -154,7 +154,9 @@ export const registerWelcomeEmailRoutes = (app, { requireAdmin, db, sendEmail, a
         return res.status(401).json({ error: 'Job authentication required.' });
       }
       if (!db()) return res.status(503).json({ error: 'Record storage is not configured.' });
-      res.json(await sendDueWelcomeEmails());
+      const welcomeEmails = await sendDueWelcomeEmails();
+      const membershipRenewals = await sendMembershipGraceNotices();
+      res.json({ welcomeEmails, membershipRenewals });
     } catch (error) {
       console.error('Welcome email job failed:', error.message);
       console.error(JSON.stringify({ severity: 'ERROR', event: 'fcc-job-problems', job: 'fcc-welcome-emails' }));

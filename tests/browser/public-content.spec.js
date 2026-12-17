@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { PRODUCTS } from '../../src/constants/products.js';
+import { PRODUCTS } from '../fixtures/products.js';
 import { DEFAULT_CONSENT_WORDING } from '../../src/utils/consentWordingStore.js';
+import { DEFAULT_TIMETABLE, publicTimetable } from '../../src/utils/timetable.js';
 
 const publishedWording = Object.fromEntries(Object.entries(DEFAULT_CONSENT_WORDING).map(([key, statement]) => [
   key,
@@ -19,7 +20,8 @@ test.beforeEach(async ({ page }) => {
       '/api/consent-wording': publishedWording,
       '/api/client-errors': { accepted: true },
       '/api/notices/mode': { live: true },
-      '/api/membership-names': { names: [], exists: false }
+      '/api/membership-names': { names: [], exists: false },
+      '/api/timetable': { days: [] }
     };
     return route.fulfill({ json: responses[path] || { tiers: [], rules: [] } });
   });
@@ -45,6 +47,283 @@ test('returning to a page loads published edits without a full reload', async ({
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   expect(requests).toBeGreaterThanOrEqual(2);
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
+});
+
+test('both published home booking links fit above the fold at 390 × 844', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/');
+  const hero = page.locator('.HomeHero');
+  const consent = page.getByRole('region', { name: 'Google Analytics choice' });
+  const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
+  const humanitix = hero.locator(`a[href="${humanitixUrl}"]`);
+  const club = hero.locator('a[href="/membership"]');
+  for (const link of [humanitix, club]) {
+    await expect(link).toBeInViewport({ ratio: 1 });
+    const box = await link.boundingBox();
+    expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
+  }
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await club.click();
+  await expect(page).toHaveURL(/\/membership$/);
+
+  await page.goto('/beginners');
+  await expect(page.locator(`main a[href="${humanitixUrl}"]`).first()).toBeVisible();
+  await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
+});
+
+test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/');
+  const mission = page.locator('.main_tile[data-tile-id="mission"]');
+  const donate = mission.locator('a[href="/access-project-donate"]');
+  const register = mission.locator('a[href*="oscr.org.uk"]');
+  await expect(register).toHaveAttribute('href', /oscr\.org\.uk\/.*SC050275$/);
+  await expect(page.locator('main a[href="/access-project-donate"]')).toHaveCount(1);
+  const donateBox = await donate.boundingBox();
+  const registerBox = await register.boundingBox();
+  expect(registerBox.x + registerBox.width).toBeLessThan(donateBox.x);
+  expect(donateBox.y).toBeLessThan(registerBox.y + registerBox.height);
+  expect(donateBox.height).toBeLessThanOrEqual(registerBox.height);
+  const registerColors = await register.evaluate((link) => {
+    const { color, backgroundColor } = window.getComputedStyle(link);
+    return { color, backgroundColor };
+  });
+  await expect(donate).toHaveCSS('background-color', registerColors.color);
+  await expect(donate).toHaveCSS('color', registerColors.backgroundColor);
+  await donate.click();
+  await expect(page).toHaveURL(/\/access-project-donate$/);
+  await expect(page.locator('#donate-heading')).toBeVisible();
+});
+
+const SDI_CHECKOUT = 'https://link.justgiving.com/v1/campaign/donate/campaignGuid/4ee38311-1ab2-4066-b4e1-8370b81906ae';
+const amountOption = (page, pounds) => page.locator('.DonationAmountOption').filter({ hasText: new RegExp(`^£${pounds}$`) });
+
+test('on a phone, the donation page takes ad visits to a pre-filled checkout without appearing in menus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/access-project-donate?utm_source=google&utm_medium=cpc');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://forthcanoeclub.co.uk/access-project-donate');
+  await expect(amountOption(page, 25)).toHaveAttribute('aria-pressed', 'true');
+  const donate = page.locator('.DonateNowAction');
+  await expect(donate.first()).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.getByRole('navigation', { name: 'Site menu' }).locator('a[href="/access-project-donate"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close menu' }).click();
+  await page.getByRole('button', { name: 'No thanks' }).click();
+
+  const other = page.locator('.DonationOtherAmount input');
+  await other.fill('1');
+  await expect(other).toHaveAttribute('aria-invalid', 'true');
+  await expect(donate.first()).toBeDisabled();
+  await other.fill('15.50');
+  await page.route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
+  await donate.last().click();
+  await expect(page).toHaveURL((url) => url.href.startsWith(SDI_CHECKOUT));
+  const checkout = new URL(page.url());
+  expect(checkout.searchParams.get('amount')).toBe('15.50');
+  expect(checkout.searchParams.get('exitUrl')).toBe('http://127.0.0.1:4175/access-project-thank-you?jgDonationId=JUSTGIVING-DONATION-ID');
+
+  await page.goto('/access-project-thank-you?jgDonationId=1234567');
+  await expect(page.locator('#donation-thanks-heading')).toBeVisible();
+  await expect(page.locator('main')).toContainText('1234567');
+  await expect(page).toHaveURL(/\/access-project-thank-you$/);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
+});
+
+test('on a desktop, checkout opens in a JustGiving window over the page and hands the thank-you back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/access-project-donate');
+  await page.getByRole('button', { name: 'No thanks' }).click();
+  await amountOption(page, 50).click();
+  await page.context().route(`${SDI_CHECKOUT}?**`, (route) => route.fulfill({ contentType: 'text/html', body: '<h1>JustGiving checkout</h1>' }));
+  const donate = page.locator('.DonateNowAction').first();
+  const [checkout] = await Promise.all([page.waitForEvent('popup'), donate.click()]);
+  expect(new URL(checkout.url()).searchParams.get('amount')).toBe('50.00');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('£50');
+
+  await checkout.close();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('section[aria-labelledby="donate-heading"]').getByRole('status')).toBeVisible();
+
+  const [again] = await Promise.all([page.waitForEvent('popup'), donate.click()]);
+  await again.waitForLoadState();
+  const closed = again.waitForEvent('close');
+  // JustGiving's exitUrl redirect is a page-initiated navigation, which keeps the link back to this page.
+  await again.evaluate(() => { window.location.href = 'http://127.0.0.1:4175/access-project-thank-you?jgDonationId=987654'; });
+  await closed;
+  await expect(page.locator('#donation-thanks-heading')).toBeVisible();
+  await expect(page.locator('main')).toContainText('987654');
+});
+
+test('published discipline, About and sponsorship actions lead to their next steps', async ({ page }) => {
+  await page.unroute('**/content/pages/*.json');
+  await page.route('**/api/timetable', (route) => route.fulfill({ json: { days: publicTimetable(DEFAULT_TIMETABLE) } }));
+  await page.goto('/disciplines');
+  const tiles = page.locator('.discipline_tile_grid');
+  for (const id of ['slalom', 'polo', 'sprint']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
+  }
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="/contact-us"]`)).toHaveCount(1);
+  }
+  await page.getByRole('button', { name: 'No thanks' }).click();
+  await tiles.locator('a[href="#timetable"]').first().click();
+  await expect(page).toHaveURL(/\/disciplines#timetable$/);
+  await expect(page.locator('#timetable')).toBeInViewport();
+  await expect(page.locator('main a[href="/contact-us#support"]').first()).toBeVisible();
+  await expect(page.locator('main a[href="/access-project"]').first()).toBeVisible();
+
+  await page.goto('/about');
+  const closing = page.locator('section[data-tile-id="get-involved"]');
+  await expect(closing.locator('a[href="/membership"]')).toHaveCount(1);
+  await expect(closing.locator('a[href="/volunteering"]')).toHaveCount(1);
+  await expect(closing.locator('a[href$="justgiving.com/campaign/forth-access-project"]')).toHaveCount(1);
+
+  await page.goto('/access-project');
+  await expect(page.locator('[data-link-field="sponsorUrl"]')).toHaveAttribute('href', '/contact-us');
+  await expect(page.locator('[data-link-field="donateUrl"]')).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
+});
+
+test('the Everything Else heading fits on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 800 });
+  await page.goto('/everything-else');
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toBeVisible();
+  expect((await heading.boundingBox()).height).toBeLessThan(72);
+  expect(await heading.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    await heading.evaluate((element) => element.clientWidth)
+  );
+});
+
+test('Everything Else is in the site menu and its tabs work with keyboard navigation', async ({ page }) => {
+  await page.goto('/everything-else');
+  const tab = (id) => page.locator(`#everything-else-tab-${id}`);
+  const panel = page.getByRole('tabpanel');
+
+  await expect(tab('faq')).toHaveAttribute('aria-selected', 'true');
+  const firstQuestion = panel.locator('details').first();
+  await firstQuestion.locator('summary').click();
+  await expect(firstQuestion).toHaveAttribute('open', '');
+
+  await tab('history').click();
+  await expect(page).toHaveURL(/\/everything-else#history$/);
+  await expect(panel.locator('[data-years-since-regatta]')).toBeVisible();
+
+  await tab('history').press('ArrowRight');
+  await expect(tab('magazine')).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('[data-years-since-regatta]')).toHaveCount(0);
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
+  await tab('magazine').press('Home');
+  await expect(tab('faq')).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.getByRole('navigation', { name: 'Site menu' }).locator('a[href="/everything-else"]')).toBeVisible();
+
+  for (const id of ['faq', 'history', 'magazine']) {
+    await page.goto(`/${id}`);
+    await expect(page).toHaveURL(new RegExp(`/everything-else#${id}$`));
+    await expect(tab(id)).toHaveAttribute('aria-selected', 'true');
+  }
+});
+
+for (const width of [390, 1280]) {
+  test(`published History timeline presents readable source scans at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route('**/content/pages/everything-else.json', (route) => route.continue());
+    await page.goto('/history');
+    const scans = page.getByRole('tabpanel').getByRole('img');
+    await expect(scans.first()).toBeVisible();
+    for (const scan of await scans.all()) {
+      await scan.scrollIntoViewIfNeeded();
+      await expect.poll(() => scan.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+      const { displayed, original } = await scan.evaluate((img) => ({
+        displayed: img.clientWidth / img.clientHeight, original: img.naturalWidth / img.naturalHeight
+      }));
+      expect(displayed).toBeCloseTo(original, 1);
+    }
+    expect(await page.locator('html').evaluate((root) => root.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test('the 1858 regatta age uses the current year without changing published history copy', async ({ page }) => {
+  const historyBody = 'An independently edited account of the club.';
+  await page.route('**/content/pages/everything-else.json', (route) => route.fulfill({ json: { historyBody } }));
+  for (const [year, age] of [[2026, 168], [2030, 172]]) {
+    await page.clock.setFixedTime(new Date(`${year}-06-01T12:00:00Z`));
+    await page.goto('/history');
+    const history = page.getByRole('tabpanel');
+    await expect(history.locator('[data-years-since-regatta]')).toHaveText(String(age));
+    await expect(history.locator('[data-content-field="historyBody"]')).toHaveText(historyBody);
+  }
+});
+
+test('the locally hosted club issues are available from the history and magazine', async ({ page, request }) => {
+  await page.route('**/content/pages/everything-else.json', (route) => route.continue());
+  await page.goto('/history');
+  const panel = page.getByRole('tabpanel');
+  const localLinks = await panel.locator('a[href^="/documents/history/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+  const files = new Set(localLinks.map((href) => href.split('#')[0]));
+  expect(files.size).toBeGreaterThan(0);
+  for (const href of files) {
+    const response = await request.get(href);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-type']).toContain('application/pdf');
+    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  }
+  await page.locator('#everything-else-tab-magazine').click();
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
+  await expect(panel.locator('a[href^="https://canoeingresults.com/"]').first()).toBeVisible();
+});
+
+test('a banner shows its larger fallback while the full-resolution image loads', async ({ page }) => {
+  let releaseFull;
+  const fullReady = new Promise((resolve) => { releaseFull = resolve; });
+  const image = (width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width / 2}"><rect width="100%" height="100%" fill="blue"/></svg>`;
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: image(960) }));
+  await page.route('**/images/banner-full.webp', async (route) => {
+    await fullReady;
+    await route.fulfill({ contentType: 'image/svg+xml', body: image(2560) });
+  });
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg',
+    sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }],
+    placeholder: 'data:image/png;base64,AAAA'
+  } } }));
+  await page.goto('/');
+  const banner = page.locator('.PageBannerImage');
+  await expect(banner).toHaveJSProperty('naturalWidth', 960);
+  await expect(banner).not.toHaveClass(/ResponsiveImagePreview/);
+  releaseFull();
+  await expect(banner).toHaveJSProperty('naturalWidth', 2560);
+});
+
+test('a banner keeps its fallback if the full-resolution image cannot load', async ({ page }) => {
+  await page.route('**/images/banner-fallback.jpg', (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480"/>'
+  }));
+  await page.route('**/images/banner-full.webp', (route) => route.abort());
+  await page.route('**/content/pages/home.json', (route) => route.fulfill({ json: { banner: {
+    imageUrl: '/images/banner-fallback.jpg', sources: [{ url: '/images/banner-full.webp', width: 2560, height: 1280 }]
+  } } }));
+  await page.goto('/');
+  await expect(page.locator('.PageBannerImage')).toHaveJSProperty('naturalWidth', 960);
+});
+
+test('offline readiness does not show a notice online, but an offline warning still appears', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    const worker = { postMessage: (_message, ports) => { window.offlineStatusChecked = true; ports[0].postMessage({ ready: true }); } };
+    Object.defineProperty(window.navigator, 'serviceWorker', { value: {
+      controller: worker, register: async () => ({ addEventListener() {} }), addEventListener() {}, removeEventListener() {}
+    } });
+  });
+  await page.goto('/about');
+  await expect.poll(() => page.evaluate(() => window.offlineStatusChecked)).toBe(true);
+  await expect(page.getByText('Public pages saved for offline reading.', { exact: false })).toHaveCount(0);
+  await context.setOffline(true);
+  await expect(page.getByText('You are offline.', { exact: false })).toBeVisible();
 });
 
 test('the shop offers only products loaded on this visit, and pauses buying while offline', async ({ page, context }) => {
@@ -76,6 +355,32 @@ test('the shop offers only products loaded on this visit, and pauses buying whil
   await expect(checkout).toBeDisabled();
   await context.setOffline(false);
   await expect(checkout).toBeEnabled();
+});
+
+test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
+  await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
+    email: 'alex@example.test', renewalYear: 2027, billingMode: 'monthly',
+    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' }],
+    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold'] }]
+  } }));
+  await page.goto('/membership?renew=example');
+  const card = page.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' });
+  const selector = card.getByRole('combobox', { name: 'Club year for GOLD SUBSCRIPTION' });
+  const details = card.locator('.CartItemMeta');
+  await expect(details).toContainText('£30.00 a month from 1 Mar 2027 until you cancel');
+
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const mode of ['Monthly', 'Club Year / Annual']) {
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      const selectBox = await selector.boundingBox();
+      const detailsBox = await details.boundingBox();
+      const cardBox = await card.boundingBox();
+      expect(detailsBox.y).toBeGreaterThanOrEqual(selectBox.y + selectBox.height);
+      expect(detailsBox.x + detailsBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    }
+  }
 });
 
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {
