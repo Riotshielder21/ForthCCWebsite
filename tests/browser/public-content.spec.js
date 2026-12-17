@@ -49,28 +49,41 @@ test('returning to a page loads published edits without a full reload', async ({
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
 });
 
-test('both published home booking links fit above the fold at 390 × 844', async ({ page }) => {
+test('homepage shortcuts replace duplicate hero booking buttons at 390 × 844', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.unroute('**/content/pages/*.json');
   await page.goto('/');
   const hero = page.locator('.HomeHero');
   const consent = page.getByRole('region', { name: 'Google Analytics choice' });
   const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
-  const humanitix = hero.locator(`a[href="${humanitixUrl}"]`);
-  const club = hero.locator('a[href="/membership"]');
-  for (const link of [humanitix, club]) {
+  const heroLinks = [hero.locator(`a[href="${humanitixUrl}"]`), hero.locator('a[href="/membership"]')];
+  for (const link of heroLinks) {
+    await expect(link).toHaveCount(1);
+    await expect(link).toBeHidden();
+  }
+  const shortcuts = page.getByRole('navigation', { name: 'Homepage shortcuts' });
+  const membership = shortcuts.getByRole('link', { name: 'Membership', exact: true });
+  const beginners = shortcuts.getByRole('link', { name: 'Beginners', exact: true });
+  for (const link of [membership, beginners]) {
     await expect(link).toBeInViewport({ ratio: 1 });
     const box = await link.boundingBox();
     expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
   }
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-  await club.click();
+  await membership.click();
   await expect(page).toHaveURL(/\/membership$/);
 
-  await page.goto('/beginners');
+  await page.goto('/');
+  await beginners.click();
+  await expect(page).toHaveURL(/\/beginners$/);
   await expect(page.locator(`main a[href="${humanitixUrl}"]`).first()).toBeVisible();
   await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await expect(shortcuts).toHaveCount(0);
+  for (const link of heroLinks) await expect(link).toBeVisible();
 });
 
 test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
