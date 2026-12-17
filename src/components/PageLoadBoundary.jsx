@@ -7,9 +7,13 @@ export default class PageLoadBoundary extends React.Component {
   state = { error: null, reloading: false };
   static getDerivedStateFromError(error) { return { error }; }
   componentDidCatch(error) {
+    // Reloading onto the new deploy fixes an old tab, so only report errors the reload cannot fix.
+    if (reloadForNewBuild(error)) {
+      this.setState({ reloading: true });
+      return;
+    }
     void reportClientError(clientErrorKind(error, 'page-render'));
-    if (reloadForNewBuild(error)) this.setState({ reloading: true });
-    else console.error('Page could not be displayed:', error);
+    console.error('Page could not be displayed:', error);
   }
   render() {
     if (this.state.reloading) return <div className="SectionContent" role="status">Loading the latest version of the site…</div>;
