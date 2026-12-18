@@ -79,7 +79,7 @@ export const PAGE_CONTENT = {
       sponsors: field('Supporter tiles (one per line: name | URL)', 'Garfield Weston Foundation | https://garfieldweston.org/\nPaddle Scotland | https://www.paddlescotland.org.uk/\nSportScotland | https://sportscotland.org.uk/\nCity of Edinburgh Council | https://www.edinburgh.gov.uk/\nAndy Jackson Fund for Access | https://www.andyjacksonfund.org.uk/\nAnalog Devices | https://www.analog.com/\nBoroughmuir High School | https://boroughmuirhighschool.org/\nNational Lottery Community Fund | https://www.tnlcommunityfund.org.uk/\nScottish Building Society | https://www.scottishbs.co.uk/', true),
       locationEyebrow: field('Location label', 'Find Us'),
       locationTitle: field('Location tile heading', 'Harrison Park, Polwarth'),
-      locationBody: field('Location tile text', 'Edinburgh EH11 1ED — On the Union Canal, just west of the city centre.', true)
+      locationBody: field('Location tile text', 'Edinburgh EH11 1EQ — On the Union Canal, just west of the city centre.', true)
     }
   },
   membership: {
@@ -255,7 +255,7 @@ export const PAGE_CONTENT = {
       intro: field('Page introduction', "Got a question or want to book a session? Get in touch and we'll get back to you as soon as we can.", true),
       addressEyebrow: field('Address tile label', 'Mailing Address'),
       addressTitle: field('Address tile heading', 'Find Us'),
-      address: field('Mailing address (one line per row)', 'Forth Canoe Club\nHarrison Park\nPolwarth\nEdinburgh EH11 1ED', true),
+      address: field('Mailing address (one line per row)', 'Forth Canoe Club\nHarrison Park\nPolwarth\nEdinburgh EH11 1EQ', true),
       mapAction: field('Map link text', 'View on maps'),
       mapUrl: field('Map URL', 'https://www.google.com/maps/search/?api=1&query=Forth+Canoe+Club%2C+Harrison+Park%2C+Polwarth%2C+Edinburgh'),
       emailEyebrow: field('Email tile label', 'General Enquiries'),

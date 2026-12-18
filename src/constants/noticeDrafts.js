@@ -12,7 +12,7 @@ const PRIVACY_NOTICE = `This notice explains what personal information Forth Can
 
 ## Who we are
 
-Forth Canoe Club SCIO is a Scottish Charitable Incorporated Organisation (SC050275), Harrison Park, Polwarth, Edinburgh EH11 1ED. The club is the data controller for the information described here. The club is run by volunteers; the committee is responsible for data protection.
+Forth Canoe Club SCIO is a Scottish Charitable Incorporated Organisation (SC050275), Harrison Park, Polwarth, Edinburgh EH11 1EQ. The club is the data controller for the information described here. The club is run by volunteers; the committee is responsible for data protection.
 
 Contact for anything about your information: ${SECRETARY}.
 
@@ -254,7 +254,7 @@ Tell the leader before the session about any medical condition, injury or medica
 
 const TERMS_OF_SALE = `## Who you are buying from
 
-Forth Canoe Club SCIO is a Scottish Charitable Incorporated Organisation (SC050275), Harrison Park, Polwarth, Edinburgh EH11 1ED. Questions about a purchase, refunds or monthly payments: ${TREASURER}.
+Forth Canoe Club SCIO is a Scottish Charitable Incorporated Organisation (SC050275), Harrison Park, Polwarth, Edinburgh EH11 1EQ. Questions about a purchase, refunds or monthly payments: ${TREASURER}.
 
 These terms apply to everything bought on this website. They do not affect your legal rights as a consumer.
 

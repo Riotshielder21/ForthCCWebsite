@@ -561,7 +561,7 @@ export default function App() {
             <div>
             <p className="FooterCopyright">© {new Date().getFullYear()} Forth Canoe Club. All Rights Reserved.</p>
             <p className="FooterMeta">Forth Canoe Club is a Registered Scottish Charity (SC050275)</p>
-            <p className="FooterMeta SpaceT1">Harrison Park, Polwarth, Edinburgh EH11 1ED</p>
+            <p className="FooterMeta SpaceT1">Harrison Park, Polwarth, Edinburgh EH11 1EQ</p>
             </div>
           </div>
           <div className="FooterLinks">

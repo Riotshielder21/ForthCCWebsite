@@ -21,7 +21,7 @@ test('UK and international phone numbers accept normal formatting and normalize 
 });
 
 test('UK postcodes validate and normalize spacing and case', () => {
-  assert.equal(normaliseUkPostcode('eh111ed'), 'EH11 1ED');
+  assert.equal(normaliseUkPostcode('eh111eq'), 'EH11 1EQ');
   assert.equal(normaliseUkPostcode('SW1A 1AA'), 'SW1A 1AA');
   assert.equal(normaliseUkPostcode('gir 0aa'), 'GIR 0AA');
   assert.equal(normaliseUkPostcode('EH1'), null);
@@ -31,14 +31,14 @@ test('UK postcodes validate and normalize spacing and case', () => {
 test('checkout contact details are stored with normalized phone numbers and postcodes', () => {
   const person = sanitizePerson({
     id: 'person-1', firstName: '  Zoë  ', lastName: " O’Connor ",
-    phone: '07911 123456', postcode: 'eh111ed',
+    phone: '07911 123456', postcode: 'eh111eq',
     guardian: { phone: '07911 123457', postcode: 'eh2 2aa' },
     emergencyContact: { name: 'Jean-Luc', phone: '07911 123458' }
   });
   assert.equal(person.firstName, 'Zoë');
   assert.equal(person.lastName, 'O’Connor');
   assert.equal(person.phone, '+447911123456');
-  assert.equal(person.postcode, 'EH11 1ED');
+  assert.equal(person.postcode, 'EH11 1EQ');
   assert.equal(person.guardian.phone, '+447911123457');
   assert.equal(person.guardian.postcode, 'EH2 2AA');
   assert.equal(person.emergencyContact.phone, '+447911123458');
