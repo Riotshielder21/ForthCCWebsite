@@ -26,7 +26,7 @@ import { PageContentProvider } from './utils/PageContentContext';
 import { apiUrl, apiFetch } from './utils/api';
 import './index.css';
 import fccCrest from './assets/fcc-crest.png';
-import { applyVolunteerBenefits } from './utils/volunteering';
+import { applyReplacementVolunteerPrice, applyVolunteerBenefits } from './utils/volunteering';
 
 const HomePage = lazy(pageModules.home);
 const MembershipPage = lazy(pageModules.membership);
@@ -87,6 +87,27 @@ const SHOP_NOTICES = {
 
 export default function App() {
   const [initialDraft] = useState(() => { loadCachedConsentWording(); return draftForCurrentWording(loadDraft()); });
+  const [replacementToken, setReplacementToken] = useState(() => {
+    const fromInvitation = window.location.pathname === '/membership'
+      ? new URLSearchParams(window.location.hash.slice(1)).get('replace') : null;
+    const token = fromInvitation || window.sessionStorage.getItem('fcc-subscription-replacement');
+    return /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(token || '') ? token : '';
+  });
+  // A yearly subscription is replaced by a yearly one: its invitation link says `billing=annual`.
+  const [replacementYearly] = useState(() => {
+    const invitation = window.location.pathname === '/membership' ? new URLSearchParams(window.location.hash.slice(1)) : null;
+    return invitation?.get('replace') ? invitation.get('billing') === 'annual'
+      : window.sessionStorage.getItem('fcc-subscription-replacement-billing') === 'annual';
+  });
+  useEffect(() => {
+    if (replacementToken) {
+      window.sessionStorage.setItem('fcc-subscription-replacement', replacementToken);
+      window.sessionStorage.setItem('fcc-subscription-replacement-billing', replacementYearly ? 'annual' : 'monthly');
+    } else {
+      window.sessionStorage.removeItem('fcc-subscription-replacement');
+      window.sessionStorage.removeItem('fcc-subscription-replacement-billing');
+    }
+  }, [replacementToken, replacementYearly]);
   const { currentPage, setCurrentPage, onLinkClick, navigateTo } = useSiteRoute();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const { products, availability, catalogueLive, refreshAvailability, shopState, refresh: catalogueRefresh } = usePublicCatalogue(currentPage, isCartOpen);
@@ -103,7 +124,7 @@ export default function App() {
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previousOverflow; };
   }, [isCartOpen]);
-  const [isAnnual, setIsAnnual] = useState(initialDraft?.isAnnual ?? true);
+  const [isAnnual, setIsAnnual] = useState(() => replacementToken ? replacementYearly : initialDraft?.isAnnual ?? true);
   const [membershipAutoRenew, setMembershipAutoRenew] = useState(true);
   // Monthly billing is only offered when something in the basket allows it.
   const monthlyAvailable = cart.some((item) => item.allowMonthly);
@@ -136,6 +157,35 @@ export default function App() {
   const [tripDiscounts, setTripDiscounts] = useState(null);
   const [checkoutErrors, setCheckoutErrors] = useState([]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [replacementOfferState, setReplacementOfferState] = useState(null);
+  const [replacementOfferRetry, setReplacementOfferRetry] = useState(0);
+  const [replacementLineChoice, setReplacementLineChoice] = useState('');
+  const replacementEmail = checkoutEmail.trim().toLowerCase();
+  const replacementOffer = replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken
+    ? replacementOfferState.offer : null;
+  const replacementCandidates = replacementOffer?.productId
+    ? cart.filter((line) => line.id === replacementOffer.productId
+      && people.filter((person) => person.lineIds.includes(line.lineId)).length === 1) : [];
+  const replacementLineId = replacementCandidates.some((line) => line.lineId === replacementLineChoice)
+    ? replacementLineChoice : replacementCandidates.length === 1 ? replacementCandidates[0].lineId : '';
+  useEffect(() => {
+    if (!replacementToken || currentPage !== 'checkout' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replacementEmail)) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await apiFetch(apiUrl('/api/subscription-replacement/offer'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: replacementToken, email: replacementEmail })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not check your replacement invitation.');
+        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, offer: result });
+      } catch (error) {
+        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, error: error.message });
+      }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [replacementToken, replacementEmail, currentPage, replacementOfferRetry]);
   // The failed order or stopped subscription this basket pays for again, from an emailed link.
   const [resumeLink, setResumeLink] = useState(initialDraft?.resumeLink || null);
 
@@ -259,6 +309,7 @@ export default function App() {
   // The draft lives in this tab's sessionStorage only, so a customer can return to add a membership.
   useEffect(() => {
     if (currentPage === 'payment-success') {
+      if (new URLSearchParams(window.location.search).has('replacement')) setReplacementToken('');
       waitingDraft.current = null;
       clearDraft();
       setCart([]);
@@ -306,6 +357,16 @@ export default function App() {
       setCheckoutErrors([SHOP_NOTICES[shopState]]);
       return;
     }
+    if (replacementToken && !replacementOffer) {
+      setCheckoutErrors([replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken
+        ? replacementOfferState.error || 'Checking your replacement invitation. Please wait.'
+        : 'Checking your replacement invitation. Please wait.']);
+      return;
+    }
+    if (replacementOffer?.productId && !replacementLineId) {
+      setCheckoutErrors(['Choose one person for the subscription in your replacement invitation.']);
+      return;
+    }
     const errors = [
       ...(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checkoutEmail.trim()) ? [] : ['Enter a valid email address to receive your receipt.']),
       ...validateCheckout({ lines: cart, people })
@@ -328,6 +389,7 @@ export default function App() {
           billingMode: annualBilling ? 'annual' : 'monthly',
           membershipAutoRenew,
           ...(resumeLink || {}),
+          ...(replacementToken ? { replacementToken, replacementLineId } : {}),
           noticeVersions,
           wording: checkoutWording()
         })
@@ -403,9 +465,14 @@ export default function App() {
     const year = clubYearOf(new Date());
     const held = new Map(people.filter((person) => person.returning && person.tripHeld?.length && returningVerificationMatches(person, checkoutEmail))
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
-    return calculateCart(applyTripDiscounts(applyVolunteerBenefits(expanded, holders, records, volunteerTiers), holders, held, new Date(), tripDiscounts || []),
+    let pricedLines = applyVolunteerBenefits(expanded, holders, records, volunteerTiers);
+    if (replacementOffer?.hours && replacementLineId) {
+      const offered = applyReplacementVolunteerPrice(pricedLines, holders, volunteerTiers, replacementOffer, replacementLineId);
+      if (offered.lines) pricedLines = offered.lines;
+    }
+    return calculateCart(applyTripDiscounts(pricedLines, holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
+  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew, replacementOffer, replacementLineId]);
 
   const cartGroups = useMemo(() => {
     const groups = new Map();
@@ -462,6 +529,13 @@ export default function App() {
           onReset={handleResetDetails}
           onPay={handlePay}
           makeId={newId}
+          replacementToken={replacementToken}
+          replacementOffer={replacementOffer}
+          replacementOfferError={replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken ? replacementOfferState.error : ''}
+          replacementCandidates={replacementCandidates}
+          replacementLineId={replacementLineId}
+          onReplacementLineChange={setReplacementLineChoice}
+          onReplacementOfferRetry={() => setReplacementOfferRetry((value) => value + 1)}
         />
       ) : (
         <div className="SectionHero">

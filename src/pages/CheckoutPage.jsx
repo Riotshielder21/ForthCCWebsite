@@ -7,6 +7,7 @@ import {
 } from '../utils/checkout';
 import { apiUrl, apiFetch } from '../utils/api';
 import { tripDiscountText } from '../utils/tripDiscount';
+import { clubYearOf } from '../utils/clubYear';
 
 const money = (value) => `£${value.toFixed(2)}`;
 import { noticeVersionMap } from '../utils/notices';
@@ -17,7 +18,8 @@ import { PolicyTick } from '../components/NoticeDocument';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {} }) {
+export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {},
+  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', onReplacementLineChange, onReplacementOfferRetry }) {
   const { disclaimer: DISCLAIMER, photoVideo: PHOTO_CONSENT } = useConsentWording();
   const text = { back: 'Back to basket', review: 'Review and pay', submit: 'Continue to payment', submitting: 'Starting payment…', ...labels };
   const addOnLines = lines.filter((line) => needsPerson(line) && !isMembership(line));
@@ -472,6 +474,29 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
           <div className="CheckoutDetails">
             <h1 className="page_heading_bold_1">{text.review}</h1>
             <p className="text_container">Receipt email: <strong>{email}</strong></p>
+            {replacementToken && <div className="CheckoutSection">
+              <h2 className="CartItemTitle">Your replacement subscription</h2>
+              {replacementOfferError ? <p role="alert" className="StatusText StatusTextError">{replacementOfferError}{' '}
+                <button type="button" className="EditorCommand" onClick={onReplacementOfferRetry}>Retry</button></p>
+                : !replacementOffer ? <p className="CartItemMeta" role="status">Checking your invitation…</p>
+                  : <>
+                    {replacementOffer.productId && <label className="FormLabel">Apply the replacement to
+                      <select className="FormInput" value={replacementLineId} onChange={(event) => onReplacementLineChange(event.target.value)}>
+                        <option value="">Choose one subscription and person…</option>
+                        {replacementCandidates.map((line) => <option key={line.lineId} value={line.lineId}>
+                          {lineLabel(line)} — {personLabel(people.find((candidate) => candidate.lineIds.includes(line.lineId)))}
+                        </option>)}
+                      </select>
+                    </label>}
+                    {replacementOffer.hours && <p className="CartItemMeta">
+                      {replacementOffer.year < clubYearOf() ? `Your invitation's ${replacementOffer.hours}-hour volunteer rate ended on 1 March ${replacementOffer.year + 1}.`
+                        : `Your invitation includes the ${replacementOffer.hours}-hour volunteer rate for this subscription until 1 March ${replacementOffer.year + 1}.`}
+                      {' '}It applies to one person only and does not sign them up as a volunteer.{' '}
+                      <a href="/volunteering" target="_blank" rel="noopener">Find out about volunteering</a>.
+                    </p>}
+                    <p className="CartItemMeta">Your unused payment credit is checked again and shown on the secure payment page before you confirm.</p>
+                  </>}
+            </div>}
             <div className="CheckoutSection ReviewItems">
               {lines.map((line) => {
                 const parts = pricedItems.filter((item) => item.sourceLineId === line.lineId);
@@ -489,6 +514,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                     </div>
                     {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
                       yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
+                    {line.lineId === replacementLineId && parts.map((part) => <p key={part.lineId} className="CartItemMeta">{part.label}</p>)}
                     {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}
                     {promo > 0 && <div className="ReviewRow ReviewDiscount"><span>Discount code applied</span><span>-{money(promo)}</span></div>}
                   </div>
