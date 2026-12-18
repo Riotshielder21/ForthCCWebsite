@@ -200,9 +200,16 @@ test('published discipline, About and sponsorship actions lead to their next ste
   for (const id of ['slalom', 'polo', 'sprint']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
   }
-  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
-    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="/contact-us"]`)).toHaveCount(1);
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe', 'paddleboarding']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"] button`)).toHaveText('Join WhatsApp chat');
   }
+  await tiles.locator('[data-tile-id="whitewater"] button').click();
+  const whatsappDialog = page.getByRole('dialog', { name: 'Join the WhatsApp community' });
+  await expect(whatsappDialog).toContainText('private and for members');
+  await expect(whatsappDialog).toContainText('welcome email after you purchased membership');
+  await expect(whatsappDialog.getByRole('link', { name: 'Contact us' })).toHaveAttribute('href', '/contact-us');
+  await whatsappDialog.getByRole('button', { name: 'Close WhatsApp information' }).press('Escape');
+  await expect(whatsappDialog).toBeHidden();
   await page.getByRole('button', { name: 'No thanks' }).click();
   await tiles.locator('a[href="#timetable"]').first().click();
   await expect(page).toHaveURL(/\/disciplines#timetable$/);
