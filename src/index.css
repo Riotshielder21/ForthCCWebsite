@@ -694,12 +694,12 @@
   }
 
   .PageActions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .HomeBookingActions {
+  .HomeChoiceActions {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
     gap: 0.5rem;
   }
-  .HomeBookingActions a {
+  .HomeChoiceActions a {
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -718,10 +718,10 @@
   }
   /* The mobile homepage shortcut bubbles already cover these destinations. */
   .HomeQuickNav + .SiteMain .HomeBookingActions { display: none; }
-  .HomeBookingActions .HomeClubBooking { background: var(--fcc-color-accent-soft); }
-  .HomeBookingActions .tile_eyebrow { letter-spacing: 0.04em; text-transform: none; }
-  .HomeBookingActions a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
-  .HomeBookingActions a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+  .HomeChoiceActions .HomeChoiceAccent { background: var(--fcc-color-accent-soft); }
+  .HomeChoiceActions .tile_eyebrow { letter-spacing: 0.04em; text-transform: none; }
+  .HomeChoiceActions a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
+  .HomeChoiceActions a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
   .PageActions .HomeDonateAction {
     @apply border px-7;
     justify-content: center;
