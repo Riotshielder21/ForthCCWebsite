@@ -155,7 +155,8 @@ async function main() {
   if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping) || !Object.keys(mapping).length ||
     Object.entries(mapping).some(([id, target]) => !/^price_[A-Za-z0-9]+$/.test(id) ||
       typeof target?.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(target.id) ||
-      typeof target.name !== 'string' || !target.name.trim() || /[\r\n]/.test(target.name))) fail('Invalid legacy-price to website-product mapping.');
+      typeof target.name !== 'string' || !target.name.trim() || /[\r\n]/.test(target.name) ||
+      (target.volunteerHours !== undefined && ![20, 40].includes(target.volunteerHours)))) fail('Invalid legacy-price to website-product mapping.');
   const sending = mode === '--send-test';
   const report = { dryRun: !sending, checked: 0, mapped: 0, needsReview: 0, notTestInbox: 0, suppressed: 0, alreadySent: 0, sent: 0 };
   const credit = { monthly: 0, yearly: 0, cardOnly: 0, needsReview: 0, estimatedPence: 0 };
@@ -194,6 +195,9 @@ async function main() {
       if (!sending) continue;
       if (email !== sendSettings.testInbox) { report.notTestInbox++; continue; }
       const targets = [...new Map(prices.map(id => [mapping[id].id, mapping[id]])).values()];
+      if (targets.some(target => target.volunteerHours)) {
+        fail('Migration-only volunteer pricing is not implemented. Do not send this invitation.');
+      }
       if (await normalEmailBlocked(db, email, { subscriptionId: original.id })) { report.suppressed++; continue; }
       const id = replacementTokenHash(`${sourceAccount}:${original.id}`);
       const token = `${id}.${createHmac('sha256', sendSettings.tokenSecret).update(`${id}:${destinationAccount}`).digest('hex')}`;

@@ -1,0 +1,14 @@
+{
+  "price_1OuKX4J673CYXjpsLiI0Kiym": { "id": "gold-sub", "name": "Gold subscription" },
+  "price_1OuKXuJ673CYXjpsEEGyd6kF": { "id": "blue-sub", "name": "Blue subscription" },
+  "price_1OuLSeJ673CYXjps4sbGnPsX": { "id": "gold-sub", "name": "Gold subscription", "volunteerHours": 40 },
+  "price_1T9BVBJ673CYXjpsYDZ0kV3v": { "id": "gold-sub", "name": "Gold subscription", "volunteerHours": 20 },
+  "price_1T9BWcJ673CYXjpsdXEFvsbJ": { "id": "gold-sub", "name": "Gold subscription", "volunteerHours": 20 },
+  "price_1T9BY6J673CYXjpsV90kHJHb": { "id": "gold-sub", "name": "Gold subscription", "volunteerHours": 20 },
+  "price_1T9BYYJ673CYXjpsXNlH8lhn": { "id": "gold-sub", "name": "Gold subscription", "volunteerHours": 20 },
+  "price_1Qhv0OJ673CYXjpsodOFzrtF": { "id": "gold-sub", "name": "Gold subscription" },
+  "price_1QTlytJ673CYXjpsY2MSvtIg": { "id": "blue-sub", "name": "Blue subscription" },
+  "price_1QTm0BJ673CYXjps82NKn8bp": { "id": "gold-sub", "name": "Gold subscription" },
+  "price_1T9BWMJ673CYXjpsI2K1PSQM": { "id": "blue-sub", "name": "Blue subscription" },
+  "price_1T9BWqJ673CYXjpsnSNQAJcY": { "id": "blue-sub", "name": "Blue subscription" }
+}

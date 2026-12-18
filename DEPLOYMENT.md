@@ -248,6 +248,9 @@ and `STRIPE_SOURCE_ACCOUNT_ID` in a private environment, then run
 `node scripts/inventory-source-subscriptions.mjs`. It only makes Stripe GET requests and prints aggregated
 product and price groups, not customer or subscription IDs. It does not send emails or change subscriptions.
 Review the price names and quantities manually; this inventory does not approve any mapping.
+The reviewed Source prices are in [subscription-replacement-map.json](scripts/subscription-replacement-map.json).
+The volunteer variants record their 20- or 40-hour tier but must not be sent until migration-only volunteer
+pricing is implemented. Unknown prices remain for manual review.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
 use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%

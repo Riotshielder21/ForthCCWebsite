@@ -47,11 +47,13 @@ export async function inventorySource({ key, accountId, request = fetch }) {
             products.set(productId, product.name);
           }
           const quantity = Number.isSafeInteger(item.quantity) ? item.quantity : null;
-          const group = JSON.stringify([priceId, quantity, subscription.items.data.length, status]);
+          const discounted = Boolean(subscription.discount || subscription.discounts?.length || item.discounts?.length);
+          const group = JSON.stringify([priceId, quantity, subscription.items.data.length, status, discounted]);
           const row = rows.get(group) || { priceId, productId, productName: products.get(productId),
+            priceNickname: typeof price.nickname === 'string' ? price.nickname : '',
             currency: price.currency || '', unitAmount: price.unit_amount ?? null,
             interval: price.recurring?.interval || '', intervalCount: price.recurring?.interval_count ?? null,
-            quantity, itemsPerSubscription: subscription.items.data.length, status, count: 0 };
+            quantity, itemsPerSubscription: subscription.items.data.length, status, discounted, count: 0 };
           row.count += 1;
           rows.set(group, row);
         }
