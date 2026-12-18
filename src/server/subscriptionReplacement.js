@@ -100,11 +100,13 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   let plan = null;
   if (!invite.previewOnly) {
     const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=latest_invoice.charge`);
+    const quotedAt = Math.floor(Date.now() / 1000);
     plan = original?.id === invite.sourceId && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
-      ? replacementCredit(original, original.latest_invoice) : null;
-    if (!plan || plan.interval !== replacementInterval(invite)) {
+      ? replacementCredit(original, original.latest_invoice, quotedAt) : null;
+    if (!plan || plan.interval !== replacementInterval(invite) || !/^in_[A-Za-z0-9]+$/.test(original.latest_invoice?.id || '')) {
       throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
     }
+    plan = { ...plan, sourceInvoiceId: original.latest_invoice.id, quotedAt };
   }
   const previousRef = invite.orderRef && invite.orderRef !== orderRef ? invite.orderRef : '';
   const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, destination) : '';
@@ -163,9 +165,17 @@ export async function stopReplacedSubscription(params) {
   if (invite.previewOnly) throw new Error('Local previews must never cancel Source subscriptions.');
   const targets = await verifyNewSubscription(params);
   const path = `subscriptions/${invite.sourceId}`;
-  const original = await source(`${path}?expand%5B%5D=customer`);
+  const original = await source(`${path}?expand%5B%5D=customer&expand%5B%5D=latest_invoice.charge`);
   if (original.id !== invite.sourceId || original.livemode !== false || !original.customer?.email ||
     emailBlockId(original.customer.email) !== invite.emailHash) throw new Error('Source subscription or billing address changed.');
+  const quoted = params.order.replacementCredit;
+  const invoice = original.latest_invoice;
+  const verifiedCredit = Number.isSafeInteger(quoted?.quotedAt) && invoice?.id === quoted.sourceInvoiceId
+    ? replacementCredit(original, invoice, quoted.quotedAt) : null;
+  if (!verifiedCredit || verifiedCredit.interval !== quoted.interval || verifiedCredit.creditPence !== quoted.creditPence
+    || verifiedCredit.cardOnly !== quoted.cardOnly || (verifiedCredit.firstChargeAt || null) !== (quoted.sourceFirstChargeAt || null)) {
+    throw new Error('Source payment changed or could not be verified after checkout; review before cancellation.');
+  }
   if (original.status === 'canceled') return targets;
   if (!['active', 'trialing'].includes(original.status) || original.schedule || !sameSourceTerms(original, invite)) {
     throw new Error('Source terms changed or the subscription needs manual cancellation.');

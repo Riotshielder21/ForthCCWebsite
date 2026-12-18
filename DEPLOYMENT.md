@@ -198,7 +198,9 @@ one-off items, credit uses only the subscription line, and only when its allocat
 tax, balances, credit notes or proration). The report shows under `credit` how many are monthly,
 yearly and card-only, with an estimate of the total credit today. Mixed, unsupported or unverifiable cases
 need review and are never invited. The source item ID, price and quantity are rechecked at checkout and before
-cancellation. Older sandbox invitations without these recorded terms are rejected and must be reviewed rather than reused.
+cancellation. Before cancelling, the server also rechecks the paid invoice used to calculate credit; a new,
+refunded or otherwise unverifiable payment requires staff review. Older sandbox invitations or orders without
+the recorded verification details are rejected and must be reviewed rather than reused.
 
 #### 3. Rehearse one real sandbox checkout
 

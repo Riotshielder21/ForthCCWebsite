@@ -2788,6 +2788,7 @@ const startCheckout = async (req, res, credit = null) => {
         ({ debited, groups, subscriptionPlan } = planFor(items));
         replacementCredit = { interval: claimed.plan.interval, creditPence: claimed.plan.creditPence, appliedPence: applied.appliedPence,
           carryForwardPence: applied.carryForwardPence, unusedDays: claimed.plan.unusedDays, cardOnly: claimed.plan.cardOnly,
+          sourceInvoiceId: claimed.plan.sourceInvoiceId, quotedAt: claimed.plan.quotedAt, sourceFirstChargeAt: claimed.plan.firstChargeAt,
           ...(claimed.plan.cardOnly ? { firstChargeAt: Timestamp.fromDate(new Date(claimed.plan.firstChargeAt)) } : {}) };
       }
     }

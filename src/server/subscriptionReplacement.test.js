@@ -8,9 +8,16 @@ import { claimReplacement, completeReplacement, replacementItems, replacementTok
 
 function fixture() {
   const email = 'subscriber@example.test';
+  const quotedAt = Math.floor(Date.now() / 1000);
+  const price = { id: 'price_old', recurring: { interval: 'month', interval_count: 1 } };
+  const oldSubscription = { id: 'sub_old', livemode: false, status: 'active', customer: { email },
+    items: { data: [{ id: 'si_old', price, quantity: 1 }] } };
+  oldSubscription.latest_invoice = { ...paidInvoice(oldSubscription, price, quotedAt - day, quotedAt + 29 * day, 2500), id: 'in_old' };
+  const oldCredit = replacementCredit(oldSubscription, oldSubscription.latest_invoice, quotedAt);
   const invite = { sourceAccount: 'acct_source', destinationAccount: 'acct_dest', sourceId: 'sub_old',
     orderRef: 'order', emailHash: emailBlockId(email), productIds: ['product'], sourceTerms: { itemId: 'si_old', priceId: 'price_old', quantity: 1 } };
-  const order = { email, status: 'paid', stripe: { mode: 'test' },
+  const order = { email, status: 'paid', stripe: { mode: 'test' }, replacementCredit: { ...oldCredit, sourceInvoiceId: 'in_old', quotedAt,
+    sourceFirstChargeAt: oldCredit.firstChargeAt },
     items: [{ id: 'product', monthly: true, debits: 2, lineId: 'line', stripeSubscriptionItemId: 'si_new' }],
     subscriptionPlan: { status: 'active', groups: [{ lineIds: ['line'], recorded: true, created: true, stripeSubscriptionId: 'sub_new' }] } };
   const calls = [];
@@ -19,7 +26,7 @@ function fixture() {
     if (path === 'account') return { id: 'acct_source' };
     if (path.startsWith('invoices?')) return { data: [] };
     if (method === 'DELETE') return { id: 'sub_old', status: 'canceled' };
-    return { id: 'sub_old', livemode: false, status: 'active', customer: { email }, items: { data: [{ id: 'si_old', price: { id: 'price_old' }, quantity: 1 }] } };
+    return oldSubscription;
   };
   const destination = async path => path === 'account' ? { id: 'acct_dest' } : {
     livemode: false, status: 'active', items: { data: [{ id: 'si_new', metadata: { line_id: 'line', order_ref: 'order' } }] }
@@ -66,6 +73,29 @@ test('changed or unsupported source items and duplicate replacement lines never 
     const { params, calls } = fixture();
     change(params);
     await assert.rejects(stopReplacedSubscription(params));
+    assert.equal(calls.some(call => call.method === 'DELETE'), false);
+  }
+});
+
+test('a later or refunded Source invoice prevents cancellation after checkout', async () => {
+  for (const change of [
+    params => { params.order.replacementCredit.sourceInvoiceId = 'in_previous'; },
+    params => { params.order.replacementCredit.creditPence += 1; },
+    params => { delete params.order.replacementCredit.quotedAt; },
+    params => {
+      const source = params.source;
+      params.source = async (...args) => {
+        const result = await source(...args);
+        if (args[0].startsWith('subscriptions/') && args[1] !== 'DELETE') {
+          return { ...result, latest_invoice: { ...result.latest_invoice, charge: { ...result.latest_invoice.charge, amount_refunded: 1 } } };
+        }
+        return result;
+      };
+    }
+  ]) {
+    const { params, calls } = fixture();
+    change(params);
+    await assert.rejects(stopReplacedSubscription(params), /Source payment changed/);
     assert.equal(calls.some(call => call.method === 'DELETE'), false);
   }
 });
@@ -359,7 +389,7 @@ test('credit left after the first payment is added once to the new subscription\
     return { ok: true, json: async () => body };
   });
   const order = { ...params.order, replacementInvite: 'invite', replacementStatus: 'pending',
-    replacementCredit: { interval: 'month', creditPence: 2500, appliedPence: 1000, carryForwardPence: 1500 } };
+    replacementCredit: { ...params.order.replacementCredit, appliedPence: 1000, carryForwardPence: 1500 } };
   const posted = [];
   const destination = async (path, body, method, options) => {
     if (method === 'POST') { posted.push({ path, body, options }); return {}; }
