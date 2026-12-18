@@ -40,9 +40,14 @@ test('monitoring is idempotent, repoints recipients, and keeps undeployed job he
   assert.equal(fake.store.uptimeCheckConfigs[0].displayName, JOB_CHECK_NAME);
   assert.equal(fake.store.uptimeCheckConfigs[0].httpCheck.path, '/health/jobs');
   assert.equal(fake.store.alertPolicies.find((policy) => policy.displayName.includes('missed')).enabled, false);
+  const browserPolicy = fake.store.alertPolicies.find((policy) => policy.displayName === 'FCC browser errors');
+  browserPolicy.conditions[0].conditionMatchedLog.labelExtractors.page = 'EXTRACT(jsonPayload.page)';
   await syncSiteMonitoring({ ...options, channels: ['new'] });
   assert.equal(fake.store.uptimeCheckConfigs.length, 1);
   assert.equal(fake.store.alertPolicies.length, 3);
+  const updatedBrowserPolicy = fake.store.alertPolicies.find((policy) => policy.displayName === 'FCC browser errors');
+  assert.equal(updatedBrowserPolicy.name, browserPolicy.name);
+  assert.deepEqual(updatedBrowserPolicy.conditions[0].conditionMatchedLog.labelExtractors, { kind: 'EXTRACT(jsonPayload.kind)' });
   for (const policy of fake.store.alertPolicies) {
     assert.deepEqual(policy.notificationChannels, ['new']);
     assert.equal(policy.enabled, true);
@@ -61,11 +66,11 @@ test('budget setup leaves unrelated/account-wide budgets untouched and updates o
   assert.deepEqual(fake.store.budgets[1].notificationsRule.monitoringNotificationChannels, ['new']);
 });
 
-test('log alerts include partial job failures and throttle duplicate notifications', () => {
+test('browser alerts group by error kind across pages, and job alerts still include partial failures', () => {
   const policies = siteLogPolicies(['channel']);
   assert.match(policies[0].conditions[0].conditionMatchedLog.filter, /fcc-client-error/);
   assert.deepEqual(policies[0].conditions[0].conditionMatchedLog.labelExtractors,
-    { kind: 'EXTRACT(jsonPayload.kind)', page: 'EXTRACT(jsonPayload.page)' });
+    { kind: 'EXTRACT(jsonPayload.kind)' });
   assert.match(policies[1].conditions[0].conditionMatchedLog.filter, /fcc-job-problems/);
   for (const policy of policies) assert.equal(policy.alertStrategy.notificationRateLimit.period, '3600s');
 });

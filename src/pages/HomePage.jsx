@@ -12,12 +12,12 @@ export default function HomePage() {
         <div className="tile_grid_two_desktop" data-tile-group="intro">
           <div className="main_tile" data-tile-id="welcome">
             <h1 className="tile_heading_large_bold_1" data-content-field="welcomeTitle">{copy.welcomeTitle}</h1>
-            <div className="HomeBookingActions SpaceB4">
+            <div className="HomeChoiceActions HomeBookingActions SpaceB4">
               <a data-link-field="heroBookUrl" href={copy.heroBookUrl}>
                 <span className="tile_eyebrow" data-content-field="heroBookEyebrow">{copy.heroBookEyebrow}</span>
                 <span data-content-field="heroBookAction">{copy.heroBookAction}</span>
               </a>
-              <a className="HomeClubBooking" data-link-field="heroJoinUrl" href={copy.heroJoinUrl}>
+              <a className="HomeChoiceAccent" data-link-field="heroJoinUrl" href={copy.heroJoinUrl}>
                 <span className="tile_eyebrow" data-content-field="heroJoinEyebrow">{copy.heroJoinEyebrow}</span>
                 <span data-content-field="heroJoinAction">{copy.heroJoinAction}</span>
               </a>
@@ -38,9 +38,9 @@ export default function HomePage() {
             <div className="text_container">
               <p className="SpaceB3" data-content-field="startIntro">{copy.startIntro}</p>
             </div>
-            <div className="PageActions SpaceB4">
-              <a className="PrimaryActionButtonCompact" data-content-field="startBeginnerAction" data-link-field="startBeginnerUrl" href={copy.startBeginnerUrl}>{copy.startBeginnerAction}</a>
-              <a className="PrimaryActionButtonCompact" data-content-field="startDisciplinesAction" data-link-field="startDisciplinesUrl" href={copy.startDisciplinesUrl}>{copy.startDisciplinesAction}</a>
+            <div className="HomeChoiceActions SpaceB4">
+              <a data-content-field="startBeginnerAction" data-link-field="startBeginnerUrl" href={copy.startBeginnerUrl}>{copy.startBeginnerAction}</a>
+              <a className="HomeChoiceAccent" data-content-field="startDisciplinesAction" data-link-field="startDisciplinesUrl" href={copy.startDisciplinesUrl}>{copy.startDisciplinesAction}</a>
             </div>
             <div className="EyebrowRow">
               <MapPin className="IconMd IconAccent" aria-hidden="true" />
