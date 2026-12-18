@@ -33,8 +33,11 @@ const replacesLine = (invite, order) => item => isRecurringLine(item) && (item.y
 
 export function replacementItems(invite, order) {
   if (localPreview(invite)) return order.items.some(replacesLine(invite, order));
+  const candidates = order.items.filter(item => item.id === invite.productIds?.[0] && replacesLine(invite, order)(item));
   return Array.isArray(invite.productIds) && invite.productIds.length === 1
-    && order.items.filter(item => item.id === invite.productIds[0] && replacesLine(invite, order)(item)).length === 1;
+    && (order.replacementLineId
+      ? candidates.filter(item => item.lineId === order.replacementLineId).length === 1
+      : candidates.length === 1);
 }
 
 export async function replacementSource(path, method = 'GET', params) {
@@ -79,7 +82,7 @@ async function verifiedExpiredCheckout(db, inviteId, orderRef, email, destinatio
   return sessionId;
 }
 
-export async function claimReplacement(db, { token, email, orderRef, items, subscriptionPlan, destination }) {
+export async function replacementOffer(db, { token, email }) {
   const id = replacementTokenId(token);
   if (!id) throw refused('This replacement link is unavailable.');
   const ref = db.collection(replacementInvites).doc(id);
@@ -87,12 +90,28 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   if (!invite || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true')) {
     throw refused('This replacement link is unavailable.');
   }
-  if (!invite || invite.tokenHash !== replacementTokenHash(token) || invite.emailHash !== emailBlockId(email) ||
-    invite.expiresAt.toMillis() <= Date.now() || invite.stopped ||
+  if (invite.tokenHash !== replacementTokenHash(token) || invite.emailHash !== emailBlockId(email) ||
+    typeof invite.expiresAt?.toMillis !== 'function' || invite.expiresAt.toMillis() <= Date.now() || invite.stopped ||
     !subId(invite.sourceId) || await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
     throw refused('Use the billing email that received your replacement invitation, or contact the club.');
   }
-  if (!replacementItems(invite, { items, subscriptionPlan })) {
+  if (invite.volunteerHours !== undefined && (![20, 40].includes(invite.volunteerHours) ||
+    !Number.isInteger(invite.volunteerYear) || !Array.isArray(invite.productIds) ||
+    invite.productIds.length !== 1 || !['blue-sub', 'gold-sub'].includes(invite.productIds[0]))) {
+    throw refused('This replacement offer needs staff review before it can be used.');
+  }
+  return { id, invite };
+}
+
+export async function claimReplacement(db, { token, email, orderRef, items, subscriptionPlan, destination, expectedVolunteerTerms, replacementLineId }) {
+  const { id, invite } = await replacementOffer(db, { token, email });
+  const ref = db.collection(replacementInvites).doc(id);
+  if (expectedVolunteerTerms !== undefined && (invite.volunteerHours !== expectedVolunteerTerms?.hours ||
+    invite.volunteerYear !== expectedVolunteerTerms?.year ||
+    (expectedVolunteerTerms && invite.productIds?.[0] !== expectedVolunteerTerms.productId))) {
+    throw refused('Your replacement offer changed. Please review the prices again.');
+  }
+  if (!replacementItems(invite, { items, subscriptionPlan, replacementLineId })) {
     throw refused(`Choose ${replacementInterval(invite) === 'year' ? 'yearly' : 'monthly'} payments for all the replacement products listed in your invitation.`);
   }
   await verifyReplacementAccounts(invite, replacementSource, destination);
@@ -112,7 +131,14 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, destination) : '';
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
-    if (!current || current.tokenHash !== invite.tokenHash || current.stopped || current.expiresAt.toMillis() <= Date.now()) throw refused('This replacement link is unavailable.');
+    if (!current || current.tokenHash !== invite.tokenHash || current.stopped ||
+      typeof current.expiresAt?.toMillis !== 'function' || current.expiresAt.toMillis() <= Date.now() ||
+      current.emailHash !== invite.emailHash || current.sourceId !== invite.sourceId ||
+      current.sourceAccount !== invite.sourceAccount || current.destinationAccount !== invite.destinationAccount ||
+      current.previewOnly !== invite.previewOnly || current.interval !== invite.interval ||
+      current.volunteerHours !== invite.volunteerHours || current.volunteerYear !== invite.volunteerYear ||
+      JSON.stringify(current.productIds) !== JSON.stringify(invite.productIds) ||
+      JSON.stringify(current.sourceTerms) !== JSON.stringify(invite.sourceTerms)) throw refused('This replacement link is unavailable.');
     if (current.orderRef && current.orderRef !== orderRef) {
       if (current.orderRef !== previousRef) throw refused('A checkout has already started for this link. Check its status before paying again.');
       const previous = (await tx.get(db.collection('orders').doc(current.orderRef))).data();
@@ -140,7 +166,8 @@ async function verifyNewSubscription({ order, orderRef, invite, source, destinat
     throw new Error('The paid replacement subscription has not been verified.');
   }
   await verifyReplacementAccounts(invite, source, destination);
-  const lines = order.items.filter(item => (localPreview(invite) || invite.productIds.includes(item.id)) && replacesLine(invite, order)(item));
+  const lines = order.items.filter(item => (localPreview(invite) || invite.productIds.includes(item.id))
+    && (!order.replacementLineId || item.lineId === order.replacementLineId) && replacesLine(invite, order)(item));
   const targets = new Map();
   for (const line of lines) {
     const group = order.subscriptionPlan.groups.find(value => value.lineIds.includes(line.lineId));

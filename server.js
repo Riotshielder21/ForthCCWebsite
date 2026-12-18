@@ -53,12 +53,13 @@ import { isLive, liveReadinessProblems } from './src/utils/live.js';
 import { allowedOrigins, isAllowedOrigin } from './src/utils/cors.js';
 import { registerVolunteerRoutes } from './src/server/volunteers.js';
 import { registerContactRoutes } from './src/server/contact.js';
-import { applyVolunteerBenefits, volunteerPrivileges } from './src/utils/volunteering.js';
+import { applyReplacementVolunteerPrice, applyVolunteerBenefits, volunteerPrivileges } from './src/utils/volunteering.js';
 import { allocateMemberIds } from './src/utils/memberIds.js';
 import { allocateRecordIds, reserveRecordIds } from './src/utils/recordIds.js';
 import { registerEmailCodeRoutes } from './src/server/emailCodes.js';
 import { registerMyDetailsRoutes } from './src/server/myDetails.js';
-import { claimReplacement, completeReplacement, releaseReplacement } from './src/server/subscriptionReplacement.js';
+import { claimReplacement, completeReplacement, releaseReplacement, replacementOffer } from './src/server/subscriptionReplacement.js';
+import { sendReplacementVolunteerReminders } from './src/server/replacementVolunteerReminders.js';
 import { applyReplacementCredit } from './src/server/replacementCredit.js';
 import { registerClubNightRoutes } from './src/server/clubNight.js';
 import { volunteerCancellationPhases, scheduleWithoutPrices } from './src/utils/volunteerCancellation.js';
@@ -567,7 +568,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
   }
 };
 
-const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, membershipRenewalConsent = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null, replacementInvite = '', replacementCredit = null }) => {
+const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, membershipRenewalConsent = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null, replacementInvite = '', replacementLineId = '', replacementCredit = null }) => {
   if (!adminDb) throw new Error('Firebase Admin SDK is not configured.');
   const groups = newOrderGroups(stripeSessionId);
   if (replacementInvite) groups.stripe.mode = 'test';
@@ -593,7 +594,7 @@ const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discou
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
     ...(retryOf ? { retryOf } : {}),
     ...(restartOf ? { restartOf } : {}),
-    ...(replacementInvite ? { replacementInvite, replacementStatus: 'pending' } : {}),
+    ...(replacementInvite ? { replacementInvite, replacementStatus: 'pending', ...(replacementLineId ? { replacementLineId } : {}) } : {}),
     ...(replacementCredit ? { replacementCredit } : {}),
     ...(payment ? { payment, paymentMethod: 'credit' } : {}),
     createdAt: Timestamp.now(),
@@ -912,6 +913,8 @@ const recordSubscriptionGroup = async ({ order, orderRef, group, subscription, c
     return { lineId, orderRef, productId: line?.id || '', name: line?.name || '', category: line?.category || '', membershipTier: line?.membershipTier || '', interval,
       ...(interval === 'year' ? { yearlyAmount: toPounds(line?.yearlyPence) } : { monthlyAmount: toPounds(line?.monthlyPence ?? line?.pricePence) }),
       clubYear: line?.autoRenewClubYear || line?.clubYear || group.clubYear, membershipAutoRenew: line?.membershipAutoRenew === true,
+      ...(line?.replacementVolunteerHours ? { replacementVolunteerHours: line.replacementVolunteerHours,
+        replacementVolunteerYear: line.replacementVolunteerYear } : {}),
       ...(paidPriceYear ? { priceYear: paidPriceYear } : {}),
       stripeItemId: itemIds.get(lineId) || '', ...lineHolders(lineId, order.people), status: 'active' };
   });
@@ -2060,6 +2063,7 @@ const subscriptionContinuations = registerContinuationRoutes(app, { db: () => ad
 registerRenewalRoutes(app, { requireAdmin, db: () => adminDb, sendEmail: (...args) => sendEmail(...args), requestNow: (req) => requestNow(req),
   volunteerRenewalContent, sendVolunteerRenewals, live: () => isLive(), continuations: subscriptionContinuations, contact: TREASURER_REPLY_TO,
   renewVolunteering, reprice: (now) => repriceSubscriptions(now),
+  replacementVolunteerReminders: (now, round) => sendReplacementVolunteerReminders(adminDb, { now, round, siteUrl: publicSite(), sendEmail }),
   loadCatalogue: shopCatalogue,
   siteUrl: () => (process.env.PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/+$/, '') });
 
@@ -2477,6 +2481,22 @@ app.get('/api/checkout-receipt', rateLimit(20, 60 * 1000), async (req, res) => {
  * Validates, prices and records a basket. A checkout then goes to Stripe; a staff credit (`credit` holds how it was
  * paid outside the website) runs the same checks and fulfilment with no Stripe payment.
  */
+app.post('/api/subscription-replacement/offer', rateLimit(10, 60 * 1000), async (req, res) => {
+  if (!adminDb) return res.status(503).json({ error: 'Order storage is not configured.' });
+  const email = normalizeEmail(req.body?.email);
+  if (!isValidEmail(email)) return res.status(400).json({ error: 'Enter the billing email from your invitation.' });
+  try {
+    const { invite } = await replacementOffer(adminDb, { token: req.body?.token, email });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ productId: invite.productIds?.[0] || '', interval: invite.interval === 'year' ? 'year' : 'month',
+      ...(invite.volunteerHours ? { hours: invite.volunteerHours, year: invite.volunteerYear } : {}) });
+  } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message });
+    console.error('Could not check the replacement offer:', error.message);
+    return res.status(503).json({ error: 'The replacement offer could not be checked. Please try again.' });
+  }
+});
+
 const startCheckout = async (req, res, credit = null) => {
   let reservedDocument;
   let replacementInvite = '';
@@ -2716,7 +2736,21 @@ const startCheckout = async (req, res, credit = null) => {
         tripPrivileges.set(person.id, [...data.entitlements, ...volunteerPrivileges(data, volunteerTiers, now)]);
       }
     }
-    const volunteerLines = applyVolunteerBenefits(lines, storedPeople, memberData, volunteerTiers, now);
+    let volunteerLines = applyVolunteerBenefits(lines, storedPeople, memberData, volunteerTiers, now);
+    let replacementTerms = null;
+    const replacementLineId = !credit && typeof req.body.replacementLineId === 'string' ? req.body.replacementLineId : '';
+    if (!credit && req.body.replacementToken) {
+      const { invite } = await replacementOffer(adminDb, { token: req.body.replacementToken, email });
+      if (replacementLineId && storedPeople.filter((person) => person.lineIds.includes(replacementLineId)).length !== 1) {
+        return res.status(409).json({ error: 'Choose one person for the subscription in your replacement invitation.' });
+      }
+      if (invite.volunteerHours) {
+        replacementTerms = { productId: invite.productIds[0], hours: invite.volunteerHours, year: invite.volunteerYear };
+        const priced = applyReplacementVolunteerPrice(volunteerLines, storedPeople, volunteerTiers, replacementTerms, replacementLineId, now);
+        if (priced.error) return res.status(409).json({ error: priced.error });
+        volunteerLines = priced.lines;
+      }
+    }
     const pricing = calculateCart(applyTripDiscounts(volunteerLines, storedPeople, tripPrivileges, now, tripRules), billingMode === 'annual', promo, now, { recurring: !credit });
     if (promo && pricing.promoDiscountValue <= 0) return res.status(400).json({ error: 'This code does not apply to the items in your basket.' });
     const siteUrl = checkoutSiteOrigin(req);
@@ -2735,6 +2769,10 @@ const startCheckout = async (req, res, credit = null) => {
       monthly: Boolean(item.monthlyBilling && item.monthlyAmount > 0),
       ...(item.interval === 'year' && item.yearlyAmount > 0 ? { yearly: true } : {}),
       ...(item.volunteerBenefit ? { volunteerBenefit: true } : {}),
+      ...(item.replacementVolunteerBenefit ? { replacementVolunteerBenefit: true } : {}),
+      ...(replacementTerms && replacementTerms.year === clubYearOf(now) && item.clubYearPart !== 'next' && item.lineId === replacementLineId ? {
+        replacementVolunteerHours: replacementTerms.hours, replacementVolunteerYear: replacementTerms.year
+      } : {}),
       ...(item.clubYear ? { clubYear: item.clubYear, clubYearPart: item.clubYearPart, label: item.label } : {}),
       ...(item.membershipAutoRenew ? { membershipAutoRenew: true, autoRenewClubYear: item.autoRenewClubYear } : {}),
       ...(item.sourceLineId !== item.lineId ? { sourceLineId: item.sourceLineId } : {}),
@@ -2777,12 +2815,14 @@ const startCheckout = async (req, res, credit = null) => {
     let replacementCredit = null;
     if (!credit && req.body.replacementToken) {
       const claimed = await claimReplacement(adminDb, {
-        token: req.body.replacementToken, email, orderRef, items, subscriptionPlan, destination: stripeRequest
+        token: req.body.replacementToken, email, orderRef, items, subscriptionPlan, destination: stripeRequest,
+        expectedVolunteerTerms: replacementTerms, replacementLineId
       });
       replacementInvite = claimed.id;
       if (claimed.plan) {
         // The old subscription's unused payment comes off the first payment; anything left comes off the next payments.
-        const applied = applyReplacementCredit(items, claimed.productIds, claimed.plan, { timestamp: (iso) => Timestamp.fromDate(new Date(iso)) });
+        const applied = applyReplacementCredit(items, claimed.productIds, claimed.plan,
+          { timestamp: (iso) => Timestamp.fromDate(new Date(iso)), lineId: replacementLineId });
         items = applied.items;
         totalPence = items.reduce((sum, item) => sum + item.pricePence, 0);
         ({ debited, groups, subscriptionPlan } = planFor(items));
@@ -2802,7 +2842,7 @@ const startCheckout = async (req, res, credit = null) => {
       noticeAgreement: notices.versions.length ? { versions: notices.versions, agreedAt: Timestamp.now(), ...(credit ? { recordedBy: credit.creditedBy } : {}) } : null, subscriptionPlan,
       membershipRenewalConsent: selected.some(isMembership) ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
       photoConsentAsked: people.length > 0, payment: credit,
-      retryOf: retried && retried.order.status === 'payment_failed' ? retried.reference.id : '', restartOf, replacementInvite, replacementCredit });
+      retryOf: retried && retried.order.status === 'payment_failed' ? retried.reference.id : '', restartOf, replacementInvite, replacementLineId, replacementCredit });
     orderCreated = true;
     if (credit) {
       const fields = await fulfilOrder({ orderRef, sessionId: creditId, amountTotal: totalPence, receiptToken });
@@ -2834,7 +2874,7 @@ const startCheckout = async (req, res, credit = null) => {
     const dateLabel = (timestamp) => timestamp.toDate().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London' });
     const money = (value) => `£${Number(value).toFixed(2)}`;
     const replacementCreditText = (applied) => !applied ? '' : applied.cardOnly
-      ? ' Your previous subscription is paid up beyond this club year, so nothing is taken now.'
+      ? ' Your previous subscription is paid up beyond this club year, so nothing is taken now for its replacement.'
       : ` ${money(toPounds(applied.appliedPence))} of credit from your previous subscription is taken off today's payment${applied.carryForwardPence
         ? `, and ${money(toPounds(applied.carryForwardPence))} more comes off your next payments` : ''}.`;
     const debitText = groups.map((group) => {

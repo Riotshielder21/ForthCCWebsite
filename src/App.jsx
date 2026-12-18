@@ -26,7 +26,7 @@ import { PageContentProvider } from './utils/PageContentContext';
 import { apiUrl, apiFetch } from './utils/api';
 import './index.css';
 import fccCrest from './assets/fcc-crest.png';
-import { applyVolunteerBenefits } from './utils/volunteering';
+import { applyReplacementVolunteerPrice, applyVolunteerBenefits } from './utils/volunteering';
 
 const HomePage = lazy(pageModules.home);
 const MembershipPage = lazy(pageModules.membership);
@@ -157,6 +157,35 @@ export default function App() {
   const [tripDiscounts, setTripDiscounts] = useState(null);
   const [checkoutErrors, setCheckoutErrors] = useState([]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [replacementOfferState, setReplacementOfferState] = useState(null);
+  const [replacementOfferRetry, setReplacementOfferRetry] = useState(0);
+  const [replacementLineChoice, setReplacementLineChoice] = useState('');
+  const replacementEmail = checkoutEmail.trim().toLowerCase();
+  const replacementOffer = replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken
+    ? replacementOfferState.offer : null;
+  const replacementCandidates = replacementOffer?.productId
+    ? cart.filter((line) => line.id === replacementOffer.productId
+      && people.filter((person) => person.lineIds.includes(line.lineId)).length === 1) : [];
+  const replacementLineId = replacementCandidates.some((line) => line.lineId === replacementLineChoice)
+    ? replacementLineChoice : replacementCandidates.length === 1 ? replacementCandidates[0].lineId : '';
+  useEffect(() => {
+    if (!replacementToken || currentPage !== 'checkout' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replacementEmail)) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await apiFetch(apiUrl('/api/subscription-replacement/offer'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: replacementToken, email: replacementEmail })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not check your replacement invitation.');
+        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, offer: result });
+      } catch (error) {
+        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, error: error.message });
+      }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [replacementToken, replacementEmail, currentPage, replacementOfferRetry]);
   // The failed order or stopped subscription this basket pays for again, from an emailed link.
   const [resumeLink, setResumeLink] = useState(initialDraft?.resumeLink || null);
 
@@ -328,6 +357,16 @@ export default function App() {
       setCheckoutErrors([SHOP_NOTICES[shopState]]);
       return;
     }
+    if (replacementToken && !replacementOffer) {
+      setCheckoutErrors([replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken
+        ? replacementOfferState.error || 'Checking your replacement invitation. Please wait.'
+        : 'Checking your replacement invitation. Please wait.']);
+      return;
+    }
+    if (replacementOffer?.productId && !replacementLineId) {
+      setCheckoutErrors(['Choose one person for the subscription in your replacement invitation.']);
+      return;
+    }
     const errors = [
       ...(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checkoutEmail.trim()) ? [] : ['Enter a valid email address to receive your receipt.']),
       ...validateCheckout({ lines: cart, people })
@@ -350,7 +389,7 @@ export default function App() {
           billingMode: annualBilling ? 'annual' : 'monthly',
           membershipAutoRenew,
           ...(resumeLink || {}),
-          ...(replacementToken ? { replacementToken } : {}),
+          ...(replacementToken ? { replacementToken, replacementLineId } : {}),
           noticeVersions,
           wording: checkoutWording()
         })
@@ -426,9 +465,14 @@ export default function App() {
     const year = clubYearOf(new Date());
     const held = new Map(people.filter((person) => person.returning && person.tripHeld?.length && returningVerificationMatches(person, checkoutEmail))
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
-    return calculateCart(applyTripDiscounts(applyVolunteerBenefits(expanded, holders, records, volunteerTiers), holders, held, new Date(), tripDiscounts || []),
+    let pricedLines = applyVolunteerBenefits(expanded, holders, records, volunteerTiers);
+    if (replacementOffer?.hours && replacementLineId) {
+      const offered = applyReplacementVolunteerPrice(pricedLines, holders, volunteerTiers, replacementOffer, replacementLineId);
+      if (offered.lines) pricedLines = offered.lines;
+    }
+    return calculateCart(applyTripDiscounts(pricedLines, holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
+  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew, replacementOffer, replacementLineId]);
 
   const cartGroups = useMemo(() => {
     const groups = new Map();
@@ -485,6 +529,13 @@ export default function App() {
           onReset={handleResetDetails}
           onPay={handlePay}
           makeId={newId}
+          replacementToken={replacementToken}
+          replacementOffer={replacementOffer}
+          replacementOfferError={replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken ? replacementOfferState.error : ''}
+          replacementCandidates={replacementCandidates}
+          replacementLineId={replacementLineId}
+          onReplacementLineChange={setReplacementLineChoice}
+          onReplacementOfferRetry={() => setReplacementOfferRetry((value) => value + 1)}
         />
       ) : (
         <div className="SectionHero">

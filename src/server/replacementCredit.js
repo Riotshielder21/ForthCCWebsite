@@ -1,4 +1,5 @@
 import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
+import { recurringText } from '../utils/pricing.js';
 import { isRecurringLine } from '../utils/subscriptions.js';
 
 const DAY = 86400;
@@ -67,12 +68,15 @@ export function replacementCredit(subscription, invoice, now = Math.floor(Date.n
  * balance, added once the old subscription is stopped). A card-only yearly replacement takes nothing now and starts on
  * `firstChargeAt`, made with `timestamp`.
  */
-export function applyReplacementCredit(items, productIds, plan, { timestamp = (iso) => new Date(iso) } = {}) {
-  const matches = (item) => productIds.includes(item.id) && isRecurringLine(item) && !item.revokedAt;
+export function applyReplacementCredit(items, productIds, plan, { timestamp = (iso) => new Date(iso), lineId = '' } = {}) {
+  const matches = (item) => productIds.includes(item.id) && (!lineId || item.lineId === lineId) && isRecurringLine(item) && !item.revokedAt;
   if (!plan) return { items, appliedPence: 0, carryForwardPence: 0 };
   if (plan.cardOnly) {
     const firstDebitAt = timestamp(plan.firstChargeAt);
-    return { items: items.map((item) => matches(item) ? { ...item, pricePence: 0, firstDebitAt, replacementCardOnly: true } : item),
+    return { items: items.map((item) => matches(item) ? { ...item, pricePence: 0, firstDebitAt, replacementCardOnly: true,
+      ...(Number.isSafeInteger(item.yearlyPence) ? { label: `Card saved now, then ${recurringText({
+        amount: item.yearlyPence / 100, interval: 'year', firstCharge: new Date(plan.firstChargeAt)
+      })} until you cancel` } : {}) } : item),
       appliedPence: items.filter(matches).reduce((sum, item) => sum + item.pricePence, 0), carryForwardPence: 0 };
   }
   let left = plan.creditPence;

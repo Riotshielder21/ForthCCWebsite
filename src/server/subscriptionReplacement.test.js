@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { emailBlockId } from './emailSuppression.js';
 import { applyReplacementCredit, replacementCredit } from './replacementCredit.js';
-import { claimReplacement, completeReplacement, replacementItems, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
+import { claimReplacement, completeReplacement, replacementItems, replacementOffer, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
+import { subscriptionReplacementEmail } from '../utils/subscriptionReplacementEmail.js';
 
 function fixture() {
   const email = 'subscriber@example.test';
@@ -373,6 +374,61 @@ test('a yearly invitation needs the replacement paid yearly, and a monthly one m
   assert.equal(replacementItems({ productIds: ['gold'] }, order({ monthly: true })), true, 'older invitations are monthly');
   assert.equal(replacementItems({ productIds: ['gold'], interval: 'year' }, order({ monthly: true })), false);
   assert.equal(replacementItems({ productIds: ['gold'], interval: 'year' }, order({ yearly: true })), true);
+});
+
+test('a chosen household line alone receives replacement credit and is verified for cancellation', async () => {
+  const { params, calls } = fixture();
+  const second = { ...params.order.items[0], lineId: 'other', stripeSubscriptionItemId: 'si_other', pricePence: 1500 };
+  params.order.items[0].pricePence = 1000;
+  params.order.items.push(second);
+  params.order.subscriptionPlan.groups[0].lineIds.push('other');
+  params.order.replacementLineId = 'line';
+  const credit = applyReplacementCredit(params.order.items, ['product'], { creditPence: 1200 }, { lineId: 'line' });
+  assert.deepEqual(credit.items.map(item => item.pricePence), [0, 1500]);
+  assert.equal(credit.carryForwardPence, 200);
+  const yearly = [{ id: 'product', lineId: 'line', yearly: true, yearlyPence: 28800, pricePence: 4000 },
+    { id: 'product', lineId: 'other', yearly: true, yearlyPence: 28800, pricePence: 4000 }];
+  const delayed = applyReplacementCredit(yearly, ['product'], { cardOnly: true, firstChargeAt: '2028-03-01T00:00:00.000Z' }, { lineId: 'line' });
+  assert.equal(delayed.items[1].pricePence, 4000);
+  assert.match(delayed.items[0].label, /£288\.00 a year from 1 Mar 2028/);
+  await stopReplacedSubscription(params);
+  assert.equal(calls.filter(call => call.method === 'DELETE').length, 1);
+  params.order.replacementLineId = 'not-a-line';
+  await assert.rejects(stopReplacedSubscription(params), /not been verified/);
+});
+
+test('volunteer invitation explains its expiry and signup without claiming registration', () => {
+  const mail = subscriptionReplacementEmail({ names: ['Gold'], link: 'https://club.example.test/membership#replace=test',
+    volunteerHours: 40, volunteerYear: 2026, volunteeringUrl: 'https://club.example.test/volunteering' });
+  for (const text of [mail.body, mail.html]) {
+    assert.match(text, /40-hour volunteer rate/);
+    assert.match(text, /1 March 2027/);
+    assert.match(text, /does not sign anyone up/);
+    assert.match(text, /https:\/\/club\.example\.test\/volunteering/);
+  }
+});
+
+test('a migration offer requires the original email, valid unexpired token and supported volunteer terms', async t => {
+  const previous = process.env.STRIPE_REPLACEMENT_ENABLED;
+  process.env.STRIPE_REPLACEMENT_ENABLED = 'true';
+  t.after(() => { if (previous === undefined) delete process.env.STRIPE_REPLACEMENT_ENABLED; else process.env.STRIPE_REPLACEMENT_ENABLED = previous; });
+  const token = `${'a'.repeat(64)}.${'b'.repeat(64)}`;
+  const email = 'subscriber@example.test';
+  const invite = { sourceId: 'sub_old', emailHash: emailBlockId(email), tokenHash: replacementTokenHash(token),
+    expiresAt: { toMillis: () => Date.now() + 60000 }, productIds: ['gold-sub'], volunteerHours: 40, volunteerYear: 2026 };
+  const db = { collection: () => ({ doc: () => ({ get: async () => ({ data: () => invite }) }) }),
+    getAll: async (...refs) => refs.map(() => ({ exists: false, data: () => undefined })) };
+  assert.equal((await replacementOffer(db, { token, email })).invite.volunteerHours, 40);
+  await assert.rejects(claimReplacement(db, { token, email, expectedVolunteerTerms: null }), /offer changed/);
+  await assert.rejects(claimReplacement(db, { token, email,
+    expectedVolunteerTerms: { productId: 'gold-sub', hours: 20, year: 2026 } }), /offer changed/);
+  await assert.rejects(replacementOffer(db, { token, email: 'other@example.test' }), /billing email/);
+  await assert.rejects(replacementOffer(db, { token: `${'a'.repeat(64)}.${'c'.repeat(64)}`, email }), /billing email/);
+  invite.volunteerHours = 60;
+  await assert.rejects(replacementOffer(db, { token, email }), /staff review/);
+  invite.volunteerHours = 40;
+  invite.expiresAt = { toMillis: () => Date.now() - 1 };
+  await assert.rejects(replacementOffer(db, { token, email }), /billing email/);
 });
 
 test('credit left after the first payment is added once to the new subscription\'s customer, after the old one stops', async t => {

@@ -110,7 +110,8 @@ Subscription receipts are sent once per Stripe invoice even though Stripe can de
 
 ### Website replacement subscriptions (sandbox)
 
-**Status:** preview email, and monthly and yearly sandbox checkout with the replacement credit. The full sandbox rehearsal is still to be run.
+**Status:** preview email, and monthly and yearly sandbox checkout with the replacement credit and invitation-only
+volunteer rates. The full sandbox rehearsal is still to be run.
 There is no live cutover command: the website rejects live Stripe checkout keys, and the cancellation
 Source key must also be a test key. The local preview below can read live product labels with a restricted
 key, but cannot change a live subscription. Do not email the live Bookwhen cohort or cancel their subscriptions yet.
@@ -253,11 +254,14 @@ and `STRIPE_SOURCE_ACCOUNT_ID` in a private environment, then run
 product and price groups, not customer or subscription IDs. It does not send emails or change subscriptions.
 Review the price names and quantities manually; this inventory does not approve any mapping.
 The reviewed Source prices are in [subscription-replacement-map.json](scripts/subscription-replacement-map.json).
-The volunteer variants record their 20- or 40-hour tier but must not be sent until migration-only volunteer
-pricing is implemented. The payer may choose one person in their household for the single discounted
-subscription; additional subscriptions use their normal prices. The invitation-only rate ends at the next
-1 March and does not itself record the person as a volunteer. This is the intended behaviour, not yet
-implemented. Unknown prices remain for manual review.
+The volunteer variants record their 20- or 40-hour tier. A sandbox invitation offers the corresponding
+website tier rate to one person chosen by the payer; other subscriptions do not receive that offer.
+It lasts only until the 1 March following the invitation, and does not record anyone as a volunteer.
+The invitation and checkout link to volunteering signup. The renewal job sends the payer a reminder in
+each February round if the holder has not signed up for the next club year. If a reminder's delivery is
+uncertain, its subscription record is marked `replacementVolunteerReminders` as `needs-review`; inspect
+the mailbox before taking further action, because the message may have been sent. Unknown source prices
+remain for manual review. Live invitations are not enabled.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
 use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%

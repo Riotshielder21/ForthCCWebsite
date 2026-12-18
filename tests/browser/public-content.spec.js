@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test';
 import { PRODUCTS } from '../fixtures/products.js';
 import { DEFAULT_CONSENT_WORDING } from '../../src/utils/consentWordingStore.js';
 import { DEFAULT_TIMETABLE, publicTimetable } from '../../src/utils/timetable.js';
+import { DEFAULT_VOLUNTEER_BENEFITS } from '../../src/utils/volunteering.js';
+import { blankPerson } from '../../src/utils/checkout.js';
+import { checkoutWording } from '../../src/utils/consents.js';
 
 const publishedWording = Object.fromEntries(Object.entries(DEFAULT_CONSENT_WORDING).map(([key, statement]) => [
   key,
@@ -13,6 +16,7 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url());
     return url.origin === 'http://127.0.0.1:4175' ? route.fallback() : route.abort();
   });
+
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     const responses = {
@@ -26,6 +30,49 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ json: responses[path] || { tiers: [], rules: [] } });
   });
   await page.route('**/content/pages/*.json', (route) => route.fulfill({ json: {} }));
+});
+
+test('a migration volunteer rate follows one chosen household subscription on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-12-18T12:00:00Z'));
+  const token = `${'a'.repeat(64)}.${'b'.repeat(64)}`;
+  const person = (id, firstName, lineId) => ({ ...blankPerson(id), firstName, lastName: 'Example', dob: '1990-01-01',
+    phone: '07911 123456', email: 'payer@example.test', address: '1 Test Street', postcode: 'EH1 1AA', swimming: 'confident',
+    emergencyContact: { name: 'Taylor Example', relationship: 'Friend', phone: '07911 123457' },
+    disclaimerAccepted: true, lineIds: [lineId] });
+  const draft = { savedAt: new Date('2026-12-18T12:00:00Z').getTime(), email: 'payer@example.test', isAnnual: false,
+    cart: [{ id: 'gold-sub', lineId: 'gold-one' }, { id: 'gold-sub', lineId: 'gold-two' }],
+    people: [person('p1', 'Alex', 'gold-one'), person('p2', 'Morgan', 'gold-two')], wording: checkoutWording() };
+  await page.addInitScript(({ token, draft }) => {
+    window.sessionStorage.setItem('fcc-subscription-replacement', token);
+    window.sessionStorage.setItem('fcc-subscription-replacement-billing', 'monthly');
+    window.sessionStorage.setItem('fcc-checkout-draft', JSON.stringify(draft));
+  }, { token, draft });
+  await page.route('**/api/volunteer-benefits', (route) => route.fulfill({ json: { tiers: DEFAULT_VOLUNTEER_BENEFITS } }));
+  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill({
+    json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026 }
+  }));
+  await page.goto('/checkout');
+  await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  for (const name of ['Alex', 'Morgan']) {
+    await expect(page.getByLabel('First name')).toHaveValue(name);
+    await page.locator('.PolicyTick input[type="checkbox"]').first().check();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Who are the add-ons for?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  const select = page.getByLabel('Apply the replacement to');
+  await expect(select).toBeVisible();
+  await expect(page.getByText(/does not sign them up as a volunteer/)).toBeVisible();
+  await select.selectOption('gold-two');
+  const rows = page.locator('.ReviewItem');
+  await expect(rows.nth(0)).toContainText('£30.00 a month');
+  await expect(rows.nth(1)).toContainText('£10.00 a month');
+  await select.selectOption('gold-one');
+  await expect(rows.nth(0)).toContainText('£10.00 a month');
+  await expect(rows.nth(1)).toContainText('£30.00 a month');
+  expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
 
 test('returning to a page loads published edits without a full reload', async ({ page }) => {

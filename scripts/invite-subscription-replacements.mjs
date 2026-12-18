@@ -9,6 +9,7 @@ import { replacementCredit } from '../src/server/replacementCredit.js';
 import { replacementInvites, replacementSource, replacementSourceTerms, replacementTokenHash } from '../src/server/subscriptionReplacement.js';
 import { buildRawEmail } from '../src/utils/mail.js';
 import { subscriptionReplacementEmail } from '../src/utils/subscriptionReplacementEmail.js';
+import { clubYearOf } from '../src/utils/clubYear.js';
 
 const fail = message => { throw new Error(message); };
 const normalize = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -156,7 +157,8 @@ async function main() {
     Object.entries(mapping).some(([id, target]) => !/^price_[A-Za-z0-9]+$/.test(id) ||
       typeof target?.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(target.id) ||
       typeof target.name !== 'string' || !target.name.trim() || /[\r\n]/.test(target.name) ||
-      (target.volunteerHours !== undefined && ![20, 40].includes(target.volunteerHours)))) fail('Invalid legacy-price to website-product mapping.');
+      (target.volunteerHours !== undefined && (![20, 40].includes(target.volunteerHours) ||
+        !['blue-sub', 'gold-sub'].includes(target.id))))) fail('Invalid legacy-price to website-product mapping.');
   const sending = mode === '--send-test';
   const report = { dryRun: !sending, checked: 0, mapped: 0, needsReview: 0, notTestInbox: 0, suppressed: 0, alreadySent: 0, sent: 0 };
   const credit = { monthly: 0, yearly: 0, cardOnly: 0, needsReview: 0, estimatedPence: 0 };
@@ -195,16 +197,16 @@ async function main() {
       if (!sending) continue;
       if (email !== sendSettings.testInbox) { report.notTestInbox++; continue; }
       const targets = [...new Map(prices.map(id => [mapping[id].id, mapping[id]])).values()];
-      if (targets.some(target => target.volunteerHours)) {
-        fail('Migration-only volunteer pricing is not implemented. Do not send this invitation.');
-      }
       if (await normalEmailBlocked(db, email, { subscriptionId: original.id })) { report.suppressed++; continue; }
       const id = replacementTokenHash(`${sourceAccount}:${original.id}`);
       const token = `${id}.${createHmac('sha256', sendSettings.tokenSecret).update(`${id}:${destinationAccount}`).digest('hex')}`;
       const ref = db.collection(replacementInvites).doc(id);
       const productIds = targets.map(target => target.id).sort();
+      const volunteerHours = targets[0].volunteerHours;
+      const volunteerYear = volunteerHours ? clubYearOf(new Date()) : null;
       const invite = { sourceId: original.id, sourceAccount, destinationAccount, sourceTerms, interval: plan.interval,
-        productIds, emailHash: emailBlockId(email), tokenHash: replacementTokenHash(token) };
+        productIds, emailHash: emailBlockId(email), tokenHash: replacementTokenHash(token),
+        ...(volunteerHours ? { volunteerHours, volunteerYear } : {}) };
       const send = await db.runTransaction(async tx => {
         const prior = (await tx.get(ref)).data();
         if (prior?.sent || prior?.orderRef || prior?.stopped) return false;
@@ -220,7 +222,7 @@ async function main() {
       const creditText = plan.cardOnly ? 'Your current subscription is paid up for most of a year, so nothing is taken at checkout: the first yearly payment is on 1 March after it ends.'
         : plan.creditPence > 0 ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.` : '';
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
-        yearly: plan.interval === 'year', creditText }) });
+        yearly: plan.interval === 'year', creditText, volunteerHours, volunteerYear, volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
       await ref.update({ sent: true });
       report.sent++;
     }
