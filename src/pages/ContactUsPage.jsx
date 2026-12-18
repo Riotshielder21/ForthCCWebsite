@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Mail, MapPin, ExternalLink, Facebook, Instagram } from 'lucide-react';
+import contactMapPreview from '../assets/contact-map-preview.jpg';
 import { usePageContent } from '../utils/PageContentContext';
 import { emailHref } from '../utils/contentLinks';
 import EditablePage from '../components/EditablePage';
@@ -16,9 +17,12 @@ function ContactMap({ address }) {
         ? <iframe title={`Map of ${place}`} src={`https://www.google.com/maps?q=${encodeURIComponent(place)}&output=embed`}
           loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />
         : <div className="ContactMapPlaceholder">
-          <MapPin className="IconLg IconAccent" aria-hidden="true" />
-          <p>The map is provided by Google Maps, which may set cookies when it loads.</p>
-          <button type="button" className="PrimaryActionButtonCompact" onClick={() => setShowMap(true)}>Show map</button>
+          <img className="ContactMapPreview" src={contactMapPreview}
+            alt="Map showing Harrison Park, Harrison Rd, Polwarth Terrace and Ashley Terrace, with Forth Canoe Club marked." />
+          <div className="ContactMapConsent">
+            <p>The interactive map loads from Google, which may set cookies.</p>
+            <button type="button" className="PrimaryActionButtonCompact" onClick={() => setShowMap(true)}>Show interactive map</button>
+          </div>
         </div>}
     </div>
   );
