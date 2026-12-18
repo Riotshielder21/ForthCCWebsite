@@ -93,7 +93,7 @@ export default function ContactForms() {
     const controller = new AbortController();
     apiFetch(apiUrl('/api/forms'), { signal: controller.signal })
       .then((response) => readApiResponse(response, 'Could not load additional contact forms.'))
-      .then((result) => setForms(result.forms))
+      .then((result) => setForms(Array.isArray(result?.forms) ? result.forms : []))
       .catch((loadError) => {
         if (loadError.name !== 'AbortError') setError(loadError instanceof Error ? loadError.message : 'Could not load additional contact forms.');
       });

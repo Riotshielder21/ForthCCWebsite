@@ -73,6 +73,27 @@ test('both published home booking links fit above the fold at 390 × 844', async
   await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
 });
 
+test('contact page links every published email and loads Google Maps only on request', async ({ page }) => {
+  const mapRequests = [];
+  await page.route('https://www.google.com/maps**', (route) => {
+    mapRequests.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<p>Map</p>' });
+  });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/contact-us');
+  for (const address of ['secretary', 'commodore', 'safeguarding', 'treasurer', 'safety', 'jack.watt', 'comp.rep', 'supported.paddling']) {
+    await expect(page.locator(`main a[href="mailto:${address}@forthcanoeclub.co.uk"]`).first()).toBeVisible();
+  }
+  await expect(page.getByRole('link', { name: 'Facebook' })).toHaveAttribute('href', 'https://www.facebook.com/forth.canoeclub');
+  await expect(page.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://www.instagram.com/forthcanoeclub');
+
+  await expect(page.locator('main iframe')).toHaveCount(0);
+  expect(mapRequests).toEqual([]);
+  await page.getByRole('button', { name: 'Show map' }).click();
+  await expect(page.locator('main iframe')).toHaveAttribute('src', /^https:\/\/www\.google\.com\/maps\?q=Forth%20Canoe%20Club.*&output=embed$/);
+  await expect.poll(() => mapRequests.length).toBe(1);
+});
+
 test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.unroute('**/content/pages/*.json');

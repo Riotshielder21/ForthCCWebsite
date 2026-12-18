@@ -257,7 +257,7 @@ export const PAGE_CONTENT = {
       addressTitle: field('Address tile heading', 'Find Us'),
       address: field('Mailing address (one line per row)', 'Forth Canoe Club\nHarrison Park\nPolwarth\nEdinburgh EH11 1ED', true),
       mapAction: field('Map link text', 'View on maps'),
-      mapUrl: field('Map URL', 'https://maps.app.goo.gl/sXk7kWQrv8EbgwY37'),
+      mapUrl: field('Map URL', 'https://www.google.com/maps/search/?api=1&query=Forth+Canoe+Club%2C+Harrison+Park%2C+Polwarth%2C+Edinburgh'),
       emailEyebrow: field('Email tile label', 'General Enquiries'),
       emailTitle: field('Email tile heading', 'Get in Touch'),
       emailAddress: field('Enquiry email', 'secretary@forthcanoeclub.co.uk'),

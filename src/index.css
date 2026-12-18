@@ -694,6 +694,49 @@
   }
 
   .PageActions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .ContactAddressLayout { display: grid; gap: 1.5rem; align-items: start; }
+  .ContactMap {
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border: 1px solid var(--fcc-color-border);
+    border-radius: 0.75rem;
+    background: var(--fcc-color-surface-subtle);
+  }
+  .ContactMap iframe { display: block; width: 100%; height: 100%; border: 0; }
+  @media (min-width: 768px) {
+    .ContactAddressLayout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+    .ContactMap { aspect-ratio: 16 / 10; }
+  }
+  .ContactMapPlaceholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    height: 100%;
+    padding: 1.5rem;
+    color: var(--fcc-color-copy);
+    font-size: 0.875rem;
+    text-align: center;
+  }
+  .SocialLinks { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .SocialLinks a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.125rem;
+    border: 1px solid #94a3b8;
+    border-radius: 9999px;
+    background: var(--fcc-color-surface);
+    color: var(--fcc-color-ink);
+    font-size: 0.875rem;
+    font-weight: 800;
+  }
+  .SocialLinks a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
+  .SocialLinks a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
   .HomeBookingActions {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
