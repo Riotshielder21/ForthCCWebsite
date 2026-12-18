@@ -1,5 +1,6 @@
 import { DISCOUNTS } from '../constants/products.js';
 import { clubYearOf, clubYearDates, clubYearKind, clubYearLabel, firstRecurringCharge, fullMonthsAfterCurrent, joiningShare, thresholdShare } from './clubYear.js';
+import { groupBundleLines } from './bundles.js';
 
 // Prorated items drop to 60% from 1 October, when five months of the club year (Oct–Feb) remain.
 export const PRORATED_MONTHS = 5;
@@ -87,7 +88,8 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
   const items = cart.map((item) => {
     const { pricingMode } = item;
     const subscription = pricingMode === 'subscription';
-    const monthlyBilling = subscription && recurring && !isAnnual && item.allowMonthly;
+    const annual = item.bundle ? item.bundle.term === 'annual' : isAnnual;
+    const monthlyBilling = subscription && recurring && !annual && item.allowMonthly;
     const kind = clubYearKind(item);
     const nextYear = Boolean(kind) && item.clubYearPart === 'next';
     const clubYear = kind ? currentYear + (nextYear ? 1 : 0) : null;
@@ -171,6 +173,20 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
       ...(!autoRenewMembership && renewalAmount !== undefined ? { renewalAmount, renewsAt } : {}),
       ...(monthlyBilling ? { monthlyAmount: monthlyRate } : {}), ...(interval === 'year' ? { yearlyAmount: yearlyRate } : {}) };
   });
+  // Allocate the first-payment discount in pennies so refunds still have the amount actually paid per item.
+  for (const { bundle, items: parts } of groupBundleLines(items.filter((item) => item.bundle))) {
+    if (!bundle) continue;
+    let remaining = parts.reduce((sum, item) => sum + Math.round(item.displayPrice * 100), 0);
+    let discount = Math.min(remaining, Math.round(parts[0].bundleDiscount * 100));
+    for (const part of parts) {
+      const price = Math.round(part.displayPrice * 100);
+      const saving = remaining > 0 ? Math.round(discount * price / remaining) : 0;
+      part.bundleSaving = saving / 100;
+      part.displayPrice = (price - saving) / 100;
+      discount -= saving;
+      remaining -= price;
+    }
+  }
   let credit = promo?.type === 'credit' ? promo.discountValue : 0;
   for (const item of items) {
     if (!item.promoEligible || credit <= 0) continue;
@@ -190,6 +206,7 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
     byStart.set(key, entry);
   }
   const recurringSchedule = [...byStart.values()].sort((a, b) => a.firstCharge - b.firstCharge || (a.interval === 'month' ? -1 : 1));
-  return { items, subtotal: sum('subtotalPrice'), annualSaving: sum('annualSaving'), promoDiscountValue: sum('promoSaving'), tripDiscountValue: sum('tripSaving'), total, year1Total: total,
+  const bundleDiscountValue = money(items.reduce((sum, item) => sum + (item.bundleSaving || 0), 0));
+  return { items, subtotal: sum('subtotalPrice'), annualSaving: sum('annualSaving'), promoDiscountValue: sum('promoSaving'), tripDiscountValue: sum('tripSaving'), bundleDiscountValue, total, year1Total: total,
     recurringMonthlyTotal: sum('recurringMonthlyCost'), recurringYearlyTotal: sum('recurringYearlyCost'), recurringSchedule };
 };

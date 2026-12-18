@@ -13,6 +13,7 @@ import { validateEventSchedule, eventScheduleLabel, normaliseProduct, nextYearPr
 import { clubYearKind, clubYearLabel, clubYearOf } from '../utils/clubYear';
 import { cleanStockFields } from '../utils/inventory';
 import { cleanEventDetails } from '../utils/eventRoster';
+import { bundleProducts, canBundle, isBundle } from '../utils/bundles';
 
 const EMPTY_PRODUCT = {
   id: '',
@@ -25,6 +26,8 @@ const EMPTY_PRODUCT = {
   pricingMode: 'fixed',
   allowMonthly: false,
   hasAnnualDiscount: false,
+  bundleTerm: 'annual',
+  bundleItems: [],
   thresholdProration: true,
   imageUrl: '',
   imageSources: [],
@@ -124,6 +127,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
     const next = { ...current, [field]: value };
     if (field === 'category' && value === 'SUBSCRIPTIONS' && current.category !== 'SUBSCRIPTIONS') next.allowMonthly = true;
     if (field === 'category' && value === 'SERVICES' && current.category !== 'SERVICES') next.pricingMode = 'fixed';
+    if (field === 'category' && value === 'BUNDLES' && !next.bundleTerm) next.bundleTerm = 'annual';
     if (field === 'pricingMode' && value === 'subscription' && current.pricingMode !== 'subscription') next.allowMonthly = true;
     const terms = normaliseProduct(next);
     // normaliseProduct drops the schedule from non-events; the form keeps it so switching to Events still has one.
@@ -240,6 +244,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
       if (product.category === 'MERCHANDISE') {
         Object.assign(product, cleanStockFields(product));
       }
+      if (isBundle(product)) bundleProducts(product, products);
       if (product.category === 'EVENTS') {
         product.eventSchedule = validateEventSchedule(product.eventSchedule);
         Object.assign(product, cleanEventDetails(product));
@@ -375,10 +380,36 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                 : `This product cannot be deleted or copied: holding it gives £${tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off single-day trips. You can stop selling it without changing the discount.`}
             </p>}
             {EDITABLE_FIELDS.map((field) => (
-              <label className="FormLabel" key={field}>{field === 'basePrice' ? (draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price') : field}
+              <label className="FormLabel" key={field}>{field === 'basePrice' ? (isBundle(draft) ? 'Bundle discount (£)' : draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price') : field}
                 {field === 'description' ? <textarea className="FormInput" rows="4" value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)} required /> : field === 'category' ? <select className="FormInput" value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)}>{CATEGORIES.filter((category) => category !== 'ALL').map((option) => <option key={option} value={option}>{option}</option>)}</select> : <input className="FormInput" type={field === 'basePrice' ? 'number' : 'text'} min={field === 'basePrice' ? '0' : undefined} step={field === 'basePrice' ? '0.01' : undefined} value={draft[field]} onChange={(event) => updateDraft(field, event.target.value)} required />}
               </label>
             ))}
+            {isBundle(draft) && <fieldset className="AdminEventSchedule">
+              <legend className="tile_heading_bold_1">Bundle contents</legend>
+              <label className="FormLabel">Bundle billing
+                <select className="FormInput" value={draft.bundleTerm || 'annual'} onChange={(event) => updateDraft('bundleTerm', event.target.value)}>
+                  <option value="annual">Annual</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+              <p className="text_container text_container_note">Choose at least two shop items. The discount comes off the first checkout only. Subscriptions renew at this billing interval; one-off items and annual membership keep their normal terms.</p>
+              {draft.bundleTerm === 'monthly' && <p className="text_container text_container_note">Choose at least one monthly subscription. Memberships and annual-only subscriptions cannot be in a monthly bundle.</p>}
+              {products.filter((item) => item.id !== draft.id && ((draft.bundleItems || []).includes(item.id)
+                || (item.active !== false && canBundle(item, draft.bundleTerm)))).map((item) => (
+                <label key={item.id} className="CheckoutCheck">
+                  <input type="checkbox" checked={(draft.bundleItems || []).includes(item.id)}
+                    onChange={(event) => updateDraft('bundleItems', event.target.checked
+                      ? [...(draft.bundleItems || []), item.id] : (draft.bundleItems || []).filter((id) => id !== item.id))} />
+                  <span>{item.name}{item.active === false ? ' (off sale)' : !canBundle(item, draft.bundleTerm) ? ' (incompatible with bundle terms)' : ''}</span>
+                </label>
+              ))}
+              {(draft.bundleItems || []).filter((id) => !products.some((item) => item.id === id)).map((id) => (
+                <label key={id} className="CheckoutCheck">
+                  <input type="checkbox" checked onChange={() => updateDraft('bundleItems', draft.bundleItems.filter((item) => item !== id))} />
+                  <span>Unavailable product ({id})</span>
+                </label>
+              ))}
+            </fieldset>}
             {clubYearKind(draft) && <label className="FormLabel">{`${draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price'} for club year ${clubYearLabel(clubYearOf() + 1)}`}
               <input className="FormInput" type="number" min="0" step="0.01" placeholder="Same as now" value={draft.nextYearPriceInput}
                 onChange={(event) => updateDraft('nextYearPriceInput', event.target.value)} />

@@ -10,6 +10,7 @@ import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'fireba
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assignLines } from '../src/utils/checkout.js';
+import { basketItem, bundleLines } from '../src/utils/bundles.js';
 import { DEFAULT_TRIP_DISCOUNTS, applyTripDiscounts } from '../src/utils/tripDiscount.js';
 import { calculateCart } from '../src/utils/pricing.js';
 import { eventAttendeeRows, justgoUploadRows, takingsSummary } from '../src/utils/adminReports.js';
@@ -86,7 +87,7 @@ const build = (productIds, fillers) => {
 const currentNoticeVersions = async () => Object.fromEntries((await db.collection('notices').get()).docs
   .filter((document) => document.data().currentVersion > 0).map((document) => [document.id, document.data().currentVersion]));
 const checkout = async (emailAddress, { lines, people }, extra = {}, headers = {}) => call('POST', '/api/checkout-session', { body: {
-  email: emailAddress, items: lines.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })), people, billingMode: 'annual',
+  email: emailAddress, items: lines.map(basketItem), people, billingMode: 'annual',
   membershipAutoRenew: false, noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
 const sendWebhook = async (event) => {
   const payload = JSON.stringify(event);
@@ -342,6 +343,40 @@ await test('adult membership plus boat hire is recorded on the membership, custo
   const customer = await call('GET', `/api/admin/customer?q=${encodeURIComponent(alex)}`, { headers: admin });
   assert.equal(customer.json.memberships.length, 1);
   assert.deepEqual(customer.json.memberships[0].privileges, ['ANNUAL BOAT & KIT HIRE']);
+});
+
+await test('an annual bundle checks out at its own terms and fulfils membership, subscription, merchandise and voucher', async () => {
+  const tee = { id: `E2E-BUNDLE-TEE-${run}`, name: 'Starter tee', category: 'MERCHANDISE', basePrice: 18,
+    variants: [{ size: 'M', stock: 1 }] };
+  const parts = [...['membership-adult', 'blue-sub', 'vouchers'].map((id) => PRODUCTS.find((item) => item.id === id)), tee];
+  const bundle = { id: `E2E-BUNDLE-${run}`, name: 'Club starter bundle', category: 'BUNDLES', bundleTerm: 'annual',
+    bundleItems: parts.map((part) => part.id), basePrice: 12.35 };
+  const lines = [{ ...bundle, lineId: `starter-${run}`, bundleSizes: { [tee.id]: 'M' }, clubYearChoice: 'this' }];
+  const at = clubYearDates(clubYearOf()).start;
+  const when = testNow(at);
+  const address = email('bundle-checkout');
+  const people = assignLines([], bundleLines(bundle, parts, lines[0], at), makeId)
+    .map((person) => ({ ...person, ...adultDetails({ email: address, lastName: 'Bundle' }) }));
+  await Promise.all([tee, bundle].map(({ id, ...fields }) => db.collection('products').doc(id).set(fields)));
+  try {
+    const changed = await checkout(address, { lines: [{ ...lines[0], bundleTerm: 'monthly' }], people }, {}, when);
+    assert.equal(changed.json.code, 'bundle_unavailable');
+    const orderRef = await buy(address, { lines, people }, { billingMode: 'monthly' }, when);
+    const order = (await db.collection('orders').doc(orderRef).get()).data();
+    assert.equal(order.status, 'paid');
+    assert.deepEqual(order.items.map((item) => item.id), bundle.bundleItems);
+    assert.ok(order.items.every((item) => item.bundle.lineId === lines[0].lineId));
+    assert.equal(order.items.reduce((sum, item) => sum + item.bundleDiscountPence, 0), 1235);
+    assert.equal(order.items.reduce((sum, item) => sum + item.pricePence, 0), order.totalPence);
+    assert.equal(order.subscriptionPlan.groups[0].interval, 'year');
+    const [member] = await membershipsFor(address);
+    assert.ok((await entitlementsOf(member.id)).some((item) => item.productId === 'blue-sub'));
+    assert.equal((await call('GET', '/api/availability')).json.availability[tee.id].remaining.M, 0);
+    const vouchers = await db.collection('discountCodes').where('orderRef', '==', orderRef).get();
+    assert.equal(vouchers.size, 1);
+  } finally {
+    await Promise.all([tee, bundle].map(({ id }) => db.collection('products').doc(id).delete()));
+  }
 });
 
 await test('an email only reveals that a record exists, names need the matching date of birth', async () => {

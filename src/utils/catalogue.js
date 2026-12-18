@@ -5,7 +5,7 @@ import { clubYearOf } from './clubYear.js';
  * subscription is a monthly price paid on the 1st, or twelve months paid every 1 March, until cancelled.
  */
 export const PRICING_MODES = ['fixed', 'prorated', 'subscription'];
-const CATEGORY_TYPES = { VOUCHERS: 'voucher', EVENTS: 'event-ticket', SUBSCRIPTIONS: 'subscription', MERCHANDISE: 'merchandise' };
+const CATEGORY_TYPES = { VOUCHERS: 'voucher', EVENTS: 'event-ticket', SUBSCRIPTIONS: 'subscription', MERCHANDISE: 'merchandise', BUNDLES: 'bundle' };
 
 /**
  * The type follows the category; only services choose a pricing mode, and only subscription pricing can be paid
