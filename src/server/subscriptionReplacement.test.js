@@ -299,6 +299,32 @@ test('monthly credit is the whole unused days of the last payment', () => {
   assert.equal(replacementCredit(subscription, invoice, start), null);
 });
 
+test('credits only the subscription on an independently allocated invoice, refusing ambiguous adjustments', () => {
+  const price = { id: 'price_annual', recurring: { interval: 'year', interval_count: 1 } };
+  const subscription = { id: 'sub_annual', items: { data: [{ price, quantity: 1 }] } };
+  const start = Date.parse('2026-03-01T00:00:00Z') / 1000;
+  const end = start + 365 * day;
+  const invoice = paidInvoice(subscription, price, start, end, 15000);
+  invoice.lines.data[0].amount = 12000;
+  invoice.lines.data.unshift({ type: 'invoiceitem', proration: false, amount: 3000, discount_amounts: [] });
+  Object.assign(invoice, { subtotal: 15000, total: 15000, discount: null, discounts: [], total_discount_amounts: [],
+    tax: null, total_tax_amounts: [], starting_balance: 0, ending_balance: 0, pre_payment_credit_notes_amount: 0, post_payment_credit_notes_amount: 0 });
+  const credit = replacementCredit(subscription, invoice, end - 146 * day);
+  assert.equal(credit.creditPence, 4800);
+  assert.equal(credit.paidPence, 12000);
+  for (const change of [
+    copy => { copy.total_discount_amounts = [{ amount: 100 }]; },
+    copy => { copy.lines.data[0].amount = 2999; },
+    copy => { copy.lines.data[0].proration = true; },
+    copy => { copy.lines.data.push({ ...copy.lines.data[1] }); },
+    copy => { copy.charge.amount_refunded = 1; }
+  ]) {
+    const copy = structuredClone(invoice);
+    change(copy);
+    assert.equal(replacementCredit(subscription, copy, end - 146 * day), null);
+  }
+});
+
 test('credit comes off the replaced lines\' first payments, and what is left is carried forward', () => {
   const items = [{ id: 'membership', pricePence: 3000 }, { id: 'blue', monthly: true, pricePence: 1000 }, { id: 'gold', monthly: true, pricePence: 1500 }];
   const some = applyReplacementCredit(items, ['blue', 'gold'], { creditPence: 2000 });

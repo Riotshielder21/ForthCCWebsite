@@ -15,7 +15,9 @@ const idOf = value => typeof value === 'string' ? value : value?.id;
 export function replacementCredit(subscription, invoice, now = Math.floor(Date.now() / 1000)) {
   const price = subscription?.items?.data?.[0]?.price;
   const interval = price?.recurring?.interval;
-  const line = invoice?.lines?.data?.[0];
+  const lines = invoice?.lines?.data;
+  const subscriptionLines = Array.isArray(lines) ? lines.filter((entry) => entry?.type === 'subscription') : [];
+  const line = subscriptionLines[0];
   const charge = invoice?.charge;
   const start = line?.period?.start;
   const end = line?.period?.end;
@@ -23,25 +25,40 @@ export function replacementCredit(subscription, invoice, now = Math.floor(Date.n
     !['month', 'year'].includes(interval) || price.recurring.interval_count !== 1 ||
     invoice?.status !== 'paid' || invoice.currency !== 'gbp' || idOf(invoice.subscription) !== subscription.id ||
     !Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid <= 0 || invoice.amount_paid !== invoice.amount_due ||
-    invoice.lines?.has_more || invoice.lines?.data?.length !== 1 || line?.type !== 'subscription' || line.proration !== false || line.quantity !== 1 ||
+    invoice.lines?.has_more || !Array.isArray(lines) || subscriptionLines.length !== 1 || line.proration !== false || line.quantity !== 1 ||
     idOf(line.price) !== price.id || charge?.paid !== true || charge.currency !== 'gbp' || charge.amount !== invoice.amount_paid ||
     charge.amount_refunded !== 0 || charge.disputed !== false ||
     !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || start > now) {
     return null;
   }
+  let paidPence = invoice.amount_paid;
+  if (lines.length > 1) {
+    const safelyAllocated = lines.every((entry) => Number.isSafeInteger(entry.amount) && entry.amount >= 0
+      && !entry.discount_amounts?.length && (entry === line || (entry.type === 'invoiceitem' && entry.proration === false)))
+      && Number.isSafeInteger(line.amount) && line.amount > 0
+      && lines.reduce((sum, entry) => sum + entry.amount, 0) === invoice.amount_paid
+      && invoice.subtotal === invoice.amount_paid && invoice.total === invoice.amount_paid
+      && !invoice.discount && Array.isArray(invoice.discounts) && !invoice.discounts.length
+      && Array.isArray(invoice.total_discount_amounts) && !invoice.total_discount_amounts.length
+      && (invoice.tax ?? 0) === 0 && Array.isArray(invoice.total_tax_amounts) && !invoice.total_tax_amounts.length
+      && (invoice.starting_balance ?? 0) === 0 && (invoice.ending_balance ?? 0) === 0
+      && (invoice.pre_payment_credit_notes_amount ?? 0) === 0 && (invoice.post_payment_credit_notes_amount ?? 0) === 0;
+    if (!safelyAllocated) return null;
+    paidPence = line.amount;
+  }
   const remaining = Math.max(0, end - now);
   const unusedDays = Math.floor(remaining / DAY);
   if (interval === 'month') {
-    return { interval, creditPence: Math.round(invoice.amount_paid * unusedDays / Math.round((end - start) / DAY)), unusedDays,
-      paidPence: invoice.amount_paid, cardOnly: false, firstChargeAt: null };
+    return { interval, creditPence: Math.round(paidPence * unusedDays / Math.round((end - start) / DAY)), unusedDays,
+      paidPence, cardOnly: false, firstChargeAt: null };
   }
   if (remaining > CARD_ONLY_DAYS * DAY) {
-    return { interval, creditPence: 0, unusedDays, paidPence: invoice.amount_paid, cardOnly: true,
+    return { interval, creditPence: 0, unusedDays, paidPence, cardOnly: true,
       firstChargeAt: clubYearDates(clubYearOf(new Date((end - 1) * 1000)) + 1).start.toISOString() };
   }
   const fifths = Math.floor((remaining * 5) / (end - start));
-  return { interval, creditPence: Math.round(invoice.amount_paid * fifths / 5), unusedShare: fifths / 5, unusedDays,
-    paidPence: invoice.amount_paid, cardOnly: false, firstChargeAt: null };
+  return { interval, creditPence: Math.round(paidPence * fifths / 5), unusedShare: fifths / 5, unusedDays,
+    paidPence, cardOnly: false, firstChargeAt: null };
 }
 
 /**
