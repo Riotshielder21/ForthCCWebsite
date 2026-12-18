@@ -7,6 +7,7 @@ import {
 } from '../utils/checkout';
 import { apiUrl, apiFetch } from '../utils/api';
 import { tripDiscountText } from '../utils/tripDiscount';
+import { bundleTermLabel, groupBundleLines } from '../utils/bundles';
 
 const money = (value) => `£${value.toFixed(2)}`;
 import { noticeVersionMap } from '../utils/notices';
@@ -473,26 +474,37 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
             <h1 className="page_heading_bold_1">{text.review}</h1>
             <p className="text_container">Receipt email: <strong>{email}</strong></p>
             <div className="CheckoutSection ReviewItems">
-              {lines.map((line) => {
-                const parts = pricedItems.filter((item) => item.sourceLineId === line.lineId);
-                const trip = parts.reduce((sum, item) => sum + (item.tripSaving || 0), 0);
-                const promo = parts.reduce((sum, item) => sum + (item.promoSaving || 0), 0);
-                const price = parts.reduce((sum, item) => sum + item.displayPrice, 0) + trip + promo;
-                const monthly = parts.reduce((sum, item) => sum + (item.recurringMonthlyCost || 0), 0);
-                const yearly = parts.reduce((sum, item) => sum + (item.recurringYearlyCost || 0), 0);
-                const holders = people.filter((candidate) => candidate.lineIds.includes(line.lineId)).map(personLabel);
-                return (
-                  <div key={line.lineId} className="ReviewItem">
-                    <div className="ReviewRow">
-                      <span className="CartItemTitle">{lineLabel(line)}{line.size ? ` (${line.size})` : ''}</span>
-                      <span className="ReviewPrice">{money(price)}</span>
-                    </div>
-                    {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
-                      yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
-                    {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}
-                    {promo > 0 && <div className="ReviewRow ReviewDiscount"><span>Discount code applied</span><span>-{money(promo)}</span></div>}
-                  </div>
-                );
+              {groupBundleLines(lines).map(({ key, bundle, items: group }) => {
+                const bundleParts = bundle ? pricedItems.filter((item) => item.bundle?.lineId === key) : [];
+                const discount = bundleParts.reduce((sum, item) => sum + (item.bundleSaving || 0), 0);
+                return <React.Fragment key={key}>
+                  {bundle && <div className="ReviewRow">
+                    <strong className="CartItemTitle">{bundle.name} ({bundleTermLabel(bundle.term).toLowerCase()})</strong>
+                    <strong className="ReviewPrice">{money(bundleParts.reduce((sum, item) => sum + item.displayPrice, 0))}</strong>
+                  </div>}
+                  {group.map((line) => {
+                    const parts = pricedItems.filter((item) => item.sourceLineId === line.lineId);
+                    const trip = parts.reduce((sum, item) => sum + (item.tripSaving || 0), 0);
+                    const promo = parts.reduce((sum, item) => sum + (item.promoSaving || 0), 0);
+                    const price = parts.reduce((sum, item) => sum + item.displayPrice, 0) + trip + promo;
+                    const monthly = parts.reduce((sum, item) => sum + (item.recurringMonthlyCost || 0), 0);
+                    const yearly = parts.reduce((sum, item) => sum + (item.recurringYearlyCost || 0), 0);
+                    const holders = people.filter((candidate) => candidate.lineIds.includes(line.lineId)).map(personLabel);
+                    return (
+                      <div key={line.lineId} className="ReviewItem">
+                        <div className="ReviewRow">
+                          <span className="CartItemTitle">{lineLabel(line)}{line.size ? ` (${line.size})` : ''}</span>
+                          <span className="ReviewPrice">{money(price)}</span>
+                        </div>
+                        {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
+                          yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
+                        {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}
+                        {promo > 0 && <div className="ReviewRow ReviewDiscount"><span>Discount code applied</span><span>-{money(promo)}</span></div>}
+                      </div>
+                    );
+                  })}
+                  {discount > 0 && <p className="CartItemMeta">Includes a {money(discount)} bundle discount on the first payment.</p>}
+                </React.Fragment>;
               })}
             </div>
             {lines.some(isMembership) && <div className="CheckoutSection">

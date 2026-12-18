@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseContentLinks, validateContentLinks, replaceContentLink, validateContentButton } from './contentLinks.js';
+import { parseContentLinks, validateContentLinks, replaceContentLink, validateContentButton, splitEmailAddresses, emailHref } from './contentLinks.js';
 import { getPageCopy, validatePageFields } from '../constants/pageContent.js';
 import { validateTileLayout } from './pageTiles.js';
 import { safeTileUrl } from './contentLinks.js';
@@ -92,4 +92,18 @@ test('only the legacy Open Night host-listing button is relabelled', () => {
   assert.equal(getPageCopy('beginners', legacy).openAction, 'See all dates');
   assert.equal(getPageCopy('beginners', { ...legacy, openUrl: 'https://events.humanitix.com/example-open-night' }).openAction, legacy.openAction);
   assert.equal(getPageCopy('beginners', { ...legacy, openAction: 'Browse upcoming nights' }).openAction, 'Browse upcoming nights');
+});
+
+test('plain email addresses become usable links even when padded with invisible characters', () => {
+  const padded = 'Safeguarding\nsafeguarding@\u3164\u3164forthcanoeclub.co.uk\n\nRep comp.rep@forthcanoeclub.co.uk.';
+  assert.deepEqual(splitEmailAddresses(padded), [
+    { text: 'Safeguarding\n' },
+    { text: 'safeguarding@forthcanoeclub.co.uk', email: 'safeguarding@forthcanoeclub.co.uk' },
+    { text: '\n\nRep ' },
+    { text: 'comp.rep@forthcanoeclub.co.uk', email: 'comp.rep@forthcanoeclub.co.uk' },
+    { text: '.' }
+  ]);
+  assert.deepEqual(splitEmailAddresses('No address @ here'), [{ text: 'No address @ here' }]);
+  assert.equal(emailHref(' Email: secretary@forthcanoeclub.co.uk '), 'mailto:secretary@forthcanoeclub.co.uk');
+  assert.equal(emailHref('Ask at the boathouse'), undefined);
 });

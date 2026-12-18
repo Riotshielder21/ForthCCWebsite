@@ -1,5 +1,6 @@
 import { ageOn, sanitizePerson } from './checkout.js';
 import { NEXT_YEAR_LINE_SUFFIX } from './pricing.js';
+import { groupBundleLines } from './bundles.js';
 
 /**
  * Failed payments. Stripe retries a failed monthly debit on its own schedule (Billing → Revenue recovery → Retries) and
@@ -60,17 +61,26 @@ export const retryBasket = (order, currentYear) => {
   for (const item of order.items || []) {
     const lineId = item.sourceLineId || String(item.lineId || '').replace(NEXT_YEAR_LINE_SUFFIX, '');
     if (!lineId) continue;
-    const group = groups.get(lineId) || { id: item.id, lineId, size: item.size || '', years: new Set(), clubYear: false };
+    const group = groups.get(lineId) || { id: item.id, lineId, size: item.size || '', years: new Set(), clubYear: false, ...(item.bundle ? { bundle: item.bundle } : {}) };
     if (item.clubYear) { group.clubYear = true; group.years.add(item.clubYear); }
     groups.set(lineId, group);
   }
   const items = [];
-  for (const group of groups.values()) {
-    const clubYearChoice = group.clubYear ? choiceFor(group.years, currentYear) : null;
-    if (group.clubYear && !clubYearChoice) continue;
-    items.push({ id: group.id, lineId: group.lineId, ...(group.size ? { size: group.size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) });
+  const kept = new Set();
+  for (const { bundle, items: parts } of groupBundleLines([...groups.values()])) {
+    const yearly = parts.filter((part) => part.clubYear);
+    const choices = yearly.map((part) => choiceFor(part.years, currentYear));
+    if (choices.some((choice) => !choice || choice !== choices[0])) continue;
+    const clubYearChoice = choices.length ? { clubYearChoice: choices[0] } : {};
+    if (bundle) {
+      items.push({ id: bundle.id, lineId: bundle.lineId, ...clubYearChoice, bundleTerm: bundle.term, bundleItems: parts.map((part) => part.id),
+        bundleSizes: Object.fromEntries(parts.filter((part) => part.size).map(({ id, size }) => [id, size])) });
+    } else {
+      const { id, lineId, size } = parts[0];
+      items.push({ id, lineId, ...(size ? { size } : {}), ...clubYearChoice });
+    }
+    parts.forEach((part) => kept.add(part.lineId));
   }
-  const kept = new Set(items.map((item) => item.lineId));
   const sourceLines = (ids) => [...new Set((ids || []).map((id) => String(id).replace(NEXT_YEAR_LINE_SUFFIX, '')))].filter((id) => kept.has(id));
   const people = (order.people || []).map((person) => {
     const clean = sanitizePerson(person);
