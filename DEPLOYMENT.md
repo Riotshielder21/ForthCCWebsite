@@ -254,7 +254,10 @@ product and price groups, not customer or subscription IDs. It does not send ema
 Review the price names and quantities manually; this inventory does not approve any mapping.
 The reviewed Source prices are in [subscription-replacement-map.json](scripts/subscription-replacement-map.json).
 The volunteer variants record their 20- or 40-hour tier but must not be sent until migration-only volunteer
-pricing is implemented. Unknown prices remain for manual review.
+pricing is implemented. The payer may choose one person in their household for the single discounted
+subscription; additional subscriptions use their normal prices. The invitation-only rate ends at the next
+1 March and does not itself record the person as a volunteer. This is the intended behaviour, not yet
+implemented. Unknown prices remain for manual review.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
 use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%
