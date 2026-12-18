@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { usePageContent } from '../utils/PageContentContext';
 import EditablePage from '../components/EditablePage';
 import Timetable from '../components/Timetable';
@@ -7,11 +8,35 @@ const scheduledDisciplines = new Set(['slalom', 'polo', 'sprint']);
 
 export default function DisciplinesPage() {
   const copy = usePageContent('disciplines');
+  const [whatsAppDialogOpen, setWhatsAppDialogOpen] = useState(false);
+  const closeWhatsAppDialog = useRef(null);
   const disciplines = ['slalom', 'polo', 'sprint', 'whitewater', 'touring', 'surf', 'canoe', 'paddleboarding'].map((id) => ({
     id,
     name: copy[`${id}Title`],
     description: copy[`${id}Body`]
   }));
+
+  useEffect(() => {
+    if (!whatsAppDialogOpen) return undefined;
+    const returnFocus = document.activeElement;
+    closeWhatsAppDialog.current?.focus();
+    const handleKey = (event) => {
+      if (event.key === 'Escape') setWhatsAppDialogOpen(false);
+      if (event.key === 'Tab') {
+        const dialog = closeWhatsAppDialog.current?.closest('[role="dialog"]');
+        const controls = [...(dialog?.querySelectorAll('button:not(:disabled), a[href]') || [])];
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      returnFocus?.focus();
+    };
+  }, [whatsAppDialogOpen]);
 
   return (
     <EditablePage pageId="disciplines">
@@ -30,9 +55,9 @@ export default function DisciplinesPage() {
               <span className="tile_eyebrow">Discipline</span>
               <h3 className="tile_heading_bold_2" data-content-field={`${d.id}Title`}>{d.name}</h3>
               <p className="text_container" data-content-field={`${d.id}Body`}>{d.description}</p>
-              <a className="PrimaryActionButton" href={scheduledDisciplines.has(d.id) ? '#timetable' : '/contact-us'}>
-                {scheduledDisciplines.has(d.id) ? 'See timetable' : 'Ask to join WhatsApp'}
-              </a>
+              {scheduledDisciplines.has(d.id)
+                ? <a className="PrimaryActionButton" href="#timetable">See timetable</a>
+                : <button className="PrimaryActionButton" type="button" onClick={() => setWhatsAppDialogOpen(true)}>Join WhatsApp chat</button>}
             </div>
           ))}
         </div>
@@ -52,6 +77,25 @@ export default function DisciplinesPage() {
           </div>
         </div>
       </div>
+      {whatsAppDialogOpen && <div className="ReportsModalBackdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setWhatsAppDialogOpen(false);
+      }}>
+        <section className="ReportsDialog" role="dialog" aria-modal="true" aria-labelledby="whatsapp-dialog-title"
+          aria-describedby="whatsapp-dialog-description">
+          <div className="AdminListHeader">
+            <h2 id="whatsapp-dialog-title" className="tile_heading_bold_1">Join the WhatsApp community</h2>
+            <button ref={closeWhatsAppDialog} type="button" className="EditorIconButton" onClick={() => setWhatsAppDialogOpen(false)} aria-label="Close WhatsApp information">
+              <X size={18} />
+            </button>
+          </div>
+          <p id="whatsapp-dialog-description" className="text_container">
+            The Forth Canoe Club WhatsApp community is private and for members. Your community join link was sent in the welcome email after you purchased membership. Once you have joined the community, you can choose which discipline chats to join.
+          </p>
+          <p className="text_container SpaceT4">
+            <a href="/contact-us">Contact us</a> if you can&apos;t find your welcome email or need help.
+          </p>
+        </section>
+      </div>}
     </EditablePage>
   );
 }
