@@ -201,6 +201,9 @@ export default function MembershipPage({ activeCategory, setActiveCategory, cart
                 </div>
                 <p className="shop_product_description">{product.description}</p>
                 <p className="text_container SpaceB4">Includes: {bundle.map((item) => item.name).join(', ')}</p>
+                {product.bundleRecurring === false && <p className="text_container_note">One-off payment; no automatic renewal.</p>}
+                {product.bundleGiftEnabled === true && <button type="button" className="PrimaryActionButtonCompact" disabled={Boolean(shopNotice)}
+                  onClick={() => addToCart(product, '', undefined, {}, true)}>Buy {product.name} as a gift</button>}
                 {sized.map(({ item, sizes, key, size }) => <label key={key} className="FormLabel SpaceB4">{item.name} size
                   <select className="FormInput" value={size} disabled={!sizes.length}
                     onChange={(event) => setSizeChoice((current) => ({ ...current, [key]: event.target.value }))}>

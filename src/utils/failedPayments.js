@@ -61,7 +61,9 @@ export const retryBasket = (order, currentYear) => {
   for (const item of order.items || []) {
     const lineId = item.sourceLineId || String(item.lineId || '').replace(NEXT_YEAR_LINE_SUFFIX, '');
     if (!lineId) continue;
-    const group = groups.get(lineId) || { id: item.id, lineId, size: item.size || '', years: new Set(), clubYear: false, ...(item.bundle ? { bundle: item.bundle } : {}) };
+    const group = groups.get(lineId) || { id: item.id, lineId, size: item.size || '', years: new Set(), clubYear: false,
+      ...(item.bundle ? { bundle: item.bundle } : {}), ...(item.giftCode ? { giftCode: item.giftCode } : {}),
+      ...(item.bundleGift ? { bundleGift: item.bundleGift } : {}) };
     if (item.clubYear) { group.clubYear = true; group.years.add(item.clubYear); }
     groups.set(lineId, group);
   }
@@ -74,10 +76,12 @@ export const retryBasket = (order, currentYear) => {
     const clubYearChoice = choices.length ? { clubYearChoice: choices[0] } : {};
     if (bundle) {
       items.push({ id: bundle.id, lineId: bundle.lineId, ...clubYearChoice, bundleTerm: bundle.term, bundleItems: parts.map((part) => part.id),
+        ...(bundle.recurring === false ? { bundleRecurring: false } : {}), ...(parts[0].giftCode ? { giftCode: parts[0].giftCode } : {}),
         bundleSizes: Object.fromEntries(parts.filter((part) => part.size).map(({ id, size }) => [id, size])) });
     } else {
       const { id, lineId, size } = parts[0];
-      items.push({ id, lineId, ...(size ? { size } : {}), ...clubYearChoice });
+      items.push({ id, lineId, ...(size ? { size } : {}), ...clubYearChoice,
+        ...(parts[0].bundleGift ? { bundleGift: true, bundleItems: parts[0].bundleGift.bundleItems, bundleTerm: parts[0].bundleGift.bundleTerm } : {}) });
     }
     parts.forEach((part) => kept.add(part.lineId));
   }

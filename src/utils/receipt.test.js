@@ -19,6 +19,18 @@ const order = {
   vouchers: [{ name: 'Gift voucher', code: 'FCC-GIFT', value: 60, expiresAt: '2027-10-22T00:00:00Z' }]
 };
 
+test('bundle gift receipts contain a redemption link and do not describe a cash voucher', () => {
+  const summary = buildReceiptSummary('gift-order', { email: 'buyer@example.test', items: [], totalPence: 2500, vouchers: [{
+    name: 'Starter gift', code: `FCC-GIFT-${'A'.repeat(32)}`, value: 25, expiresAt: '2027-12-19T00:00:00Z',
+    bundleGift: { id: 'starter' }, redemptionUrl: 'https://club.example.test/membership#gift='
+  }] });
+  for (const text of [receiptEmailCopy(summary), receiptEmailHtml(summary)]) {
+    assert.match(text, /membership#gift=FCC-GIFT-/);
+    assert.match(text, /no recurring payments/);
+    assert.doesNotMatch(text, /Valid on all items except membership/);
+  }
+});
+
 test('plain and HTML receipts include the reference, people, purchases, schedules and vouchers', () => {
   const summary = buildReceiptSummary('FCC-123', order);
   assert.equal(summary.people[0].memberships[0].name, 'Adult membership');

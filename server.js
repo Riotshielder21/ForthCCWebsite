@@ -16,6 +16,8 @@ import { getFirestore as getAdminFirestore, Timestamp, FieldValue, FieldPath } f
 import { contentDisposition, findSafeguardingPolicy, isPdf } from './src/utils/safeguardingPolicies.js';
 import { calculateCart, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew, NEXT_YEAR_LINE_SUFFIX } from './src/utils/pricing.js';
 import { BUNDLE_LINE_SEPARATOR, MAX_CHECKOUT_ITEMS, bundleLines, bundleProducts, checkoutChargeLines, isBundle } from './src/utils/bundles.js';
+import { bundleGiftExpiry, bundleGiftLine, redeemedBundleLines } from './src/utils/bundleGifts.js';
+import { loadBundleGift, registerBundleGiftRoutes, reserveBundleGifts } from './src/server/bundleGifts.js';
 import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
 import { createRecurringSubscription, nextBillingDate } from './src/server/recurringSubscription.js';
 import { summariseVoucherCodes, voucherScope } from './src/utils/vouchers.js';
@@ -503,8 +505,9 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
     const includedLines = lines.filter((item) => grantsMembership(item) && grantedYears.includes(yearOf(item)));
     const includedLine = !membershipLine ? includedLines.at(-1) : null;
     const coveredYears = [...new Set([...membershipLines, ...includedLines].map(yearOf))].sort();
-    // Membership runs to 1 March after the latest club year bought.
-    const validUntil = coveredYears.length ? Timestamp.fromDate(clubYearDates(coveredYears.at(-1)).end) : null;
+    // Membership runs to the end of the last paid term.
+    const validUntil = coveredYears.length ? Timestamp.fromMillis(Math.max(...[...membershipLines, ...includedLines]
+      .map((item) => item.accessEndsAt?.toMillis() || clubYearDates(yearOf(item)).end.getTime()))) : null;
     const grantedTier = person.junior ? 'junior' : 'adult';
     // Event tickets stay on the order; other lines are entitlements on that club year's membership term.
     const entitlementLines = lines.filter((item) => !isMembership(item) && item.category !== 'EVENTS');
@@ -698,6 +701,13 @@ const fulfilOrder = async ({ orderRef, sessionId, amountTotal, paymentIntent = '
     const stock = await readStock(transaction, order.stockProductIds || []);
     const discountDocument = order.discountCode ? adminDb.collection('discountCodes').doc(order.discountCode) : null;
     const discount = discountDocument ? (await transaction.get(discountDocument)).data() : null;
+    const giftCodes = [...new Set((order.items || []).map((item) => item.giftCode).filter(Boolean))];
+    const giftDocuments = giftCodes.length ? await transaction.getAll(...giftCodes.map((code) => adminDb.collection('discountCodes').doc(code))) : [];
+    for (const giftDocument of giftDocuments) {
+      const gift = giftDocument.data();
+      if (!gift?.bundleGift || gift.reservedByOrder !== orderRef || !['active', 'used'].includes(gift.status)
+        || (gift.status === 'used' && gift.usedByOrder !== orderRef)) throw new Error('Gift redemption could not be verified. Staff review is required.');
+    }
     const memberIds = [...new Set((order.people || []).map((person) => person.membershipId).filter(Boolean))];
     const memberDocuments = memberIds.length
       ? await transaction.getAll(...memberIds.map((id) => adminDb.collection('memberships').doc(id)))
@@ -729,17 +739,20 @@ const fulfilOrder = async ({ orderRef, sessionId, amountTotal, paymentIntent = '
     const discountReused = Boolean(discount?.singleUse && discount.status === 'used' && discount.usedByOrder !== orderRef);
     householdReservation.save();
     const vouchers = order.vouchers || (order.items || []).filter((item) => item.type === 'voucher').map((item) => ({
-      code: `FCC-${crypto.randomBytes(12).toString('hex').toUpperCase()}`,
+      code: item.bundleGift ? `FCC-GIFT-${crypto.randomBytes(16).toString('hex').toUpperCase()}` : `FCC-${crypto.randomBytes(12).toString('hex').toUpperCase()}`,
       name: item.name,
       productId: item.id,
       scope: voucherScope(item),
       value: item.voucherValue,
-      expiresAt: Timestamp.fromDate(new Date(Date.now() + 365 * 24 * 60 * 60 * 1000))
+      ...(item.bundleGift ? { bundleGift: item.bundleGift, sourceLineId: item.lineId,
+        redemptionUrl: `${order.siteUrl}/membership#gift=` } : {}),
+      expiresAt: Timestamp.fromDate(item.bundleGift ? bundleGiftExpiry() : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000))
     }));
     if (!order.vouchers) {
       for (const voucher of vouchers) {
         transaction.create(adminDb.collection('discountCodes').doc(voucher.code), {
-          code: voucher.code, label: voucher.name, type: 'credit', discountValue: voucher.value,
+          code: voucher.code, label: voucher.name, type: voucher.bundleGift ? 'bundle-gift' : 'credit', discountValue: voucher.value,
+          ...(voucher.bundleGift ? { bundleGift: voucher.bundleGift, sourceLineId: voucher.sourceLineId } : {}),
           ...(voucher.productId ? { sourceProductId: voucher.productId } : {}),
           productIds: voucher.scope.productIds, categories: voucher.scope.categories,
           status: 'active', singleUse: true, excludedCategories: ['MEMBERSHIP'],
@@ -747,6 +760,7 @@ const fulfilOrder = async ({ orderRef, sessionId, amountTotal, paymentIntent = '
         });
       }
     }
+    giftDocuments.forEach((document) => transaction.update(document.ref, { status: 'used', usedByOrder: orderRef, usedAt: Timestamp.now() }));
     if (discount?.singleUse && !discountReused) transaction.update(discountDocument, { status: 'used', usedByOrder: orderRef, usedAt: Timestamp.now() });
     // Paid stock holds never lapse; rebuilt from the order in case the reservation was already cleared.
     stock.forEach((snapshot) => transaction.set(snapshot.ref, {
@@ -2464,8 +2478,11 @@ app.get('/api/checkout-receipt', rateLimit(20, 60 * 1000), async (req, res) => {
  * Validates, prices and records a basket. A checkout then goes to Stripe; a staff credit (`credit` holds how it was
  * paid outside the website) runs the same checks and fulfilment with no Stripe payment.
  */
+registerBundleGiftRoutes(app, { db: () => adminDb });
+
 const startCheckout = async (req, res, credit = null) => {
   let reservedDocument;
+  let reservedGiftReferences = [];
   let reservedStockIds = [];
   let createdSessionId = '';
   let orderCreated = false;
@@ -2496,7 +2513,14 @@ const startCheckout = async (req, res, credit = null) => {
     const catalogSnapshot = await adminDb.collection('products').get();
     const catalog = resolveCatalogue(catalogSnapshot.docs.map((document) => ({ ...document.data(), id: document.id })), requestNow(req));
     const lineIds = requestedItems.map((item) => typeof item?.lineId === 'string' ? item.lineId.slice(0, 64) : '');
-    const catalogItems = requestedItems.map((item) => catalog.find((product) => product.id === item?.id));
+    const giftOffers = new Map();
+    for (const item of requestedItems.filter((item) => item?.giftCode)) {
+      if (credit || item.bundleGift) throw Object.assign(new Error('Gift codes cannot be used for staff credit or to buy another gift.'), { status: 400 });
+      const offer = await loadBundleGift(adminDb, item.giftCode, requestNow(req));
+      if (offer.gift.bundleGift.id !== item.id) throw Object.assign(new Error('This gift code is for a different bundle.'), { status: 400 });
+      giftOffers.set(item.lineId, offer);
+    }
+    const catalogItems = requestedItems.map((item) => giftOffers.get(item?.lineId)?.gift.bundleGift || catalog.find((product) => product.id === item?.id));
     if (catalogItems.some((item) => !item || item.type === 'external' || !Number.isFinite(item.basePrice) || item.basePrice < 0) || lineIds.some((id) => !id || id.includes(NEXT_YEAR_LINE_SUFFIX) || id.includes(BUNDLE_LINE_SEPARATOR)) || new Set(lineIds).size !== lineIds.length) {
       return res.status(400).json({ error: 'Your basket contains an unavailable item. Please refresh the shop.' });
     }
@@ -2510,6 +2534,9 @@ const startCheckout = async (req, res, credit = null) => {
         if (isBundle(item)) {
           if (credit) throw new Error('Credit the individual items instead of a bundle.');
           if (lineId.length + BUNDLE_LINE_SEPARATOR.length + 2 > 64) throw new Error('This bundle could not be identified. Remove it and add it again.');
+          if (giftOffers.has(request.lineId)) return redeemedBundleLines(item, catalog,
+            { ...request, giftCode: giftOffers.get(request.lineId).ref.id, lineId }, now);
+          if (request.bundleGift) return bundleGiftLine(item, catalog, { ...request, lineId }, now);
           const parts = bundleProducts(item, catalog, request);
           return bundleLines(item, parts, { ...request, lineId }, now);
         }
@@ -2739,6 +2766,9 @@ const startCheckout = async (req, res, credit = null) => {
     const items = pricing.items.map((item) => ({
       id: item.id, lineId: item.lineId, name: item.name, category: item.category, type: item.type, pricingMode: item.pricingMode, pricePence: toPence(item.displayPrice),
       ...(item.bundle ? { bundle: item.bundle, bundleDiscountPence: toPence(item.bundleSaving) } : {}),
+      ...(item.bundleGift ? { bundleGift: item.bundleGift } : {}),
+      ...(item.giftCode ? { giftCode: item.giftCode } : {}),
+      ...(item.accessEndsAt ? { accessEndsAt: Timestamp.fromDate(item.accessEndsAt) } : {}),
       monthly: Boolean(item.monthlyBilling && item.monthlyAmount > 0),
       ...(item.interval === 'year' && item.yearlyAmount > 0 ? { yearly: true } : {}),
       ...(item.volunteerBenefit ? { volunteerBenefit: true } : {}),
@@ -2761,7 +2791,7 @@ const startCheckout = async (req, res, credit = null) => {
       } : {})
     }));
     const totalPence = toPence(pricing.total);
-    reservedStockIds = await reserveStock(orderRef, selected, catalog);
+    reservedStockIds = await reserveStock(orderRef, selected.filter((item) => !item.bundleGift), catalog);
     const policyVersions = consent.policies;
     const hasRecurringItem = items.some((item) => item.monthly);
     // New people get their permanent short ID only once the checkout has passed every check.
@@ -2782,6 +2812,9 @@ const startCheckout = async (req, res, credit = null) => {
     const free = !credit && !subscriptionPlan && totalPence === 0;
     const freeSessionId = free ? `cs_free_${crypto.randomBytes(16).toString('hex')}` : '';
     const creditId = credit ? `credit_${crypto.randomBytes(16).toString('hex')}` : '';
+    const giftReferences = [...giftOffers.values()].map((offer) => offer.ref);
+    await reserveBundleGifts(adminDb, giftReferences, orderRef, now);
+    reservedGiftReferences = giftReferences;
     await createFirestoreOrder({ orderRef, email, items, totalPence, discountPence: toPence(pricing.promoDiscountValue), status: 'pending',
       discountCode: discountDocument?.id || '', stripeSessionId: freeSessionId || creditId,
       basketBillingMode: hasBundle ? billingMode : null,
@@ -2869,6 +2902,17 @@ const startCheckout = async (req, res, credit = null) => {
 
     res.json({ success: true, orderRef, sessionId: session.id, checkoutUrl: session.url });
   } catch (error) {
+    if (!orderCreated && reservedGiftReferences.length) {
+      try {
+        await adminDb.runTransaction(async (transaction) => {
+          const documents = await transaction.getAll(...reservedGiftReferences);
+          documents.filter((document) => document.data()?.reservedByOrder === orderRef && document.data()?.status === 'active')
+            .forEach((document) => transaction.update(document.ref, { reservedByOrder: null }));
+        });
+      } catch (releaseError) {
+        console.error('Could not release bundle gift reservation:', releaseError.message);
+      }
+    }
     if (reservedDocument) {
       try {
         await adminDb.runTransaction(async (transaction) => {
@@ -2903,6 +2947,7 @@ const startCheckout = async (req, res, credit = null) => {
     try { await releaseStock(orderRef, reservedStockIds); }
     catch (releaseError) { console.error('Could not release stock hold:', releaseError.message); }
     if (error.soldOut) return res.status(409).json({ code: 'sold_out', productId: error.productId, error: error.message });
+    if (error.status) return res.status(error.status).json({ error: error.message });
     res.status(500).json({ error: credit ? 'Could not credit the items.' : 'Could not start secure checkout.' });
   }
 };

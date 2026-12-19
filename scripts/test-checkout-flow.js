@@ -379,6 +379,44 @@ await test('an annual bundle checks out at its own terms and fulfils membership,
   }
 });
 
+await test('a paid bundle gift issues one code, redeems without billing, and cannot be spent twice', async () => {
+  const tee = { id: `GIFT-TEE-${run}`, name: 'Gift shirt', category: 'MERCHANDISE', type: 'merchandise', pricingMode: 'fixed',
+    basePrice: 20, variants: [{ size: 'M', stock: 5 }] };
+  const mug = { ...tee, id: `GIFT-MUG-${run}`, name: 'Gift mug', basePrice: 10, variants: [{ size: 'Standard', stock: 5 }] };
+  const bundle = { id: `GIFT-PACK-${run}`, name: 'Gift pack', description: 'Two items together', category: 'BUNDLES',
+    bundleTerm: 'annual', bundleItems: [tee.id, mug.id], bundleGiftEnabled: true, basePrice: 5 };
+  await Promise.all([tee, mug, bundle].map(({ id, ...fields }) => db.collection('products').doc(id).set(fields)));
+  try {
+    const line = { ...bundle, lineId: `gift-${run}`, bundleGift: true };
+    const reference = await buy(email('bundle-gifter'), { lines: [line], people: [] });
+    const order = (await db.collection('orders').doc(reference).get()).data();
+    assert.equal(order.totalPence, 2500);
+    assert.equal(order.people.length, 0);
+    assert.equal(order.subscriptionPlan, undefined);
+    assert.equal(order.items.length, 1);
+    const code = order.vouchers[0].code;
+    assert.match(code, /^FCC-GIFT-[A-F0-9]{32}$/);
+    await pay(reference);
+    assert.equal((await db.collection('orders').doc(reference).get()).data().vouchers[0].code, code);
+    const offer = await call('POST', '/api/bundle-gifts/offer', { body: { code } });
+    assert.equal(offer.status, 200);
+    const recipient = { ...line, lineId: `recipient-${run}`, bundleRecurring: false, bundleGift: false, giftCode: code,
+      bundleSizes: { [tee.id]: 'M', [mug.id]: 'Standard' } };
+    const redeemed = await checkout(email('bundle-recipient'), { lines: [recipient], people: [] });
+    assert.equal(redeemed.status, 200, redeemed.text);
+    assert.equal(redeemed.json.free, true);
+    const redemption = (await db.collection('orders').doc(redeemed.json.orderRef).get()).data();
+    assert.equal(redemption.status, 'paid');
+    assert.equal(redemption.totalPence, 0);
+    assert.equal(redemption.subscriptionPlan, undefined);
+    assert.ok(redemption.items.every((item) => item.giftCode === code && !item.monthly && !item.yearly));
+    assert.equal((await db.collection('discountCodes').doc(code).get()).data().usedByOrder, redeemed.json.orderRef);
+    assert.equal((await checkout(email('bundle-again'), { lines: [{ ...recipient, lineId: `again-${run}` }], people: [] })).status, 409);
+  } finally {
+    await Promise.all([tee, mug, bundle].map(({ id }) => db.collection('products').doc(id).delete()));
+  }
+});
+
 await test('an email only reveals that a record exists, names need the matching date of birth', async () => {
   const lookup = (body) => call('POST', '/api/membership-names', { body });
   assert.deepEqual((await lookup({ email: shared.alex })).json, { exists: true, names: [] });

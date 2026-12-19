@@ -3,6 +3,9 @@ import test from 'node:test';
 import { bundleLines, bundleProducts, checkoutChargeLines } from './bundles.js';
 import { retryBasket } from './failedPayments.js';
 import { calculateCart, expandClubYearLines } from './pricing.js';
+import { withMembershipAutoRenew } from './pricing.js';
+import { bundleGiftLine, redeemedBundleLines } from './bundleGifts.js';
+import { entitlementFor, termEntitlements } from './membershipTerms.js';
 
 const now = new Date('2026-03-01T12:00:00Z');
 const products = [
@@ -50,4 +53,46 @@ test('a failed payment restores the whole bundle, its sizes and its person assig
   }]);
   assert.deepEqual(retry.people[0].lineIds, [stored[0].lineId]);
   assert.deepEqual(retryBasket(order, 2027), { items: [], people: [] });
+});
+
+test('non-recurring bundles charge once, expire at the term end and leave separate subscriptions recurring', () => {
+  const monthly = { ...bundle, bundleTerm: 'monthly', bundleRecurring: false, basePrice: 1 };
+  const date = new Date('2026-10-20T12:00:00Z');
+  const lines = bundleLines(monthly, bundleProducts(monthly, products), selection, date);
+  const priced = calculateCart(expandClubYearLines([...lines, { ...products[2], lineId: 'separate' }]), false, null, date);
+  assert.equal(priced.items[0].displayPrice, 9.67);
+  assert.equal(priced.items[0].interval, undefined);
+  assert.equal(priced.items[0].monthlyAmount, undefined);
+  assert.equal(priced.items[0].accessEndsAt.toISOString(), '2026-11-01T00:00:00.000Z');
+  assert.equal(priced.items[2].interval, 'month');
+  assert.match(priced.items[0].label, /no renewal/);
+  assert.equal(entitlementFor(priced.items[0], 'order', date).expiresAt.toISOString(), '2026-11-01T00:00:00.000Z');
+  const term = { clubYear: 2026, items: [entitlementFor(priced.items[0], 'order', date)] };
+  assert.equal(termEntitlements([term], date).length, 1);
+  assert.equal(termEntitlements([term], new Date('2026-11-01T00:00:00Z')).length, 0);
+  assert.throws(() => bundleLines(monthly, products.slice(0, 2), { ...selection, clubYearChoice: 'next' }, date), /calendar month/);
+  assert.throws(() => bundleLines(monthly, products.slice(0, 2), { ...selection, clubYearChoice: undefined }, new Date('2027-02-20T12:00:00Z')), /calendar month/);
+  assert.throws(() => bundleProducts(monthly, products, { ...selection, bundleItems: monthly.bundleItems,
+    bundleTerm: 'monthly', bundleRecurring: true }), /has changed/);
+  const membership = { id: 'membership', category: 'MEMBERSHIP', lineId: 'member', type: 'annual-oneoff',
+    pricingMode: 'fixed', basePrice: 30, bundle: { recurring: false, term: 'annual' } };
+  assert.equal(calculateCart(withMembershipAutoRenew([membership], [{ lineIds: ['member'] }], true, date), true, null, date).items[0].interval, undefined);
+});
+
+test('gift purchase charges the full term without access; redemption is free and never recurring', () => {
+  const gift = { ...bundle, bundleGiftEnabled: true, basePrice: 10 };
+  const giftSelection = { ...selection, bundleItems: gift.bundleItems, bundleTerm: gift.bundleTerm };
+  const date = new Date('2026-12-19T12:00:00Z');
+  const purchased = bundleGiftLine(gift, products, giftSelection, date);
+  assert.equal(purchased.basePrice, 130);
+  assert.equal(purchased.type, 'voucher');
+  assert.equal(purchased.bundle, undefined);
+  assert.equal(calculateCart([purchased], false, null, date).recurringSchedule.length, 0);
+  const redeemed = redeemedBundleLines(purchased.bundleGift, products, { ...giftSelection, bundleRecurring: false, giftCode: 'code' }, date);
+  const priced = calculateCart(expandClubYearLines(redeemed), false, null, date);
+  assert.equal(priced.total, 0);
+  assert.equal(priced.recurringSchedule.length, 0);
+  assert.equal(priced.items[0].accessEndsAt.toISOString(), '2027-03-01T00:00:00.000Z');
+  assert.throws(() => bundleGiftLine(bundle, products, selection, date), /cannot be bought as a gift/);
+  assert.throws(() => bundleProducts(gift, [products[0], { ...products[1], category: 'VOUCHERS' }]), /cannot contain/);
 });

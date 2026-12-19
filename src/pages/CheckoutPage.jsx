@@ -498,6 +498,8 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                         </div>
                         {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
                           yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
+                        {line.bundle?.recurring === false && parts.map((part) => <p key={part.lineId} className="CartItemMeta">{part.label}</p>)}
+                        {line.bundleGift && <p className="CartItemMeta">Gift code valid for 12 months, emailed after payment. No recurring payments. Stock is checked when the recipient redeems.</p>}
                         {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}
                         {promo > 0 && <div className="ReviewRow ReviewDiscount"><span>Discount code applied</span><span>-{money(promo)}</span></div>}
                       </div>
@@ -507,7 +509,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                 </React.Fragment>;
               })}
             </div>
-            {lines.some(isMembership) && <div className="CheckoutSection">
+            {lines.some((line) => isMembership(line) && line.bundle?.recurring !== false) && <div className="CheckoutSection">
               <label className="CheckoutCheck">
                 <input type="checkbox" checked={membershipAutoRenew} disabled={busy}
                   onChange={(event) => onMembershipAutoRenewChange?.(event.target.checked)} />
