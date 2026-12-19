@@ -414,6 +414,38 @@ test('one click adds the selected bundle and its sizes survive reload into check
   await expect(page.getByText('Includes a £10.00 bundle discount on the first payment.', { exact: true })).toBeVisible();
 });
 
+test('a bundle gift can be bought and redeemed in the mobile basket without recurring payments', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tee = { id: 'gift-tee', name: 'Gift shirt', category: 'MERCHANDISE', type: 'merchandise', pricingMode: 'fixed',
+    basePrice: 20, variants: [{ size: 'M', stock: 2 }] };
+  const mug = { ...tee, id: 'gift-mug', name: 'Gift mug', basePrice: 10, variants: [{ size: 'Standard', stock: 2 }] };
+  const bundle = { id: 'gift-pack', name: 'Gift pack', category: 'BUNDLES', type: 'bundle', basePrice: 5,
+    description: 'Two gifts together', bundleTerm: 'annual', bundleItems: [tee.id, mug.id], bundleGiftEnabled: true };
+  await page.route('**/api/availability', (route) => route.fulfill({ json: { products: [tee, mug, bundle], availability: {} } }));
+  await page.route('**/api/bundle-gifts/offer', (route) => route.fulfill({ json: { bundle: { ...bundle, bundleRecurring: false } } }));
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'BUNDLES', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy Gift pack as a gift', exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Total: £25.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/A gift code will be emailed after payment/)).toBeVisible();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('gift-buyer@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText(/Gift code valid for 12 months, emailed after payment/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back to basket', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear basket', exact: true }).click({ trial: true });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Clear basket', exact: true }).click();
+  await page.getByLabel('Redeem a bundle gift').fill(`FCC-GIFT-${'A'.repeat(32)}`);
+  await page.getByRole('button', { name: 'Add gift to basket', exact: true }).click();
+  await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/gift redemption, no renewal/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
+});
+
 test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
   await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
   await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {

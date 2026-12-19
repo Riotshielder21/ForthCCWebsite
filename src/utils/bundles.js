@@ -1,4 +1,4 @@
-import { clubYearChoices, clubYearKind } from './clubYear.js';
+import { clubYearChoices, clubYearDates, clubYearKind, clubYearOf, nextFirst } from './clubYear.js';
 import { isMerchandise, itemLabel } from './inventory.js';
 
 export const MAX_CHECKOUT_ITEMS = 20;
@@ -12,6 +12,9 @@ export const canBundle = (product, term) => Boolean(product && !isBundle(product
 export function bundleProductIds(bundle) {
   const { bundleItems: ids, bundleTerm, basePrice } = bundle;
   if (!['annual', 'monthly'].includes(bundleTerm)) throw new Error('Choose an annual or monthly bundle.');
+  for (const field of ['bundleRecurring', 'bundleGiftEnabled']) {
+    if (bundle[field] !== undefined && typeof bundle[field] !== 'boolean') throw new Error('Choose valid bundle renewal and gifting options.');
+  }
   if (!Number.isFinite(basePrice) || basePrice <= 0 || !Number.isSafeInteger(Math.round(basePrice * 100))) {
     throw new Error('Enter a positive bundle discount in pounds.');
   }
@@ -31,7 +34,11 @@ export function bundleProducts(bundle, catalogue, selection) {
   if (bundle.bundleTerm === 'monthly' && !products.some((item) => item.pricingMode === 'subscription')) {
     throw new Error('A monthly bundle needs at least one monthly subscription.');
   }
+  if (bundle.bundleGiftEnabled && products.some((item) => ['EVENTS', 'VOUCHERS'].includes(item.category))) {
+    throw new Error('Gift bundles cannot contain dated events or vouchers.');
+  }
   if (selection && (selection.bundleTerm !== bundle.bundleTerm || !Array.isArray(selection.bundleItems)
+    || (selection.bundleRecurring !== false) !== (bundle.bundleRecurring !== false)
     || selection.bundleItems.length !== products.length || products.some((item, index) => item.id !== selection.bundleItems[index]))) {
     throw new Error(`${bundle.name} has changed. Remove it and add it again to review the current offer.`);
   }
@@ -46,15 +53,23 @@ export function bundleYearChoices(products, now = new Date()) {
 export function bundleLines(bundle, products, { lineId, clubYearChoice, bundleSizes }, now = new Date()) {
   const years = bundleYearChoices(products, now);
   const year = clubYearChoice || years[0];
+  if (bundle.bundleRecurring === false && bundle.bundleTerm === 'monthly' && year !== 'this') {
+    throw new Error('A non-recurring monthly bundle covers this calendar month only.');
+  }
   if ((products.some(clubYearKind) && !years.includes(year)) || (year && !years.includes(year))) {
     throw new Error(`The selected club year is not available for ${bundle.name}. Remove it and add it again to choose a current offer.`);
   }
-  const bundleInfo = { id: bundle.id, lineId, name: bundle.name, term: bundle.bundleTerm };
+  const bundleInfo = { id: bundle.id, lineId, name: bundle.name, term: bundle.bundleTerm, recurring: bundle.bundleRecurring !== false };
   return products.map((product, index) => ({
     ...product, lineId: `${lineId}${BUNDLE_LINE_SEPARATOR}${index}`, bundle: bundleInfo, bundleDiscount: bundle.basePrice,
     ...(clubYearKind(product) ? { clubYearChoice: year } : {}),
     ...(isMerchandise(product) ? { size: typeof bundleSizes?.[product.id] === 'string' ? bundleSizes[product.id].trim().slice(0, 40) : '' } : {})
   }));
+}
+
+export function bundleAccessEnd(term, now = new Date(), year = clubYearOf(now)) {
+  if (term !== 'monthly') return clubYearDates(year).end;
+  return nextFirst(now);
 }
 
 /** Group for display only. Fulfilment, stock and refunds use the individual lines. */
@@ -78,7 +93,8 @@ export function checkoutChargeLines(items) {
   }));
 }
 
-export function basketItem({ id, lineId, size, clubYearChoice, bundleItems, bundleTerm, bundleSizes }) {
+export function basketItem({ id, lineId, size, clubYearChoice, bundleItems, bundleTerm, bundleRecurring, bundleSizes, bundleGift, giftCode, giftBundle }) {
   return { id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}),
-    ...(Array.isArray(bundleItems) ? { bundleItems, bundleTerm, bundleSizes: bundleSizes || {} } : {}) };
+    ...(Array.isArray(bundleItems) ? { bundleItems, bundleTerm, bundleRecurring: bundleRecurring !== false, bundleSizes: bundleSizes || {} } : {}),
+    ...(bundleGift ? { bundleGift: true } : {}), ...(giftCode ? { giftCode, giftBundle } : {}) };
 }

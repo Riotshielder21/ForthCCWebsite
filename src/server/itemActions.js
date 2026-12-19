@@ -136,7 +136,8 @@ export const registerItemActionRoutes = (app, { requireAdmin, db, stripeRequest,
     const voucherIndex = order.items.slice(0, index).filter((item) => item.type === 'voucher').length;
     const voucher = target.type === 'voucher' ? order.vouchers?.[voucherIndex] : null;
     const voucherDoc = voucher ? await transaction.get(db().collection('discountCodes').doc(voucher.code)) : null;
-    if (voucherDoc?.data()?.status === 'used' || voucherDoc?.data()?.reservedUntil?.toMillis() > at.toMillis()) {
+    if (voucherDoc?.data()?.status === 'used' || (voucherDoc?.data()?.bundleGift && voucherDoc.data().reservedByOrder)
+      || voucherDoc?.data()?.reservedUntil?.toMillis() > at.toMillis()) {
       throw fail(409, 'This voucher is redeemed or in checkout. It cannot be revoked while it is in use.');
     }
     const changedItems = order.items.map((item, itemIndex) => itemIndex === index ? { ...item, revokedAt: at, revokedBy: by, revokeReason: reason } : item);
@@ -257,7 +258,8 @@ export const registerItemActionRoutes = (app, { requireAdmin, db, stripeRequest,
             const code = current.vouchers?.[voucherIndex]?.code;
             if (!code) throw fail(409, 'This voucher has no recorded code. Reconcile its entitlement before revoking it.');
             const voucher = await transaction.get(db().collection('discountCodes').doc(code));
-            if (!voucher.exists || voucher.data().status === 'used' || voucher.data().reservedUntil?.toMillis() > Date.now()) {
+            if (!voucher.exists || voucher.data().status === 'used' || (voucher.data().bundleGift && voucher.data().reservedByOrder)
+              || voucher.data().reservedUntil?.toMillis() > Date.now()) {
               throw fail(409, 'The voucher is missing, redeemed or in checkout; it cannot be revoked.');
             }
           }

@@ -392,7 +392,15 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                   <option value="monthly">Monthly</option>
                 </select>
               </label>
-              <p className="text_container text_container_note">Choose at least two shop items. The discount comes off the first checkout only. Subscriptions renew at this billing interval; one-off items and annual membership keep their normal terms.</p>
+              <label className="CheckoutCheck">
+                <input type="checkbox" checked={draft.bundleRecurring !== false} onChange={(event) => updateDraft('bundleRecurring', event.target.checked)} />
+                <span>Recurring payments</span>
+              </label>
+              <label className="CheckoutCheck">
+                <input type="checkbox" checked={draft.bundleGiftEnabled === true} onChange={(event) => updateDraft('bundleGiftEnabled', event.target.checked)} />
+                <span>Allow buying as a gift</span>
+              </label>
+              <p className="text_container text_container_note">Choose at least two shop items. Non-recurring annual bundles cover the selected club year; monthly bundles cover one calendar month. Gifts provide a single-use code valid for 12 months, never start recurring payments, and do not reserve stock until redemption. Dated events and vouchers cannot be gifted.</p>
               {draft.bundleTerm === 'monthly' && <p className="text_container text_container_note">Choose at least one monthly subscription. Memberships and annual-only subscriptions cannot be in a monthly bundle.</p>}
               {products.filter((item) => item.id !== draft.id && ((draft.bundleItems || []).includes(item.id)
                 || (item.active !== false && canBundle(item, draft.bundleTerm)))).map((item) => (

@@ -18,8 +18,9 @@ const toDate = (value) => {
 };
 
 /** A term's entitlements, each carrying its club year, in the shape readers such as `holdsForClubYear` take. */
-export const termEntitlements = (terms = []) => terms.flatMap((term) =>
-  (Array.isArray(term.items) ? term.items : []).map((item) => ({ ...item, clubYear: term.clubYear })));
+export const termEntitlements = (terms = [], now = new Date()) => terms.flatMap((term) =>
+  (Array.isArray(term.items) ? term.items : []).filter((item) => !(item.expiresAt && toDate(item.expiresAt) <= now))
+    .map((item) => ({ ...item, clubYear: term.clubYear })));
 
 /**
  * A subscription carries on into later club years without being bought again, so each of its items is also an
@@ -45,7 +46,8 @@ export const continuingEntitlements = (subscriptionItems = [], now = new Date())
 
 /** Entitlement record for a purchased line, kept on that club year's term. */
 export const entitlementFor = (item, orderRef, grantedAt) => ({
-  productId: item.id, name: item.name || '', type: item.type || '', orderRef, grantedAt, ...(item.lineId ? { lineId: item.lineId } : {})
+  productId: item.id, name: item.name || '', type: item.type || '', orderRef, grantedAt, ...(item.lineId ? { lineId: item.lineId } : {}),
+  ...(item.accessEndsAt ? { expiresAt: item.accessEndsAt } : {})
 });
 
 /** When a membership bought at `paidAt` for `clubYear` starts: the club year's start, or the payment when that is later. */

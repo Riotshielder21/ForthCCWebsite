@@ -1,6 +1,6 @@
 import { DISCOUNTS } from '../constants/products.js';
 import { clubYearOf, clubYearDates, clubYearKind, clubYearLabel, firstRecurringCharge, fullMonthsAfterCurrent, joiningShare, thresholdShare } from './clubYear.js';
-import { groupBundleLines } from './bundles.js';
+import { bundleAccessEnd, groupBundleLines } from './bundles.js';
 
 // Prorated items drop to 60% from 1 October, when five months of the club year (Oct–Feb) remain.
 export const PRORATED_MONTHS = 5;
@@ -36,7 +36,7 @@ export const withMembershipAutoRenew = (lines, people, enabled = true, now = new
   if (enabled) {
     for (const person of people) {
       const membershipLines = (person.lineIds || []).map((id) => lines.find((line) => line.lineId === id))
-        .filter((line) => line?.category === 'MEMBERSHIP')
+        .filter((line) => line?.category === 'MEMBERSHIP' && line.bundle?.recurring !== false)
         .map((line) => ({ line, year: line.clubYear ?? clubYearOf(now) + (line.clubYearPart === 'next' ? 1 : 0) }));
       const lastPaidYear = Math.max(...membershipLines.map((entry) => entry.year));
       membershipLines.filter((entry) => entry.year === lastPaidYear).forEach(({ line }) => autoRenewLineIds.add(line.lineId));
@@ -88,13 +88,15 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
   const items = cart.map((item) => {
     const { pricingMode } = item;
     const subscription = pricingMode === 'subscription';
+    const lineRecurring = recurring && item.bundle?.recurring !== false;
     const annual = item.bundle ? item.bundle.term === 'annual' : isAnnual;
-    const monthlyBilling = subscription && recurring && !annual && item.allowMonthly;
+    const oneOffMonthly = subscription && !lineRecurring && item.bundle?.term === 'monthly';
+    const monthlyBilling = subscription && lineRecurring && !annual && item.allowMonthly;
     const kind = clubYearKind(item);
     const nextYear = Boolean(kind) && item.clubYearPart === 'next';
     const clubYear = kind ? currentYear + (nextYear ? 1 : 0) : null;
-    const autoRenewMembership = recurring && item.membershipAutoRenew === true && item.category === 'MEMBERSHIP' && kind === 'membership';
-    const interval = subscription && recurring ? (monthlyBilling ? 'month' : 'year') : autoRenewMembership ? 'year' : null;
+    const autoRenewMembership = lineRecurring && item.membershipAutoRenew === true && item.category === 'MEMBERSHIP' && kind === 'membership';
+    const interval = subscription && lineRecurring ? (monthlyBilling ? 'month' : 'year') : autoRenewMembership ? 'year' : null;
     const firstCharge = autoRenewMembership
       ? clubYearDates(clubYear + 1).start
       : interval ? firstRecurringCharge(clubYear ?? currentYear, interval, now) : null;
@@ -112,15 +114,15 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
     let monthlyRate = monthlyBilling ? monthly : 0;
     let yearlyRate = interval === 'year' ? money(monthly * 12 * annualRate) : 0;
     const yearShareNow = item.thresholdProration === false ? 1 : yearShare;
-    const firstShare = !subscription ? 0 : nextYear ? (recurring ? 0 : 1) : monthlyBilling ? share : yearShareNow;
+    const firstShare = !subscription ? 0 : oneOffMonthly ? 1 : nextYear ? (lineRecurring ? 0 : 1) : monthlyBilling ? share : yearShareNow;
     let label = 'One-off';
     const yearLabel = kind && (renewalOpen || nextYear) ? `Club year ${clubYearLabel(clubYear)}` : 'Club Year';
     if (subscription) {
-      const months = monthlyBilling ? firstShare : 12 * firstShare;
-      const rate = monthlyBilling ? 1 : annualRate;
+      const months = monthlyBilling || oneOffMonthly ? firstShare : 12 * firstShare;
+      const rate = monthlyBilling || oneOffMonthly ? 1 : annualRate;
       subtotalPrice = money(item.basePrice * months * rate);
       displayPrice = money(monthly * months * rate);
-      annualSaving = monthlyBilling ? 0 : money(item.basePrice * months - subtotalPrice);
+      annualSaving = monthlyBilling || oneOffMonthly ? 0 : money(item.basePrice * months - subtotalPrice);
       promoSaving = money(subtotalPrice - displayPrice);
     } else if (pricingMode === 'prorated') {
       displayPrice = money(item.basePrice * (!nextYear && monthsRemaining <= PRORATED_MONTHS ? 0.6 : 1));
@@ -155,7 +157,8 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
       const first = nextYear ? '' : monthlyBilling ? joiningText(monthName(now), share) : yearShareText(firstShare);
       label = subscriptionLabel({ first, amount: monthlyBilling ? monthlyRate : yearlyRate, interval, firstCharge, renewalAmount, renewsAt });
     } else if (subscription) {
-      label = nextYear ? yearLabel : `Until ${dayLabel(nextClubYearStart)}`;
+      label = oneOffMonthly ? `One-off calendar month, until ${dayLabel(bundleAccessEnd('monthly', now))}; no renewal`
+        : nextYear ? `${yearLabel}; no renewal` : `Until ${dayLabel(nextClubYearStart)}; no renewal`;
     }
     const recurringMonthlyCost = monthlyBilling ? monthlyRate : 0;
     const recurringYearlyCost = autoRenewMembership
@@ -166,7 +169,14 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
       const firstDebitLabel = dayLabel(firstCharge);
       label = `${yearLabel}; renews yearly for £${yearlyRate.toFixed(2)} from ${firstDebitLabel} until you cancel`;
     }
+    if (item.giftCode) {
+      displayPrice = 0;
+      subtotalPrice = 0;
+      annualSaving = 0;
+      promoSaving = 0;
+    }
     return { ...item, label, subtotalPrice, displayPrice, annualSaving, promoSaving, tripSaving, promoEligible, recurringMonthlyCost, recurringYearlyCost, monthlyBilling,
+      ...(item.bundle?.recurring === false && kind ? { accessEndsAt: bundleAccessEnd(item.bundle.term, now, clubYear) } : {}),
       clubYearInfo, ...(kind ? { clubYear, clubYearPart: nextYear ? 'next' : 'this' } : {}),
       ...(interval ? { interval, firstDebit: firstCharge } : {}),
       ...(autoRenewMembership ? { autoRenewClubYear: clubYear + 1 } : {}),

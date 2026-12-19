@@ -84,6 +84,7 @@ export default function PurchaseReceipt({ receipt, order }) {
             <p className="ReceiptVoucherLabel">{voucher.name}</p>
             <p className="ReceiptVoucherCode">{voucher.code}</p>
             <p className="ReceiptItemMeta">{money(voucher.value)} value</p>
+            {voucher.bundleGift && <p className="ReceiptItemMeta">Single-use bundle gift; no recurring payments. <a href={voucher.redemptionUrl}>Redeem gift in the basket</a></p>}
             {voucher.expiresAt && <p className="ReceiptItemSchedule">Valid until {new Date(voucher.expiresAt).toLocaleDateString('en-GB')}</p>}
           </div>
         ))}

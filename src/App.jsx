@@ -15,6 +15,7 @@ import { eventScheduleLabel, normaliseProduct } from './utils/catalogue';
 import { itemLabel, productLimits } from './utils/inventory';
 import { eventShopState } from './utils/eventRoster';
 import { basketItem, bundleLines, bundleProducts, bundleTermLabel, bundleYearChoices, isBundle, MAX_CHECKOUT_ITEMS } from './utils/bundles';
+import { bundleGiftLine, redeemedBundleLines } from './utils/bundleGifts';
 import SiteNavigation from './components/SiteNavigation';
 import NotFoundPage from './pages/NotFoundPage';
 import { pageModules } from './pages/pageModules';
@@ -64,7 +65,7 @@ const withClubYear = (product, choice) => {
 const draftLine = (product, line) => isBundle(product) || Array.isArray(line.bundleItems)
   ? { ...product, ...basketItem(line), category: 'BUNDLES' }
   : { ...withClubYear(normaliseProduct(product), line.clubYearChoice), lineId: line.lineId, ...(line.size ? { size: line.size } : {}) };
-const groupKey = (line) => JSON.stringify([line.id, line.size, line.clubYearChoice, line.bundleSizes]);
+const groupKey = (line) => JSON.stringify([line.id, line.size, line.clubYearChoice, line.bundleSizes, line.bundleGift, line.giftCode]);
 // A subscription carries on, so its choice is only when it starts.
 const choiceLabel = (choice, item) => {
   const year = clubYearOf(new Date());
@@ -105,11 +106,17 @@ export default function App() {
     for (const line of cart) {
       if (!isBundle(line)) { checkoutLines.push(line); continue; }
       try {
-        const product = products.find((candidate) => candidate.id === line.id && isBundle(candidate));
+        const product = line.giftCode ? line.giftBundle : products.find((candidate) => candidate.id === line.id && isBundle(candidate));
         if (!product || product.active === false) throw new Error(`${line.name || 'This bundle'} is no longer on sale.`);
+        if (line.bundleGift) {
+          const selected = [bundleGiftLine(product, products, line)];
+          bundleDetails.set(line.lineId, { selected, years: [] });
+          checkoutLines.push(...selected);
+          continue;
+        }
         const parts = bundleProducts(product, products, line);
-        const years = bundleYearChoices(parts);
-        const selected = bundleLines(product, parts, line);
+        const years = bundleYearChoices(parts).filter((year) => product.bundleRecurring !== false || product.bundleTerm !== 'monthly' || year === 'this');
+        const selected = line.giftCode ? redeemedBundleLines(product, products, line) : bundleLines(product, parts, line);
         bundleDetails.set(line.lineId, { selected, years });
         checkoutLines.push(...selected);
         const unavailable = selected.find((part) => (part.category === 'MERCHANDISE' && !Object.hasOwn(productLimits(part) || {}, part.size))
@@ -144,6 +151,41 @@ export default function App() {
   const [promoInput, setPromoInput] = useState('');
   const [activePromo, setActivePromo] = useState(null);
   const [promoError, setPromoError] = useState(null);
+  const [giftInput, setGiftInput] = useState('');
+  const [giftError, setGiftError] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    if (!params.has('gift')) return;
+    setGiftInput(params.get('gift'));
+    setIsCartOpen(true);
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }, []);
+  const redeemGift = async () => {
+    setGiftBusy(true);
+    setGiftError('');
+    try {
+      const code = giftInput.trim().toUpperCase();
+      if (cart.some((line) => line.giftCode === code)) throw new Error('This gift is already in your basket.');
+      const response = await apiFetch(apiUrl('/api/bundle-gifts/offer'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not check your gift.');
+      const product = result.bundle;
+      const parts = bundleProducts(product, products);
+      if (checkoutLines.length + parts.length > MAX_CHECKOUT_ITEMS) throw new Error(`A basket can contain up to ${MAX_CHECKOUT_ITEMS} items.`);
+      const sizes = Object.fromEntries(parts.filter((part) => part.category === 'MERCHANDISE').map((part) =>
+        [part.id, Object.keys(productLimits(part) || {}).find((size) => stockLeft(part, size) > 0) || '']));
+      setCart((previous) => [...previous, { ...product, lineId: newId(), giftCode: code, giftBundle: product,
+        bundleSizes: sizes, clubYearChoice: bundleYearChoices(parts)[0] }]);
+      setGiftInput('');
+    } catch (error) {
+      setGiftError(error.message);
+    } finally {
+      setGiftBusy(false);
+    }
+  };
 
   const [checkoutEmail, setCheckoutEmail] = useState(initialDraft?.email || '');
   const [checkoutError, setCheckoutError] = useState('');
@@ -189,7 +231,7 @@ export default function App() {
     return Math.max(0, (remaining[product.category === 'MERCHANDISE' ? size : 'all'] ?? 0) - inBasket);
   };
 
-  const addToCart = (product, size = '', clubYearChoice = undefined, bundleSizes = {}) => {
+  const addToCart = (product, size = '', clubYearChoice = undefined, bundleSizes = {}, bundleGift = false) => {
     if (product.type === 'external') return;
     if (!purchasable) {
       showToast(SHOP_NOTICES[shopState]);
@@ -200,8 +242,8 @@ export default function App() {
       try {
         const parts = bundleProducts(product, products);
         const line = { ...product, lineId: newId(), bundleItems: parts.map((part) => part.id), bundleSizes,
-          clubYearChoice: clubYearChoice || bundleYearChoices(parts)[0] };
-        const selected = bundleLines(product, parts, line);
+          clubYearChoice: clubYearChoice || bundleYearChoices(parts)[0], ...(bundleGift ? { bundleGift: true } : {}) };
+        const selected = bundleGift ? [bundleGiftLine(product, products, line)] : bundleLines(product, parts, line);
         if (checkoutLines.length + selected.length > MAX_CHECKOUT_ITEMS) throw new Error(`A basket can contain up to ${MAX_CHECKOUT_ITEMS} items.`);
         const unavailable = selected.find((part) => stockLeft(part, part.size) <= 0
           || (part.category === 'MERCHANDISE' && !Object.hasOwn(productLimits(part) || {}, part.size))
@@ -242,7 +284,7 @@ export default function App() {
     waitingDraft.current = null;
     setCart((prev) => (waiting ? [...waiting, ...prev.filter((line) => !waiting.some((saved) => saved.lineId === line.lineId))] : prev)
       .map((line) => {
-        const product = products.find((candidate) => candidate.id === line.id);
+        const product = line.giftCode ? line.giftBundle : products.find((candidate) => candidate.id === line.id);
         if (!product) return Array.isArray(line.bundleItems) ? draftLine(line, line) : null;
         if (product.category === 'MERCHANDISE' && !Array.isArray(line.bundleItems) && !Object.hasOwn(productLimits(product) || {}, line.size)) return null;
         return draftLine(product, line);
@@ -475,9 +517,13 @@ export default function App() {
   };
 
   const getPricedItemDetails = (item) => {
+    if (item.bundleGift) {
+      const priced = calculations.items.find((part) => part.lineId === item.lineId);
+      return { displayPrice: priced?.displayPrice || 0, label: 'Gift code; valid for 12 months; no recurring payments' };
+    }
     if (isBundle(item)) {
       const parts = calculations.items.filter((part) => part.bundle?.lineId === item.lineId);
-      return { displayPrice: parts.reduce((sum, part) => sum + part.displayPrice, 0), label: bundleTermLabel(item.bundleTerm) };
+      return { displayPrice: parts.reduce((sum, part) => sum + part.displayPrice, 0), label: `${bundleTermLabel(item.bundleTerm)}${item.giftCode ? ' - gift redemption, no renewal' : item.bundleRecurring === false ? ' - no renewal' : ''}` };
     }
     const parts = calculations.items.filter((pricedItem) => pricedItem.sourceLineId === item.lineId);
     const priced = parts.length ? parts : calculateCart(expandClubYearLines([item]), annualBilling).items;
@@ -654,6 +700,12 @@ export default function App() {
             </div>
 
             <div className="CartControls">
+              <label className="FormLabel">Redeem a bundle gift
+                <input className="FormInput" value={giftInput} onChange={(event) => setGiftInput(event.target.value)} placeholder="FCC-GIFT-..." />
+              </label>
+              <button type="button" className="PrimaryActionButtonCompact" disabled={giftBusy || !purchasable}
+                onClick={redeemGift}>{giftBusy ? 'Checking gift...' : 'Add gift to basket'}</button>
+              {giftError && <p className="StatusText StatusTextError" role="alert">{giftError}</p>}
               {monthlyAvailable && <div className="BillingToggle">
                 <button
                   onClick={() => setIsAnnual(false)}
@@ -689,8 +741,17 @@ export default function App() {
                         <div>
                           <h4 className="CartItemTitle">{itemLabel(item)}</h4>
                           {isBundle(item) && <p className="CartItemMeta">{bundleDetails.get(item.lineId)?.selected.map(itemLabel).join(', ')}</p>}
+                          {isBundle(item) && item.bundleGift && <p className="CartItemMeta">A gift code will be emailed after payment. Recipient chooses their term and sizes when redeeming; stock is not reserved now.</p>}
+                          {item.giftCode && Object.entries(item.bundleSizes || {}).map(([id, size]) => <label key={id} className="FormLabel">
+                            {products.find((product) => product.id === id)?.name} size
+                            <select className="FormInput" value={size} onChange={(event) => setCart((previous) => previous.map((line) =>
+                              line.lineId === item.lineId ? { ...line, bundleSizes: { ...line.bundleSizes, [id]: event.target.value } } : line))}>
+                              <option value="">Choose size</option>
+                              {Object.keys(productLimits(products.find((product) => product.id === id)) || {}).map((option) => <option key={option}>{option}</option>)}
+                            </select>
+                          </label>)}
                           {item.eventSchedule && <p className="text_container text_container_note">{eventScheduleLabel(item.eventSchedule)}</p>}
-                          {(bundleDetails.get(item.lineId)?.years || clubYearChoices(item)).length > 1 && (
+                          {!item.bundleGift && (bundleDetails.get(item.lineId)?.years || clubYearChoices(item)).length > 1 && (
                             <select value={item.clubYearChoice || bundleDetails.get(item.lineId)?.years[0]} onChange={(event) => setGroupClubYear(key, event.target.value)}
                               className="FormInput CartClubYear" aria-label={`Club year for ${itemLabel(item)}`}>
                               {(bundleDetails.get(item.lineId)?.years || clubYearChoices(item)).map((choice) => <option key={choice} value={choice}>{choiceLabel(choice, item)}</option>)}
@@ -712,9 +773,9 @@ export default function App() {
                           </button>
                           <span className="CartItemQuantity" aria-label={`${lines.length} in basket`}>{lines.length}</span>
                           <button
-                            onClick={() => addToCart(item, item.size || '', item.clubYearChoice, item.bundleSizes)}
+                            onClick={() => addToCart(item, item.size || '', item.clubYearChoice, item.bundleSizes, item.bundleGift)}
                             className="CartRemoveButton"
-                            disabled={!purchasable || (isBundle(item)
+                            disabled={Boolean(item.giftCode) || !purchasable || (isBundle(item)
                               ? !bundleDetails.get(item.lineId) || bundleDetails.get(item.lineId).selected.some((part) => stockLeft(part, part.size) <= 0)
                               : stockLeft(item, item.size || '') <= 0)}
                             aria-label={`Add another ${itemLabel(item)}`}
