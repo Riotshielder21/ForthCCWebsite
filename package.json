@@ -45,7 +45,7 @@
     "eslint": "9.39.1",
     "qrcode": "1.5.4",
     "tailwindcss": "4.3.3",
-    "vite": "7.3.7"
+    "vite": "7.3.8"
   },
   "overrides": {
     "@google-cloud/firestore-api": "0.7.1",
