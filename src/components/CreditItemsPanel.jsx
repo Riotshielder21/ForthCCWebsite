@@ -40,7 +40,7 @@ export default function CreditItemsPanel({ adminUser }) {
   useEffect(() => subscribeToProducts(setProducts, (loadError) => console.error('Product catalog unavailable:', loadError)), []);
   useEffect(() => { setPeople((previous) => assignLines(previous, cart, newId)); }, [cart]);
 
-  const shop = products.filter((product) => product.type !== 'external');
+  const shop = products.filter((product) => product.type !== 'external' && product.type !== 'bundle');
   const product = shop.find((candidate) => candidate.id === choice.id);
   const sizes = product && isMerchandise(product) ? Object.keys(productLimits(product) || {}) : [];
   const years = product ? clubYearChoices(product) : [];

@@ -13,6 +13,8 @@ import { usePublicCatalogue } from './browser/usePublicCatalogue.js';
 import { invalidatePersonVerification } from './utils/checkout';
 import { eventScheduleLabel, normaliseProduct } from './utils/catalogue';
 import { itemLabel, productLimits } from './utils/inventory';
+import { eventShopState } from './utils/eventRoster';
+import { basketItem, bundleLines, bundleProducts, bundleTermLabel, bundleYearChoices, isBundle, MAX_CHECKOUT_ITEMS } from './utils/bundles';
 import SiteNavigation from './components/SiteNavigation';
 import NotFoundPage from './pages/NotFoundPage';
 import { pageModules } from './pages/pageModules';
@@ -59,8 +61,10 @@ const withClubYear = (product, choice) => {
   const { clubYearChoice: _previous, ...rest } = product;
   return resolved ? { ...rest, clubYearChoice: resolved } : rest;
 };
-const draftLine = (product, line) => ({ ...withClubYear(normaliseProduct(product), line.clubYearChoice), lineId: line.lineId, ...(line.size ? { size: line.size } : {}) });
-const groupKey = (line) => `${line.id}|${line.size || ''}|${line.clubYearChoice || ''}`;
+const draftLine = (product, line) => isBundle(product) || Array.isArray(line.bundleItems)
+  ? { ...product, ...basketItem(line), category: 'BUNDLES' }
+  : { ...withClubYear(normaliseProduct(product), line.clubYearChoice), lineId: line.lineId, ...(line.size ? { size: line.size } : {}) };
+const groupKey = (line) => JSON.stringify([line.id, line.size, line.clubYearChoice, line.bundleSizes]);
 // A subscription carries on, so its choice is only when it starts.
 const choiceLabel = (choice, item) => {
   const year = clubYearOf(new Date());
@@ -94,9 +98,36 @@ export default function App() {
   const [pageContent, setPageContent] = useState({});
   const [restoredCart] = useState(() => restoreDraftLines(initialDraft?.cart, products, draftLine));
   const [cart, setCart] = useState(restoredCart.lines);
+  const { checkoutLines, bundleDetails, bundleError } = useMemo(() => {
+    const checkoutLines = [];
+    const bundleDetails = new Map();
+    let bundleError = '';
+    for (const line of cart) {
+      if (!isBundle(line)) { checkoutLines.push(line); continue; }
+      try {
+        const product = products.find((candidate) => candidate.id === line.id && isBundle(candidate));
+        if (!product || product.active === false) throw new Error(`${line.name || 'This bundle'} is no longer on sale.`);
+        const parts = bundleProducts(product, products, line);
+        const years = bundleYearChoices(parts);
+        const selected = bundleLines(product, parts, line);
+        bundleDetails.set(line.lineId, { selected, years });
+        checkoutLines.push(...selected);
+        const unavailable = selected.find((part) => (part.category === 'MERCHANDISE' && !Object.hasOwn(productLimits(part) || {}, part.size))
+          || (part.category === 'EVENTS' && eventShopState(part) !== 'open'));
+        if (unavailable) throw new Error(`${itemLabel(unavailable)} in ${product.name} is no longer available. Remove the bundle to continue.`);
+      } catch (error) {
+        bundleError ||= error.message;
+      }
+    }
+    if (checkoutLines.length > MAX_CHECKOUT_ITEMS && cart.some(isBundle)) {
+      bundleError ||= `A basket can contain up to ${MAX_CHECKOUT_ITEMS} items, including the items in any bundles.`;
+    }
+    return { checkoutLines, bundleDetails, bundleError };
+  }, [cart, products]);
   // Saved lines the cached catalogue lacks (such as a new event) wait for the live catalogue rather than being dropped,
   // and until then the attendees and draft are left as they are.
   const waitingDraft = useRef(restoredCart.complete ? null : initialDraft.cart.filter((line) => line?.id));
+  const waitingForDraft = Boolean(waitingDraft.current);
   useEffect(() => {
     if (!isCartOpen) return;
     const previousOverflow = document.body.style.overflow;
@@ -154,17 +185,35 @@ export default function App() {
   const stockLeft = (product, size = '') => {
     const remaining = availability[product.id]?.remaining;
     if (!remaining) return Infinity;
-    const inBasket = cart.filter((line) => line.id === product.id && (line.size || '') === size).length;
+    const inBasket = checkoutLines.filter((line) => line.id === product.id && (line.size || '') === size).length;
     return Math.max(0, (remaining[product.category === 'MERCHANDISE' ? size : 'all'] ?? 0) - inBasket);
   };
 
-  const addToCart = (product, size = '', clubYearChoice = undefined) => {
+  const addToCart = (product, size = '', clubYearChoice = undefined, bundleSizes = {}) => {
     if (product.type === 'external') return;
     if (!purchasable) {
       showToast(SHOP_NOTICES[shopState]);
       return;
     }
     const label = itemLabel({ ...product, size });
+    if (isBundle(product)) {
+      try {
+        const parts = bundleProducts(product, products);
+        const line = { ...product, lineId: newId(), bundleItems: parts.map((part) => part.id), bundleSizes,
+          clubYearChoice: clubYearChoice || bundleYearChoices(parts)[0] };
+        const selected = bundleLines(product, parts, line);
+        if (checkoutLines.length + selected.length > MAX_CHECKOUT_ITEMS) throw new Error(`A basket can contain up to ${MAX_CHECKOUT_ITEMS} items.`);
+        const unavailable = selected.find((part) => stockLeft(part, part.size) <= 0
+          || (part.category === 'MERCHANDISE' && !Object.hasOwn(productLimits(part) || {}, part.size))
+          || (part.category === 'EVENTS' && eventShopState(part) !== 'open'));
+        if (unavailable) throw new Error(`${itemLabel(unavailable)} is unavailable.`);
+        setCart((prev) => [...prev, line]);
+        showToast(`${label} added to basket`);
+      } catch (error) {
+        showToast(error.message);
+      }
+      return;
+    }
     if (stockLeft(product, size) <= 0) {
       showToast(`${label} is sold out`);
       return;
@@ -194,8 +243,9 @@ export default function App() {
     setCart((prev) => (waiting ? [...waiting, ...prev.filter((line) => !waiting.some((saved) => saved.lineId === line.lineId))] : prev)
       .map((line) => {
         const product = products.find((candidate) => candidate.id === line.id);
-        if (!product || (product.category === 'MERCHANDISE' && !Object.hasOwn(productLimits(product) || {}, line.size))) return null;
-        return { ...withClubYear(product, line.clubYearChoice), lineId: line.lineId, ...(line.size ? { size: line.size } : {}) };
+        if (!product) return Array.isArray(line.bundleItems) ? draftLine(line, line) : null;
+        if (product.category === 'MERCHANDISE' && !Array.isArray(line.bundleItems) && !Object.hasOwn(productLimits(product) || {}, line.size)) return null;
+        return draftLine(product, line);
       })
       .filter(Boolean));
   }, [products, catalogueLive]);
@@ -230,7 +280,7 @@ export default function App() {
     setBasketLink(null);
     const lines = result.items.map((item) => {
       const product = products.find((candidate) => candidate.id === item.id);
-      return product ? { ...withClubYear(normaliseProduct(product), item.clubYearChoice), lineId: item.lineId, ...(item.size ? { size: item.size } : {}) } : null;
+      return product || Array.isArray(item.bundleItems) ? draftLine(product || { name: 'Unavailable bundle' }, item) : null;
     }).filter(Boolean);
     waitingDraft.current = null;
     setCart(lines);
@@ -247,10 +297,10 @@ export default function App() {
     setIsCartOpen(true);
   }, [basketLink, catalogueLive, products]);
 
-  useEffect(() => { if (!waitingDraft.current) setPeople((prev) => assignLines(prev, cart, newId)); }, [cart]);
+  useEffect(() => { if (!waitingForDraft && !bundleError) setPeople((prev) => assignLines(prev, checkoutLines, newId)); }, [checkoutLines, bundleError, waitingForDraft]);
   useEffect(() => { if (!cart.length && !waitingDraft.current) setResumeLink(null); }, [cart.length]);
   // A checkout refusal (e.g. "needs a membership") describes the basket it was given, so it goes once the basket changes.
-  const cartKey = cart.map((line) => line.lineId).join('|');
+  const cartKey = JSON.stringify(cart.map(basketItem));
   const refusedCartKey = useRef(cartKey);
   useEffect(() => {
     if (refusedCartKey.current !== cartKey) setCheckoutError('');
@@ -270,10 +320,11 @@ export default function App() {
     }
     if (waitingDraft.current) return;
     if (!cart.length && !people.length && !checkoutEmail) clearDraft();
-    else saveDraft({ email: checkoutEmail, people, cart: cart.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })), isAnnual, resumeLink, wording: checkoutWording() });
+    else saveDraft({ email: checkoutEmail, people, cart: cart.map(basketItem), isAnnual, resumeLink, wording: checkoutWording() });
   }, [currentPage, cart, people, checkoutEmail, isAnnual, resumeLink]);
 
   const handleStartCheckout = () => {
+    if (bundleError) return;
     setCheckoutError('');
     setCheckoutErrors([]);
     setFocusPersonId(null);
@@ -288,7 +339,7 @@ export default function App() {
     clearDraft();
     setCheckoutEmail('');
     setCheckoutErrors([]);
-    setPeople(assignLines([], cart, newId));
+    setPeople(assignLines([], checkoutLines, newId));
   };
 
   const handleBackToBasket = () => {
@@ -308,7 +359,7 @@ export default function App() {
     }
     const errors = [
       ...(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checkoutEmail.trim()) ? [] : ['Enter a valid email address to receive your receipt.']),
-      ...validateCheckout({ lines: cart, people })
+      ...(bundleError ? [bundleError] : validateCheckout({ lines: checkoutLines, people }))
     ];
     if (errors.length) {
       setCheckoutErrors(errors);
@@ -322,7 +373,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: checkoutEmail.trim(),
-          items: cart.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })),
+          items: cart.map(basketItem),
           people,
           discountCode: activePromo?.code || '',
           billingMode: annualBilling ? 'annual' : 'monthly',
@@ -335,7 +386,7 @@ export default function App() {
       const order = await response.json();
       if (!response.ok) {
         if (order.code === 'wording_changed') refreshConsentWording();
-        if (['membership_required', 'renews_via_justgo', 'membership_active', 'renewal_unconfirmed', 'sold_out', 'club_year_unavailable', 'already_held', 'payment_processing', 'already_paid'].includes(order.code)) {
+        if (['membership_required', 'renews_via_justgo', 'membership_active', 'renewal_unconfirmed', 'sold_out', 'club_year_unavailable', 'bundle_unavailable', 'already_held', 'payment_processing', 'already_paid'].includes(order.code)) {
           refusedCartKey.current = cartKey;
           setCheckoutError(order.error);
           if (order.code === 'sold_out') refreshAvailability();
@@ -394,8 +445,8 @@ export default function App() {
     }).catch((error) => setCheckoutError(error.message));
   }, []);
   const calculations = useMemo(() => {
-    const expanded = withMembershipAutoRenew(expandClubYearLines(cart), expandPeopleLines(people, cart), membershipAutoRenew);
-    const holders = expandPeopleLines(people, cart).map((person) => ({ ...person, membershipId: person.id }));
+    const expanded = withMembershipAutoRenew(expandClubYearLines(checkoutLines), expandPeopleLines(people, checkoutLines), membershipAutoRenew);
+    const holders = expandPeopleLines(people, checkoutLines).map((person) => ({ ...person, membershipId: person.id }));
     const records = new Map(people.filter((person) => person.volunteerPreview
       && ['firstName', 'lastName', 'dob'].every((key) => person[key] === person.volunteerPreview[key]))
       .map((person) => [person.id, person.volunteerPreview]));
@@ -405,7 +456,7 @@ export default function App() {
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
     return calculateCart(applyTripDiscounts(applyVolunteerBenefits(expanded, holders, records, volunteerTiers), holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [cart, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
+  }, [checkoutLines, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew]);
 
   const cartGroups = useMemo(() => {
     const groups = new Map();
@@ -424,6 +475,10 @@ export default function App() {
   };
 
   const getPricedItemDetails = (item) => {
+    if (isBundle(item)) {
+      const parts = calculations.items.filter((part) => part.bundle?.lineId === item.lineId);
+      return { displayPrice: parts.reduce((sum, part) => sum + part.displayPrice, 0), label: bundleTermLabel(item.bundleTerm) };
+    }
     const parts = calculations.items.filter((pricedItem) => pricedItem.sourceLineId === item.lineId);
     const priced = parts.length ? parts : calculateCart(expandClubYearLines([item]), annualBilling).items;
     return { displayPrice: priced.reduce((sum, part) => sum + part.displayPrice, 0), label: priced.map((part) => part.label).join(' + ') };
@@ -445,12 +500,12 @@ export default function App() {
     if (currentPage === 'checkout') {
       return cart.length ? (
         <CheckoutPage
-          lines={cart}
+          lines={checkoutLines}
           people={people}
           onPeopleChange={setPeople}
           email={checkoutEmail}
           onEmailChange={setCheckoutEmail}
-          serverErrors={checkoutErrors}
+          serverErrors={bundleError ? [bundleError, ...checkoutErrors] : checkoutErrors}
           focusPersonId={focusPersonId}
           busy={checkoutBusy}
           total={calculations.total}
@@ -561,7 +616,7 @@ export default function App() {
             <div>
             <p className="FooterCopyright">© {new Date().getFullYear()} Forth Canoe Club. All Rights Reserved.</p>
             <p className="FooterMeta">Forth Canoe Club is a Registered Scottish Charity (SC050275)</p>
-            <p className="FooterMeta SpaceT1">Harrison Park, Polwarth, Edinburgh EH11 1ED</p>
+            <p className="FooterMeta SpaceT1">Harrison Park, Polwarth, Edinburgh EH11 1EQ</p>
             </div>
           </div>
           <div className="FooterLinks">
@@ -633,11 +688,12 @@ export default function App() {
                       <div className="CartItemRow">
                         <div>
                           <h4 className="CartItemTitle">{itemLabel(item)}</h4>
+                          {isBundle(item) && <p className="CartItemMeta">{bundleDetails.get(item.lineId)?.selected.map(itemLabel).join(', ')}</p>}
                           {item.eventSchedule && <p className="text_container text_container_note">{eventScheduleLabel(item.eventSchedule)}</p>}
-                          {clubYearChoices(item).length > 1 && (
-                            <select value={item.clubYearChoice} onChange={(event) => setGroupClubYear(key, event.target.value)}
+                          {(bundleDetails.get(item.lineId)?.years || clubYearChoices(item)).length > 1 && (
+                            <select value={item.clubYearChoice || bundleDetails.get(item.lineId)?.years[0]} onChange={(event) => setGroupClubYear(key, event.target.value)}
                               className="FormInput CartClubYear" aria-label={`Club year for ${itemLabel(item)}`}>
-                              {clubYearChoices(item).map((choice) => <option key={choice} value={choice}>{choiceLabel(choice, item)}</option>)}
+                              {(bundleDetails.get(item.lineId)?.years || clubYearChoices(item)).map((choice) => <option key={choice} value={choice}>{choiceLabel(choice, item)}</option>)}
                             </select>
                           )}
                           <span className="CartItemMeta">
@@ -656,9 +712,11 @@ export default function App() {
                           </button>
                           <span className="CartItemQuantity" aria-label={`${lines.length} in basket`}>{lines.length}</span>
                           <button
-                            onClick={() => addToCart(item, item.size || '', item.clubYearChoice)}
+                            onClick={() => addToCart(item, item.size || '', item.clubYearChoice, item.bundleSizes)}
                             className="CartRemoveButton"
-                            disabled={!purchasable || stockLeft(item, item.size || '') <= 0}
+                            disabled={!purchasable || (isBundle(item)
+                              ? !bundleDetails.get(item.lineId) || bundleDetails.get(item.lineId).selected.some((part) => stockLeft(part, part.size) <= 0)
+                              : stockLeft(item, item.size || '') <= 0)}
                             aria-label={`Add another ${itemLabel(item)}`}
                             title="Add another"
                           >
@@ -746,6 +804,9 @@ export default function App() {
                       Annual Saving: -£{calculations.annualSaving.toFixed(2)}
                     </div>
                   )}
+                  {calculations.bundleDiscountValue > 0 && <div className="CartSummaryLine">
+                    Bundle discount: -£{calculations.bundleDiscountValue.toFixed(2)}
+                  </div>}
                   {activePromo && calculations.promoDiscountValue > 0 && (
                     <div className="CartSummaryLine">
                       {activePromo.type !== 'multiplier'
@@ -757,6 +818,7 @@ export default function App() {
                     Total £{calculations.total.toFixed(2)}
                   </div>
                   {checkoutError && <p className="StatusText StatusTextError" role="alert">{checkoutError}</p>}
+                  {bundleError && bundleError !== checkoutError && <p className="StatusText StatusTextError" role="alert">{bundleError}</p>}
                   {!purchasable && <p className="StatusText" role="status">
                     {SHOP_NOTICES[shopState]}
                     {shopState === 'unavailable' && <>{' '}<button type="button" className="EditorCommand" disabled={catalogueRefresh.refreshing} onClick={() => void refreshAvailability()}>Try again</button></>}
@@ -765,7 +827,7 @@ export default function App() {
                 <button
                   onClick={handleStartCheckout}
                   className="CheckoutButton"
-                  disabled={!purchasable}
+                  disabled={!purchasable || Boolean(bundleError)}
                 >
                   <CreditCard className="IconMd" />
                   Checkout

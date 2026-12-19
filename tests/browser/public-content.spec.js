@@ -49,28 +49,62 @@ test('returning to a page loads published edits without a full reload', async ({
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
 });
 
-test('both published home booking links fit above the fold at 390 × 844', async ({ page }) => {
+test('homepage shortcuts replace duplicate hero booking buttons at 390 × 844', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.unroute('**/content/pages/*.json');
   await page.goto('/');
   const hero = page.locator('.HomeHero');
   const consent = page.getByRole('region', { name: 'Google Analytics choice' });
   const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
-  const humanitix = hero.locator(`a[href="${humanitixUrl}"]`);
-  const club = hero.locator('a[href="/membership"]');
-  for (const link of [humanitix, club]) {
+  const heroLinks = [hero.locator(`a[href="${humanitixUrl}"]`), hero.locator('a[href="/membership"]')];
+  for (const link of heroLinks) {
+    await expect(link).toHaveCount(1);
+    await expect(link).toBeHidden();
+  }
+  const shortcuts = page.getByRole('navigation', { name: 'Homepage shortcuts' });
+  const membership = shortcuts.getByRole('link', { name: 'Membership', exact: true });
+  const beginners = shortcuts.getByRole('link', { name: 'Beginners', exact: true });
+  for (const link of [membership, beginners]) {
     await expect(link).toBeInViewport({ ratio: 1 });
     const box = await link.boundingBox();
     expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
   }
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-  await club.click();
+  await membership.click();
   await expect(page).toHaveURL(/\/membership$/);
 
-  await page.goto('/beginners');
+  await page.goto('/');
+  await beginners.click();
+  await expect(page).toHaveURL(/\/beginners$/);
   await expect(page.locator(`main a[href="${humanitixUrl}"]`).first()).toBeVisible();
   await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await expect(shortcuts).toHaveCount(0);
+  for (const link of heroLinks) await expect(link).toBeVisible();
+});
+
+test('contact page links every published email and loads Google Maps only on request', async ({ page }) => {
+  const mapRequests = [];
+  await page.route('https://www.google.com/maps**', (route) => {
+    mapRequests.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<p>Map</p>' });
+  });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/contact-us');
+  for (const address of ['secretary', 'commodore', 'safeguarding', 'treasurer', 'safety', 'jack.watt', 'comp.rep', 'supported.paddling']) {
+    await expect(page.locator(`main a[href="mailto:${address}@forthcanoeclub.co.uk"]`).first()).toBeVisible();
+  }
+  await expect(page.getByRole('link', { name: 'Facebook' })).toHaveAttribute('href', 'https://www.facebook.com/forth.canoeclub');
+  await expect(page.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://www.instagram.com/forthcanoeclub');
+
+  await expect(page.locator('main iframe')).toHaveCount(0);
+  expect(mapRequests).toEqual([]);
+  await page.getByRole('button', { name: 'Show map' }).click();
+  await expect(page.locator('main iframe')).toHaveAttribute('src', /^https:\/\/www\.google\.com\/maps\?q=Forth%20Canoe%20Club.*&output=embed$/);
+  await expect.poll(() => mapRequests.length).toBe(1);
 });
 
 test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
@@ -355,6 +389,29 @@ test('the shop offers only products loaded on this visit, and pauses buying whil
   await expect(checkout).toBeDisabled();
   await context.setOffline(false);
   await expect(checkout).toBeEnabled();
+});
+
+test('one click adds the selected bundle and its sizes survive reload into checkout review', async ({ page }) => {
+  const tee = { id: 'tee', name: 'Club tee', category: 'MERCHANDISE', type: 'merchandise', basePrice: 20,
+    description: 'Club shirt', variants: [{ size: 'S', stock: 1 }, { size: 'M', stock: 1 }] };
+  const voucher = PRODUCTS.find((item) => item.type === 'voucher');
+  const bundle = { id: 'welcome-bundle', name: 'Welcome pack', category: 'BUNDLES', type: 'bundle', basePrice: 10,
+    description: 'Two items together', bundleTerm: 'annual', bundleItems: [tee.id, voucher.id] };
+  await page.route('**/api/availability', (route) => route.fulfill({ json: { products: [tee, voucher, bundle], availability: {} } }));
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'BUNDLES', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Club tee size' }).selectOption('M');
+  await page.getByRole('button', { name: 'Add Welcome pack to basket', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Club tee (M), Course place voucher', { exact: true })).toBeVisible();
+  await expect(page.getByText('Total: £70.00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('bundle@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Welcome pack (annual bundle)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Club tee (M)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Includes a £10.00 bundle discount on the first payment.', { exact: true })).toBeVisible();
 });
 
 test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {

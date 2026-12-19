@@ -15,7 +15,8 @@ import { appCheckMiddleware } from './src/server/appCheck.js';
 import { getFirestore as getAdminFirestore, Timestamp, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { contentDisposition, findSafeguardingPolicy, isPdf } from './src/utils/safeguardingPolicies.js';
 import { calculateCart, expandClubYearLines, expandPeopleLines, withMembershipAutoRenew, NEXT_YEAR_LINE_SUFFIX } from './src/utils/pricing.js';
-import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, londonMidnight, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
+import { BUNDLE_LINE_SEPARATOR, MAX_CHECKOUT_ITEMS, bundleLines, bundleProducts, checkoutChargeLines, isBundle } from './src/utils/bundles.js';
+import { clubYearOf, clubYearDates, clubYearLabel, clubYearKind, resolveClubYearChoice, holdsForClubYear, holdsSubscriptionFrom } from './src/utils/clubYear.js';
 import { createRecurringSubscription, nextBillingDate } from './src/server/recurringSubscription.js';
 import { summariseVoucherCodes, voucherScope } from './src/utils/vouchers.js';
 import { DISCOUNT_TYPES, discountDisplayStatus, discountFailure } from './src/utils/discountCodes.js';
@@ -40,7 +41,7 @@ import { CURRENT_MEMBERSHIP_VERSION, CURRENT_ORDER_VERSION } from './src/utils/s
 import { toPence, toPounds, newOrderGroups, paymentFailureRecord, orderPersonReference } from './src/utils/orders.js';
 import { resolveOrderPeople } from './src/server/orderPeople.js';
 import { householdForPerson, HOUSEHOLD_MEMBER_FIELDS, householdGroupKey } from './src/utils/households.js';
-import { lineHolders, stripeItemLines, activeSubscriptionItems, subscriptionLive, endedAtCutoff, isRecurringLine } from './src/utils/subscriptions.js';
+import { lineHolders, stripeItemLines, activeSubscriptionItems, subscriptionLive, endedAtCutoff, isRecurringLine, memberSubscriptionItemMatches } from './src/utils/subscriptions.js';
 import { pricingYear, renewalPrice } from './src/utils/subscriptionContinuation.js';
 import { registerGdprRoutes } from './src/server/gdpr.js';
 import { registerPagePublishingRoutes } from './src/server/pagePublishing.js';
@@ -84,7 +85,7 @@ import { createAttention, registerAttentionRoutes } from './src/server/attention
 import { RETRY_LINK_DAYS, invoiceFailureEmail, invoicePeriodStart, orderFailureEmail, subscriptionPaymentReceipt, paidUpTo, restartBasket, retryBasket,
   subscriptionStoppedEmail, treasurerFailureEmail } from './src/utils/failedPayments.js';
 import { writePurchaseTerms, loadTerms, loadEntitlements, loadPurchases, endTermItems } from './src/server/membershipTerms.js';
-import { membershipRenewalFailureEmail, membershipRenewalGraceEnd } from './src/utils/membershipRenewal.js';
+import { membershipRenewalGraceEnd } from './src/utils/membershipRenewal.js';
 import { createPaymentLink, resolvePaymentLink } from './src/server/paymentLinks.js';
 import { normalEmailBlocked, suppressesNormalEmail } from './src/server/emailSuppression.js';
 
@@ -563,7 +564,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
   }
 };
 
-const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, membershipRenewalConsent = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null }) => {
+const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discountPence = 0, status, stripeSessionId = '', discountCode = '', people = [], siteUrl = '', billingMode = 'annual', basketBillingMode = null, receiptTokenHash = '', stockProductIds = [], policyVersions = null, noticeAgreement = null, subscriptionPlan = null, membershipRenewalConsent = null, retryOf = '', restartOf = '', photoConsentAsked = false, payment = null }) => {
   if (!adminDb) throw new Error('Firebase Admin SDK is not configured.');
   await adminDb.collection('orders').doc(orderRef).create({
     schemaVersion: CURRENT_ORDER_VERSION,
@@ -582,6 +583,7 @@ const createFirestoreOrder = async ({ orderRef, email, items, totalPence, discou
     status,
     siteUrl,
     billingMode,
+    ...(basketBillingMode ? { basketBillingMode } : {}),
     receiptTokenHash,
     ...newOrderGroups(stripeSessionId),
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
@@ -921,7 +923,7 @@ const recordSubscriptionGroup = async ({ order, orderRef, group, subscription, c
   for (const membershipId of membershipIds) {
     // Members see what they receive and who pays for it, even when the subscription belongs to someone else.
     const received = items.filter((item) => item.membershipIds.includes(membershipId)).map(({ lineId, productId, name, monthlyAmount, yearlyAmount, clubYear, membershipAutoRenew, membershipTier }) => ({
-      subscriptionId: subscription.id, lineId, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear, membershipAutoRenew, membershipTier,
+      subscriptionId: subscription.id, lineId, orderRef, productId, name, interval, ...(interval === 'year' ? { yearlyAmount } : { monthlyAmount }), clubYear, membershipAutoRenew, membershipTier,
       payerEmail: order.email, status: 'active', startedAt: order.paidAt || now }));
     batch.set(adminDb.collection('memberships').doc(membershipId), {
       subscriptionIds: FieldValue.arrayUnion(subscription.id), subscriptionItems: FieldValue.arrayUnion(...received) }, { merge: true });
@@ -1545,7 +1547,7 @@ app.post('/api/stripe/webhook', rateLimit(100, 60 * 1000), express.raw({ type: '
     }
     res.json({ received: true });
   } catch (error) {
-    console.error('Stripe webhook error:', error.message);
+    console.error('Stripe webhook processing failed.');
     res.status(500).send('Payment processing could not complete.');
   }
 });
@@ -1888,7 +1890,7 @@ const stopSubscriptionItems = async (reference, record, ending, admin, action, r
     const data = member.data();
     endTermItems(batch, terms.get(member.id) || [], (item) => isEnding(item), paidUntil || now);
     batch.update(member.ref, {
-      subscriptionItems: (data.subscriptionItems || []).map((item) => isEnding(item) && item.status === 'active'
+      subscriptionItems: (data.subscriptionItems || []).map((item) => memberSubscriptionItemMatches(item, document.id, record, endingKeys)
         ? { ...item, status: 'cancelled', cancelledAt: now, ...(paidUntil ? { paidUntil } : {}) } : item),
       updatedAt: now
     });
@@ -1974,7 +1976,7 @@ const deleteRecords = async (req, res, ids) => {
       try { results.push({ id, ...await deleteReportRecord({ db: adminDb, kind: req.params.kind, id, reason, admin, auditSecret,
         stopSubscriptionItems, resolveOrderPeople, readStock, limitedProductIds, dropHold }) }); }
       catch (error) {
-        console.error('Admin record deletion failed:', id, error.message);
+        console.error('Admin record deletion failed.');
         results.push({ id, status: 502, error: 'Could not complete deletion. Payments may have stopped; check and retry.' });
       }
     }
@@ -2475,7 +2477,7 @@ const startCheckout = async (req, res, credit = null) => {
     // Credits are priced as one payment: there is no Stripe subscription to take monthly debits.
     const billingMode = credit ? 'annual' : req.body.billingMode ?? 'annual';
     if (!credit && !stripeKey('STRIPE_SECRET_KEY')) return res.status(503).json({ error: 'Online payments are not configured.' });
-    if (!isValidEmail(email) || !Array.isArray(requestedItems) || requestedItems.length === 0 || requestedItems.length > 20 || !['annual', 'monthly'].includes(billingMode)) {
+    if (!isValidEmail(email) || !Array.isArray(requestedItems) || requestedItems.length === 0 || requestedItems.length > MAX_CHECKOUT_ITEMS || !['annual', 'monthly'].includes(billingMode)) {
       return res.status(400).json({ error: 'Enter a valid email address and include at least one item.' });
     }
 
@@ -2495,21 +2497,41 @@ const startCheckout = async (req, res, credit = null) => {
     const catalog = resolveCatalogue(catalogSnapshot.docs.map((document) => ({ ...document.data(), id: document.id })), requestNow(req));
     const lineIds = requestedItems.map((item) => typeof item?.lineId === 'string' ? item.lineId.slice(0, 64) : '');
     const catalogItems = requestedItems.map((item) => catalog.find((product) => product.id === item?.id));
-    if (catalogItems.some((item) => !item || item.type === 'external' || !Number.isFinite(item.basePrice) || item.basePrice < 0) || lineIds.some((id) => !id || id.includes(NEXT_YEAR_LINE_SUFFIX)) || new Set(lineIds).size !== lineIds.length) {
+    if (catalogItems.some((item) => !item || item.type === 'external' || !Number.isFinite(item.basePrice) || item.basePrice < 0) || lineIds.some((id) => !id || id.includes(NEXT_YEAR_LINE_SUFFIX) || id.includes(BUNDLE_LINE_SEPARATOR)) || new Set(lineIds).size !== lineIds.length) {
       return res.status(400).json({ error: 'Your basket contains an unavailable item. Please refresh the shop.' });
     }
     const now = requestNow(req);
-    const checkoutHasMembership = catalogItems.some(isMembership);
-    if (checkoutHasMembership && typeof req.body.membershipAutoRenew !== 'boolean') {
+    const hasBundle = catalogItems.some(isBundle);
+    let selected;
+    try {
+      selected = catalogItems.flatMap((item, index) => {
+        const request = requestedItems[index];
+        const lineId = lineIds[index];
+        if (isBundle(item)) {
+          if (credit) throw new Error('Credit the individual items instead of a bundle.');
+          if (lineId.length + BUNDLE_LINE_SEPARATOR.length + 2 > 64) throw new Error('This bundle could not be identified. Remove it and add it again.');
+          const parts = bundleProducts(item, catalog, request);
+          return bundleLines(item, parts, { ...request, lineId }, now);
+        }
+        if (request.bundleItems !== undefined) throw new Error(`${item.name} is no longer sold as a bundle. Remove it to continue.`);
+        return { ...item, lineId,
+          ...(isMerchandise(item) ? { size: typeof request.size === 'string' ? request.size.trim().slice(0, 40) : '' } : {}),
+          ...(clubYearKind(item) ? { clubYearChoice: resolveClubYearChoice(item, request.clubYearChoice, now) } : {}) };
+      });
+    } catch (error) {
+      return res.status(400).json({ code: 'bundle_unavailable', error: error.message });
+    }
+    if (selected.length > MAX_CHECKOUT_ITEMS) {
+      return res.status(400).json({ code: 'bundle_unavailable', error: `A basket can contain up to ${MAX_CHECKOUT_ITEMS} items, including the items in any bundles.` });
+    }
+    const checkoutHasMembership = selected.some(isMembership);
+    if (!credit && checkoutHasMembership && typeof req.body.membershipAutoRenew !== 'boolean') {
       return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
     }
     if (req.body.membershipAutoRenew !== undefined && typeof req.body.membershipAutoRenew !== 'boolean') {
       return res.status(400).json({ error: 'Choose whether membership should renew automatically.' });
     }
-    const membershipAutoRenew = checkoutHasMembership && req.body.membershipAutoRenew === true;
-    const selected = catalogItems.map((item, index) => ({ ...item, lineId: lineIds[index],
-      ...(isMerchandise(item) ? { size: typeof requestedItems[index]?.size === 'string' ? requestedItems[index].size.trim().slice(0, 40) : '' } : {}),
-      ...(clubYearKind(item) ? { clubYearChoice: resolveClubYearChoice(item, requestedItems[index]?.clubYearChoice, now) } : {}) }));
+    const membershipAutoRenew = !credit && checkoutHasMembership && req.body.membershipAutoRenew === true;
     const offSale = selected.find((item) => clubYearKind(item) && !item.clubYearChoice);
     if (offSale) {
       return res.status(400).json({ code: 'club_year_unavailable', error: `${offSale.name} is not on sale for the club year chosen. Choose the club year again in your basket.` });
@@ -2716,6 +2738,7 @@ const startCheckout = async (req, res, credit = null) => {
     }
     const items = pricing.items.map((item) => ({
       id: item.id, lineId: item.lineId, name: item.name, category: item.category, type: item.type, pricingMode: item.pricingMode, pricePence: toPence(item.displayPrice),
+      ...(item.bundle ? { bundle: item.bundle, bundleDiscountPence: toPence(item.bundleSaving) } : {}),
       monthly: Boolean(item.monthlyBilling && item.monthlyAmount > 0),
       ...(item.interval === 'year' && item.yearlyAmount > 0 ? { yearly: true } : {}),
       ...(item.volunteerBenefit ? { volunteerBenefit: true } : {}),
@@ -2761,9 +2784,10 @@ const startCheckout = async (req, res, credit = null) => {
     const creditId = credit ? `credit_${crypto.randomBytes(16).toString('hex')}` : '';
     await createFirestoreOrder({ orderRef, email, items, totalPence, discountPence: toPence(pricing.promoDiscountValue), status: 'pending',
       discountCode: discountDocument?.id || '', stripeSessionId: freeSessionId || creditId,
+      basketBillingMode: hasBundle ? billingMode : null,
       people: storedPeople, siteUrl, billingMode: hasRecurringItem ? 'monthly' : 'annual', receiptTokenHash: hashAccessToken(receiptToken), stockProductIds: reservedStockIds, policyVersions,
       noticeAgreement: notices.versions.length ? { versions: notices.versions, agreedAt: Timestamp.now(), ...(credit ? { recordedBy: credit.creditedBy } : {}) } : null, subscriptionPlan,
-      membershipRenewalConsent: selected.some(isMembership) ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
+      membershipRenewalConsent: !credit && checkoutHasMembership ? { enabled: membershipAutoRenew, agreedAt: Timestamp.now() } : null,
       photoConsentAsked: people.length > 0, payment: credit,
       retryOf: retried && retried.order.status === 'payment_failed' ? retried.reference.id : '', restartOf });
     orderCreated = true;
@@ -2809,10 +2833,16 @@ const startCheckout = async (req, res, credit = null) => {
     }).join('; ');
     // Nothing due now but monthly payments to come: Checkout only saves the payment details.
     const setupOnly = totalPence === 0;
-    const charged = items.filter((item) => item.pricePence > 0);
+    const charges = checkoutChargeLines(items);
+    const charged = charges.filter((item) => item.pricePence > 0);
+    const checkoutText = [
+      ...(debitText ? [`Your payment details are saved for ${debitText}, until you cancel.`] : []),
+      ...charges.filter((item) => item.pricePence === 0 && item.description).map((item) => `${item.name}: ${item.description}`)
+    ].join('\n');
     const lineItems = setupOnly ? [] : charged.flatMap((item, index) => [
       [`line_items[${index}][price_data][currency]`, 'gbp'],
-      [`line_items[${index}][price_data][product_data][name]`, item.clubYear ? `${itemLabel(item)} – ${item.label}` : itemLabel(item)],
+      [`line_items[${index}][price_data][product_data][name]`, item.name],
+      ...(item.description ? [[`line_items[${index}][price_data][product_data][description]`, item.description.slice(0, 1000)]] : []),
       [`line_items[${index}][price_data][product_data][metadata][line_id]`, item.lineId],
       [`line_items[${index}][price_data][unit_amount]`, String(item.pricePence)],
       [`line_items[${index}][quantity]`, '1']
@@ -2827,7 +2857,7 @@ const startCheckout = async (req, res, credit = null) => {
         : [['payment_intent_data[metadata][order_ref]', orderRef],
           // Saves the card or bank account for the monthly direct debits set up after payment.
           ...(subscriptionPlan ? [['payment_intent_data[setup_future_usage]', 'off_session']] : [])]),
-      ...(debitText ? [['custom_text[submit][message]', `Your payment details are saved for ${debitText}, until you cancel.`.slice(0, 1200)]] : []),
+      ...(checkoutText ? [['custom_text[submit][message]', checkoutText.slice(0, 1200)]] : []),
       ['success_url', `${siteUrl}/payment-success?session_id={CHECKOUT_SESSION_ID}&receipt_token=${receiptToken}`],
       ['cancel_url', `${siteUrl}/membership`],
       ['metadata[order_ref]', orderRef],
@@ -3003,7 +3033,7 @@ app.get('/api/orders/:key/retry', rateLimit(20, 60 * 1000), async (req, res) => 
     if (refusal) return res.status(refusal.status).json({ code: refusal.code, error: refusal.error, ...orderSummary(reference.id, order) });
     const basket = retryBasket(order, clubYearOf(requestNow(req)));
     if (!basket.items.length) return res.status(410).json({ code: 'link_expired', error: 'What this order was for is no longer on sale.', ...orderSummary(reference.id, order) });
-    res.json({ ...orderSummary(reference.id, order), email: order.email, billingMode: order.billingMode === 'monthly' ? 'monthly' : 'annual',
+    res.json({ ...orderSummary(reference.id, order), email: order.email, billingMode: (order.basketBillingMode || order.billingMode) === 'monthly' ? 'monthly' : 'annual',
       discountCode: order.discountCode || '', ...basket, people: await retryPeople(order, basket.people) });
   } catch (error) {
     console.error('Could not load a retry link:', error.message);

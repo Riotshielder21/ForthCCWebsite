@@ -10,6 +10,7 @@ import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'fireba
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { PRODUCTS } from '../tests/fixtures/products.js';
 import { assignLines } from '../src/utils/checkout.js';
+import { basketItem, bundleLines } from '../src/utils/bundles.js';
 import { DEFAULT_TRIP_DISCOUNTS, applyTripDiscounts } from '../src/utils/tripDiscount.js';
 import { calculateCart } from '../src/utils/pricing.js';
 import { eventAttendeeRows, justgoUploadRows, takingsSummary } from '../src/utils/adminReports.js';
@@ -86,8 +87,8 @@ const build = (productIds, fillers) => {
 const currentNoticeVersions = async () => Object.fromEntries((await db.collection('notices').get()).docs
   .filter((document) => document.data().currentVersion > 0).map((document) => [document.id, document.data().currentVersion]));
 const checkout = async (emailAddress, { lines, people }, extra = {}, headers = {}) => call('POST', '/api/checkout-session', { body: {
-  email: emailAddress, items: lines.map(({ id, lineId, size, clubYearChoice }) => ({ id, lineId, ...(size ? { size } : {}), ...(clubYearChoice ? { clubYearChoice } : {}) })), people, billingMode: 'annual',
-  membershipAutoRenew: true, noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
+  email: emailAddress, items: lines.map(basketItem), people, billingMode: 'annual',
+  membershipAutoRenew: false, noticeVersions: await currentNoticeVersions(), wording: checkoutWording(), ...extra }, headers });
 const sendWebhook = async (event) => {
   const payload = JSON.stringify(event);
   const timestamp = Math.floor(Date.now() / 1000);
@@ -342,6 +343,40 @@ await test('adult membership plus boat hire is recorded on the membership, custo
   const customer = await call('GET', `/api/admin/customer?q=${encodeURIComponent(alex)}`, { headers: admin });
   assert.equal(customer.json.memberships.length, 1);
   assert.deepEqual(customer.json.memberships[0].privileges, ['ANNUAL BOAT & KIT HIRE']);
+});
+
+await test('an annual bundle checks out at its own terms and fulfils membership, subscription, merchandise and voucher', async () => {
+  const tee = { id: `E2E-BUNDLE-TEE-${run}`, name: 'Starter tee', category: 'MERCHANDISE', basePrice: 18,
+    variants: [{ size: 'M', stock: 1 }] };
+  const parts = [...['membership-adult', 'blue-sub', 'vouchers'].map((id) => PRODUCTS.find((item) => item.id === id)), tee];
+  const bundle = { id: `E2E-BUNDLE-${run}`, name: 'Club starter bundle', category: 'BUNDLES', bundleTerm: 'annual',
+    bundleItems: parts.map((part) => part.id), basePrice: 12.35 };
+  const lines = [{ ...bundle, lineId: `starter-${run}`, bundleSizes: { [tee.id]: 'M' }, clubYearChoice: 'this' }];
+  const at = clubYearDates(clubYearOf()).start;
+  const when = testNow(at);
+  const address = email('bundle-checkout');
+  const people = assignLines([], bundleLines(bundle, parts, lines[0], at), makeId)
+    .map((person) => ({ ...person, ...adultDetails({ email: address, lastName: 'Bundle' }) }));
+  await Promise.all([tee, bundle].map(({ id, ...fields }) => db.collection('products').doc(id).set(fields)));
+  try {
+    const changed = await checkout(address, { lines: [{ ...lines[0], bundleTerm: 'monthly' }], people }, {}, when);
+    assert.equal(changed.json.code, 'bundle_unavailable');
+    const orderRef = await buy(address, { lines, people }, { billingMode: 'monthly' }, when);
+    const order = (await db.collection('orders').doc(orderRef).get()).data();
+    assert.equal(order.status, 'paid');
+    assert.deepEqual(order.items.map((item) => item.id), bundle.bundleItems);
+    assert.ok(order.items.every((item) => item.bundle.lineId === lines[0].lineId));
+    assert.equal(order.items.reduce((sum, item) => sum + item.bundleDiscountPence, 0), 1235);
+    assert.equal(order.items.reduce((sum, item) => sum + item.pricePence, 0), order.totalPence);
+    assert.equal(order.subscriptionPlan.groups[0].interval, 'year');
+    const [member] = await membershipsFor(address);
+    assert.ok((await entitlementsOf(member.id)).some((item) => item.productId === 'blue-sub'));
+    assert.equal((await call('GET', '/api/availability')).json.availability[tee.id].remaining.M, 0);
+    const vouchers = await db.collection('discountCodes').where('orderRef', '==', orderRef).get();
+    assert.equal(vouchers.size, 1);
+  } finally {
+    await Promise.all([tee, bundle].map(({ id }) => db.collection('products').doc(id).delete()));
+  }
 });
 
 await test('an email only reveals that a record exists, names need the matching date of birth', async () => {
@@ -1837,6 +1872,7 @@ await test('a payer has one monthly subscription for everyone they pay for, carr
   const benAfter = (await db.collection('memberships').doc(benId).get()).data();
   const benGoldEnds = (await entitlementsOf(benId)).find((privilege) => privilege.productId === 'gold-sub').endedAt;
   assert.ok(benGoldEnds && benGoldEnds.toMillis() > Date.now(), 'Ben\'s gold entitlement runs to the date it is paid up to');
+  assert.equal(benAfter.subscriptionItems[0].orderRef, orderRef);
   assert.equal(benAfter.subscriptionItems[0].status, 'cancelled');
   assert.ok(!(await entitlementsOf(monaId)).find((privilege) => privilege.productId === 'gold-sub').endedAt);
   const benAudit = (await db.collection('auditLog').where('stripeSubscriptionId', '==', subscriptionId).get()).docs.map((document) => document.data());
@@ -2023,6 +2059,7 @@ await test('from January members buy next club year; a subscription starts now o
   const orderRef = await buy(payer, { ...basket, lines: basket.lines.map((line) => ({ ...line, clubYearChoice: line.id === 'gold-sub' ? 'this' : 'both' })) },
     { billingMode: 'monthly' }, january);
   const order = await orderData(orderRef);
+  assert.equal(order.membershipRenewalConsent.enabled, false, 'the membership renewal opt-out is recorded');
   assert.deepEqual(order.items.map(({ id, clubYear, pricePence }) => ({ id, clubYear, pricePence })).sort((a, b) => a.id.localeCompare(b.id) || a.clubYear - b.clubYear), [
     { id: 'gold-sub', clubYear: autumnYear, pricePence: 2400 },
     { id: 'membership-adult', clubYear: autumnYear, pricePence: order.items.find((item) => item.id === 'membership-adult' && item.clubYear === autumnYear).pricePence },
@@ -2043,6 +2080,28 @@ await test('from January members buy next club year; a subscription starts now o
   const membershipAgain = await checkout(payer, withChoice(build(['membership-adult'], [returning]), 'next'), {}, january);
   assert.equal(membershipAgain.status, 409);
   assert.equal(membershipAgain.json.code, 'membership_active');
+});
+
+await test('membership auto-renewal requires a choice and starts separately after the last prepaid term', async () => {
+  const payer = email('auto-renew');
+  const basket = build(['membership-adult', 'gold-sub'], [adultDetails({ firstName: 'Anne', lastName: 'Renewal', email: payer })]);
+  const twoYears = { ...basket, lines: basket.lines.map((line) => ({ ...line, clubYearChoice: line.id === 'gold-sub' ? 'this' : 'both' })) };
+  const missing = await checkout(payer, twoYears, { membershipAutoRenew: undefined }, january);
+  assert.equal(missing.status, 400, missing.text);
+  assert.match(missing.json.error, /choose whether membership should renew automatically/i);
+
+  const order = await orderData(await buy(payer, twoYears, { billingMode: 'monthly', membershipAutoRenew: true }, january));
+  assert.equal(order.membershipRenewalConsent.enabled, true);
+  assert.deepEqual(order.subscriptionPlan.groups.map(({ clubYear, interval, firstDebitAt, membershipAutoRenew }) =>
+    [clubYear, interval, firstDebitAt.toMillis(), membershipAutoRenew]), [
+    [autumnYear, 'month', Date.UTC(autumnYear + 1, 1, 1), false],
+    [autumnYear + 2, 'year', nextYear.end.getTime(), true]
+  ]);
+  assert.equal(new Set(order.stripeSubscriptionIds).size, 2);
+  const [member] = await membershipsFor(payer);
+  assert.equal(member.validUntil.toMillis(), nextYear.end.getTime(), 'auto-renewal does not grant an unpaid term');
+  assert.deepEqual(member.subscriptionItems.filter((item) => item.membershipAutoRenew).map((item) => [item.productId, item.clubYear]),
+    [['membership-adult', autumnYear + 2]]);
 });
 
 await test('yearly subscriptions take the rest of the club year now, then the full year every 1 March, sharing one subscription', async () => {
@@ -2866,6 +2925,9 @@ await test('a non-member is credited a membership with their items, recording th
   const details = adultDetails({ email: joiner, firstName: 'Credit', lastName: 'Joiner' });
   const result = await credit(joiner, build(['membership-adult', 'keyhire'], [details]), creditPayment({ method: 'complimentary', amountPence: 0, reference: '', note: 'Committee thank you' }));
   assert.equal(result.status, 200, result.text);
+  const order = await orderData(result.json.orderRef);
+  assert.equal(order.membershipRenewalConsent, undefined, 'a staff credit does not record a renewal choice on behalf of the member');
+  assert.equal(order.subscriptionPlan, undefined, 'a staff credit does not set up recurring billing');
   const [member] = await membershipsFor(joiner);
   assert.ok(member, 'the membership is created');
   assert.equal(member.firstName, 'Credit');
@@ -3038,6 +3100,10 @@ await test('Confirm all leaves a cancelled subscription cancelled, and it cannot
   const order = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub'], [details]), 'this'), { billingMode: 'monthly' }, autumn));
   const [subscriptionId] = order.stripeSubscriptionIds;
   const record = async () => (await db.collection('subscriptions').doc(subscriptionId).get()).data();
+  const [member] = await membershipsFor(payer);
+  const [summary] = member.subscriptionItems;
+  delete summary.orderRef;
+  await db.collection('memberships').doc(member.id).update({ subscriptionItems: [summary] });
   assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
   const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
   const key = /\/subscription\?key=([A-Za-z0-9_-]+)&answer=cancel/.exec(mail.body)[1];

@@ -24,6 +24,30 @@ export function parseContentLinks(value) {
   return parts;
 }
 
+// Invisible padding (for example Hangul filler) that editors have pasted into addresses to adjust spacing.
+const EMAIL_PADDING = '\\u00AD\\u115F\\u1160\\u200B-\\u200D\\u2060\\u3164\\uFEFF\\uFFA0';
+const EMAIL_PATTERN = new RegExp(
+  `[A-Za-z0-9._%+-]+[${EMAIL_PADDING}]*@[${EMAIL_PADDING}]*(?:[A-Za-z0-9-]+[${EMAIL_PADDING}]*\\.[${EMAIL_PADDING}]*)+[A-Za-z]{2,}\\b`, 'g');
+const STRIP_PADDING = new RegExp(`[${EMAIL_PADDING}]`, 'g');
+
+export function splitEmailAddresses(text) {
+  const parts = [];
+  let start = 0;
+  for (const match of text.matchAll(EMAIL_PATTERN)) {
+    if (match.index > start) parts.push({ text: text.slice(start, match.index) });
+    const email = match[0].replace(STRIP_PADDING, '');
+    parts.push({ text: email, email });
+    start = match.index + match[0].length;
+  }
+  if (start < text.length) parts.push({ text: text.slice(start) });
+  return parts;
+}
+
+export const emailHref = (value) => {
+  const email = typeof value === 'string' ? splitEmailAddresses(value).find((part) => part.email)?.email : '';
+  return email ? `mailto:${email}` : undefined;
+};
+
 export function validateContentLinks(value) {
   for (const part of parseContentLinks(value)) {
     if (part.url && !safeTileUrl(part.url)) throw new Error('Links must use HTTPS, a website-relative URL, or mailto.');

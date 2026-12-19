@@ -16,7 +16,8 @@ export function lastExpectedRun(job, now) {
   // February is outside daylight saving; avoid searching a year minute by minute for the seasonal job.
   if (config.annual) {
     const year = Number(parts.formatToParts(new Date(cutoff)).find((part) => part.type === 'year').value);
-    return [Date.UTC(year, 1, 15, 9), Date.UTC(year, 1, 1, 9), Date.UTC(year - 1, 1, 15, 9)].find((time) => time <= cutoff);
+    return [Date.UTC(year, 1, 27, 9), Date.UTC(year, 1, 15, 9), Date.UTC(year, 1, 1, 9), Date.UTC(year - 1, 1, 27, 9)]
+      .find((time) => time <= cutoff);
   }
   for (let time = Math.floor(cutoff / 60000) * 60000; time >= cutoff - 27 * 60 * 60 * 1000; time -= 60000) {
     const values = Object.fromEntries(parts.formatToParts(new Date(time)).map(({ type, value }) => [type, Number(value)]));
