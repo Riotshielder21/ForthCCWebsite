@@ -13,6 +13,7 @@ import { REASON_REQUIRED, auditEntry, requiredReason } from '../utils/auditLog.j
 import { EMAIL_CODE_PURPOSES, codeDocumentId } from '../utils/emailCodes.js';
 import { createJustgoErasure, hasJustgoLink } from './justgoErasure.js';
 import { EMAIL_BLOCK_DAYS, emailBlockId } from './emailSuppression.js';
+import { stripeKey, stripeMode } from '../utils/live.js';
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const subjectFor = (record) => ({ email: identityEmails(record, record.household)[0] || '', firstName: record.firstName || '', lastName: record.lastName || '', dob: record.dob || '', affiliationNumber: record.affiliationNumber || '' });
@@ -283,9 +284,9 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
         await batch.commit();
       };
       if (stripeIds.size || scope.erasedEmails.size) {
-        const writeKey = process.env.STRIPE_SUBSCRIPTION_ADMIN_KEY || '';
-        if (!/^(sk|rk)_(test|live)_/.test(writeKey)) return res.status(503).json({ error: 'Stripe erasure requires STRIPE_SUBSCRIPTION_ADMIN_KEY. Nothing was erased.' });
-        const keyMode = writeKey.includes('_live_') ? 'live' : 'test';
+        const writeKey = stripeKey('STRIPE_SUBSCRIPTION_ADMIN_KEY');
+        if (!writeKey) return res.status(503).json({ error: `Stripe erasure requires a ${stripeMode()}-mode STRIPE_SUBSCRIPTION_ADMIN_KEY. Nothing was erased.` });
+        const keyMode = stripeMode();
         const linkedModes = [...cancellations, ...[...scope.subscriptionRecords].map(([id, document]) => [id, document.data().stripeMode || 'test']),
           ...scope.mirrorSubscriptions.map((document) => [document.data().id || document.data().stripeSubscriptionId, document.data().stripeMode || 'test'])];
         if (linkedModes.some(([id, mode]) => !/^sub_[a-zA-Z0-9_]+$/.test(id) || mode !== keyMode)) {
