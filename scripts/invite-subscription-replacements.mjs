@@ -9,6 +9,7 @@ import { replacementCredit } from '../src/server/replacementCredit.js';
 import { replacementInvites, replacementSource, replacementSourceTerms, replacementTokenHash } from '../src/server/subscriptionReplacement.js';
 import { buildRawEmail } from '../src/utils/mail.js';
 import { subscriptionReplacementEmail } from '../src/utils/subscriptionReplacementEmail.js';
+import { replacementPriceText } from '../src/utils/replacementSummary.js';
 import { clubYearOf } from '../src/utils/clubYear.js';
 
 const fail = message => { throw new Error(message); };
@@ -199,6 +200,20 @@ async function main() {
     if (tokenSecret.length < 32) fail('Use a base64url token secret of at least 32 bytes.');
     sendSettings = { site, tokenSecret, ...(mode === '--send-test' ? { testInbox: testInbox() } : {}), mailer: await workspaceMailer() };
   }
+  // The email compares the current price with the website's public prices, read from the API the link will use.
+  let shop;
+  if (sending || mode === '--preview-live') {
+    const api = new URL(get('STRIPE_REPLACEMENT_API_URL'));
+    if (api.protocol !== 'https:' || api.username || api.password) fail('Use the HTTPS API address for STRIPE_REPLACEMENT_API_URL.');
+    const read = async (path) => {
+      const response = await fetch(new URL(path, api));
+      if (!response.ok) fail(`Could not read ${path} for the price comparison.`);
+      return response.json();
+    };
+    const [{ products }, { tiers }] = await Promise.all([read('/api/availability'), read('/api/volunteer-benefits')]);
+    if (!Array.isArray(products) || !Array.isArray(tiers)) fail('The website prices could not be read.');
+    shop = { products, tiers };
+  }
   for (const status of ['active', 'trialing']) {
     for await (const original of selectedSubscriptions(status, sourceSubscriptionId)) {
       report.checked++;
@@ -230,10 +245,12 @@ async function main() {
           : plan.creditPence > 0
           ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.`
           : '';
+      const priceText = shop && targets.length === 1 ? replacementPriceText({ ...shop, productId: targets[0].id,
+        interval: plan.interval, volunteerHours: targets[0].volunteerHours, paidPence: plan.paidPence }) : '';
       if (mode === '--preview-live') {
         preview = subscriptionReplacementEmail({ names: targets.map(target => target.name),
           link: 'https://example.invalid/membership#replace=PREVIEW-ONLY', testOnly: false, yearly: plan.interval === 'year',
-          creditText, volunteerHours: targets[0].volunteerHours,
+          priceText, creditText, volunteerHours: targets[0].volunteerHours,
           volunteerYear: targets[0].volunteerHours ? clubYearOf(new Date()) : null,
           volunteeringUrl: 'https://example.invalid/volunteering' });
         continue;
@@ -264,7 +281,7 @@ async function main() {
       link.hash = new URLSearchParams({ replace: token, ...(productIds.length === 1 ? { item: productIds[0] } : {}),
         ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
-        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', creditText, volunteerHours, volunteerYear,
+        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', priceText, creditText, volunteerHours, volunteerYear,
         volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
       await ref.update({ sent: true });
       report.sent++;

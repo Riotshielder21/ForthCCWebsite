@@ -88,6 +88,26 @@ export const renewalBasket = (unordered, catalog, clubYear, makeId) => {
   return { people, items, billingMode: 'annual', subscriptionsContinue };
 };
 
+/**
+ * What each renewal line cost before, keyed by line id: `paidPence`, what a holder paid for it in `clubYear` (their latest
+ * order line for the same product, or the same membership tier), and `fullPence`, this club year's undiscounted shop
+ * price, given only while the catalogue still has this year's price (`fullKnown`, before 1 March).
+ */
+export const renewalPreviousPrices = (basket, purchases, catalog, clubYear, fullKnown) => new Map(basket.items.flatMap((item) => {
+  const product = catalog.find((candidate) => candidate.id === item.id);
+  const sameItem = (line) => line.clubYear === clubYear && (line.id === item.id
+    || (product?.category === 'MEMBERSHIP' && line.category === 'MEMBERSHIP' && line.membershipTier === product.membershipTier));
+  const holders = basket.people.filter((person) => person.lineIds.includes(item.lineId));
+  const paid = holders.map((person) => (purchases.get(person.membershipId) || []).flatMap((purchase) => purchase.items).filter(sameItem).at(-1))
+    .find(Boolean);
+  const price = {
+    ...(paid ? { paidPence: paid.pricePence || 0 } : {}),
+    ...(fullKnown && product && Number(product.basePrice) > 0 ? { fullPence: Math.round(Number(product.basePrice) * 100) } : {}),
+    interval: 'clubYear'
+  };
+  return Object.keys(price).length > 1 ? [[item.lineId, price]] : [];
+}));
+
 /** The club-year choice a renewal line takes when the link is opened: next year until 1 March, then this year. */
 export const renewalChoice = (renewalYear, now = new Date()) => renewalYear === clubYearOf(now) ? 'this' : renewalYear === clubYearOf(now) + 1 ? 'next' : null;
 

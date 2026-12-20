@@ -4,8 +4,9 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
-// `yearly` for a yearly subscription, replaced by a yearly one; `creditText` says what credit their unused payment gives.
-export function subscriptionReplacementEmail({ names = [], link, testOnly = true, yearly = false, creditText = '', volunteerHours, volunteerYear, volunteeringUrl = '' }) {
+// `yearly` for a yearly subscription, replaced by a yearly one; `priceText` compares the current and new price; `creditText`
+// says what credit their unused payment gives.
+export function subscriptionReplacementEmail({ names = [], link, testOnly = true, yearly = false, priceText = '', creditText = '', volunteerHours, volunteerYear, volunteeringUrl = '' }) {
   const heading = 'Update your Forth Canoe Club subscription';
   const subject = `${testOnly ? '[TEST ONLY] ' : ''}${heading}`;
   const intro = 'We are moving subscription payments to the Forth Canoe Club website. Please use the link below to review your subscription and set up your payments on the new system.';
@@ -22,13 +23,13 @@ export function subscriptionReplacementEmail({ names = [], link, testOnly = true
   const body = [
     'Dear subscriber,', intro,
     ...(names.length ? ['Your current subscription includes:', ...names.map(name => `- ${name}`)] : []),
-    instructions, ...(creditText ? [creditText] : []), ...(volunteerText ? [volunteerText, volunteerSignup].filter(Boolean) : []),
+    instructions, ...(priceText ? [priceText] : []), ...(creditText ? [creditText] : []), ...(volunteerText ? [volunteerText, volunteerSignup].filter(Boolean) : []),
     action, existing, help, 'Kind regards,\nForth Canoe Club'
   ].join('\n\n');
   const content = `<h1 style="font-size:24px;line-height:1.3;margin:0 0 24px">${heading}</h1>
 <p>Dear subscriber,</p><p>${intro}</p>
 ${names.length ? `<p>Your current subscription includes:</p><ul>${names.map(name => `<li>${escapeHtml(name)}</li>`).join('')}</ul>` : ''}
-<p>${instructions}</p>${creditText ? `<p>${escapeHtml(creditText)}</p>` : ''}${volunteerText ? `<p>${escapeHtml(volunteerText)}</p>` : ''}
+<p>${instructions}</p>${priceText ? `<p>${escapeHtml(priceText)}</p>` : ''}${creditText ? `<p>${escapeHtml(creditText)}</p>` : ''}${volunteerText ? `<p>${escapeHtml(volunteerText)}</p>` : ''}
 ${volunteerSignup ? `<p>To find out about volunteering and sign up, <a href="${escapeHtml(volunteeringUrl)}">visit our volunteering page</a>.</p>` : ''}${htmlAction}<p>${existing}</p>
 <p>If you need assistance, please contact <a href="mailto:treasurer@forthcanoeclub.co.uk">treasurer@forthcanoeclub.co.uk</a>.</p>
 <p>Kind regards,<br><strong>Forth Canoe Club</strong></p>`;

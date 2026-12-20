@@ -19,6 +19,7 @@ import { bundleGiftCode, bundleGiftLine, redeemedBundleLines } from './utils/bun
 import SiteNavigation from './components/SiteNavigation';
 import LinkBasket from './components/LinkBasket';
 import { replacementSummary } from './utils/replacementSummary';
+import { priceChangeText, pricedLinePrice } from './utils/linkPrices';
 import NotFoundPage from './pages/NotFoundPage';
 import { pageModules } from './pages/pageModules';
 import { useSiteRoute } from './utils/useSiteRoute';
@@ -400,7 +401,8 @@ export default function App() {
       void applyBasketCode(result.discountCode);
     }
     setCheckoutError('');
-    setLinkBasket({ kind: link.param, lineIds: lines.map((line) => line.lineId) });
+    setLinkBasket({ kind: link.param, lineIds: lines.map((line) => line.lineId),
+      previous: Object.fromEntries(result.items.filter((item) => item.previousPrice).map((item) => [item.lineId, item.previousPrice])) });
     setLinkBasketOpen(true);
   }, [basketLink, catalogueLive, products]);
 
@@ -696,7 +698,11 @@ export default function App() {
     const groups = groupLines(cart.filter((line) => linkLineIds.has(line.lineId))).map(({ key, item, lines }) => {
       const pence = lines.reduce((sum, line) => sum + Math.round(Number(getItemDisplayPrice(line)) * 100), 0);
       const replaced = summary && lines.some((line) => line.lineId === replaceLineId);
+      const parts = calculations.items.filter((part) => (part.bundle?.lineId || part.sourceLineId) === item.lineId);
+      const previous = replaced ? { paidPence: currentReplacement.details.credit.paidPence, interval: currentReplacement.details.interval }
+        : linkBasket.previous?.[item.lineId];
       return { key, title: itemLabel(item), count: lines.length, label: replaced && summary.label ? summary.label : getItemBillingLabel(item),
+        priceText: priceChangeText(linkBasket.kind, previous, pricedLinePrice(parts)),
         price: `£${((replaced ? pence - summary.normalPence + summary.nowPence : pence) / 100).toFixed(2)}` };
     });
     const details = currentReplacement?.details;

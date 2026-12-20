@@ -89,6 +89,9 @@ test('a replacement invitation link opens its own basket with the credit, once',
   await expect(linkBasket.getByText('£155.00 a year, paid until 15 March 2027.')).toBeVisible();
   await expect(linkBasket.getByText(/covers 14 days after 1 March 2027, so £5\.95 comes off .*£210\.05 on 1 March 2027, then £216\.00 every 1 March/)).toBeVisible();
   await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
+  await expect(linkBasket.getByText('Your current price: £155.00 a year.')).toBeVisible();
+  await expect(linkBasket.getByText('New price: £216.00 a year from 1 March 2027 until you cancel.')).toBeVisible();
+  await expect(linkBasket.getByText('The price has gone up by £61.00 a year.')).toBeVisible();
   await expect(page).toHaveURL(/\/membership$/);
   expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);
 
@@ -584,11 +587,16 @@ test('a renewal link opens its own basket with the club year and billing fixed b
   await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
   await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
     email: 'alex@example.test', renewalYear: 2027, billingMode: 'monthly',
-    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' }],
-    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold'] }]
+    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' },
+      { id: 'membership-adult', lineId: 'member', clubYearChoice: 'next', previousPrice: { paidPence: 1500, fullPence: 2000, interval: 'clubYear' } }],
+    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold', 'member'] }]
   } }));
   await page.goto('/membership?renew=example');
   const linkBasket = page.getByRole('dialog', { name: 'Your renewal' });
+  const membership = linkBasket.locator('.CartItemCard').filter({ hasText: 'CLUB MEMBERSHIP — ADULT' });
+  await expect(membership.getByText('Last year you paid £15.00 (full price £20.00).')).toBeVisible();
+  await expect(membership.getByText('Next year\'s price: £25.00, then £25.00 a year from 1 March 2028 until you cancel.')).toBeVisible();
+  await expect(membership.getByText('The price has gone up by £5.00 a year.')).toBeVisible();
   await expect(linkBasket.getByText('£30.00 a month from 1 Mar 2027 until you cancel').first()).toBeVisible();
   await expect(linkBasket.getByRole('combobox')).toHaveCount(0);
   await expect(linkBasket.getByRole('button', { name: 'Monthly', exact: true })).toHaveCount(0);

@@ -406,6 +406,9 @@ test('live invitation preview reads only the named subscription and never sends 
       const requests = [];
       globalThis.fetch = async (url, init) => {
         requests.push(String(url));
+        if (String(url) === 'https://api.example.test/api/availability') return { ok: true, json: async () => ({ products: [
+          { id: 'blue-sub', name: 'Blue', category: 'SUBSCRIPTIONS', pricingMode: 'subscription', allowMonthly: true, hasAnnualDiscount: true, basePrice: 35 }] }) };
+        if (String(url) === 'https://api.example.test/api/volunteer-benefits') return { ok: true, json: async () => ({ tiers: [] }) };
         assert.match(init.headers.Authorization, /rk_live_fixture/);
         const path = new URL(url).pathname.replace('/v1/', '');
         if (path === 'account') return { ok: true, json: async () => ({ id: 'acct_source' }) };
@@ -413,7 +416,7 @@ test('live invitation preview reads only the named subscription and never sends 
         if (path === 'invoices/in_one') return { ok: true, json: async () => invoice };
         throw new Error('Unexpected request: ' + path);
       };
-      process.on('exit', () => assert.equal(requests.length, 3));
+      process.on('exit', () => assert.equal(requests.length, 5));
     `;
     for (const status of ['active', 'trialing']) {
       const result = spawnSync(process.execPath, [
@@ -421,7 +424,7 @@ test('live invitation preview reads only the named subscription and never sends 
         script, '--preview-live', 'sub_one', mapping
       ], { env: {
         WEBSITE_ISLIVE: 'true', STRIPE_REPLACEMENT_ENABLED: 'true', PREVIEW_STATUS: status,
-        STRIPE_REPLACEMENT_SOURCE_KEY: 'rk_live_fixture',
+        STRIPE_REPLACEMENT_SOURCE_KEY: 'rk_live_fixture', STRIPE_REPLACEMENT_API_URL: 'https://api.example.test',
         STRIPE_SOURCE_ACCOUNT_ID: 'acct_source', STRIPE_DEST_ACCOUNT_ID: 'acct_destination'
       }, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
@@ -429,6 +432,7 @@ test('live invitation preview reads only the named subscription and never sends 
       assert.equal(preview.previewOnly, true);
       assert.doesNotMatch(preview.subject, /TEST ONLY/);
       assert.match(preview.body, /Monthly Club Subscription/);
+      assert.match(preview.body, /Your current price: £30\.00 a month\. New price: £35\.00 a month from .* until you cancel\. The price has gone up by £5\.00 a month\./);
       assert.match(preview.body, /replace=PREVIEW-ONLY/);
       assert.doesNotMatch(JSON.stringify(preview), /member@example\.test|sub_one|si_source/);
     }

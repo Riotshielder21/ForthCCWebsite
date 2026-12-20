@@ -1,4 +1,9 @@
 import { gapPence } from '../server/replacementCredit.js';
+import { calculateCart, expandClubYearLines } from './pricing.js';
+import { clubYearOf, defaultClubYearChoice } from './clubYear.js';
+import { normaliseProduct } from './catalogue.js';
+import { applyReplacementVolunteerPrice } from './volunteering.js';
+import { priceChangeText, pricedLinePrice } from './linkPrices.js';
 
 const dayLabel = (date) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
 const pounds = (pence) => `£${(pence / 100).toFixed(2)}`;
@@ -34,4 +39,21 @@ export function replacementSummary(details, priced) {
   return { normalPence, nowPence, text: [credit.creditPence > 0
     ? `${pounds(credit.creditPence)} of credit for the ${credit.unusedDays} unused days of your last payment comes off today's payment${carryPence > 0 ? `, and ${pounds(carryPence)} more comes off your next payments` : ''}.`
     : 'Your last payment has no unused days left to credit.'] };
+}
+
+/**
+ * For the invitation email: the current price (`paidPence` a month or year) against the website price the link will
+ * show, from the public catalogue and volunteer tiers, with the invitation's volunteer rate when it has one.
+ */
+export function replacementPriceText({ products, tiers = [], productId, interval, volunteerHours, paidPence, now = new Date() }) {
+  const product = products.find((candidate) => candidate.id === productId);
+  if (!product) return '';
+  const base = normaliseProduct(product);
+  let lines = expandClubYearLines([{ ...base, clubYearChoice: defaultClubYearChoice(base, now), lineId: 'replace' }]);
+  if (volunteerHours) {
+    const offered = applyReplacementVolunteerPrice(lines, [{ lineIds: ['replace'] }], tiers, { productId, hours: volunteerHours, year: clubYearOf(now) }, 'replace', now);
+    if (offered.lines) lines = offered.lines;
+  }
+  const next = pricedLinePrice(calculateCart(lines, interval === 'year', null, now).items.filter((part) => part.sourceLineId === 'replace' || part.lineId === 'replace'));
+  return priceChangeText('replace', { paidPence, interval }, next).join(' ');
 }

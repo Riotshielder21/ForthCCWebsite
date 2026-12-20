@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { replacementSummary } from './replacementSummary.js';
+import { replacementPriceText, replacementSummary } from './replacementSummary.js';
 import { calculateCart } from './pricing.js';
 
 const march = '2027-03-01T00:00:00.000Z';
@@ -26,4 +26,15 @@ test('monthly credit comes off today and any excess carries to later payments', 
   const summary = replacementSummary({ interval: 'month', credit: { creditPence: 2000, unusedDays: 40 } }, { displayPrice: 15 });
   assert.equal(summary.nowPence, 0);
   assert.match(summary.text[0], /£20\.00 of credit .* and £5\.00 more comes off your next payments/);
+});
+
+test('the invitation email compares the current price with the website price, including the volunteer rate', () => {
+  const now = new Date('2026-12-20T12:00:00Z');
+  const products = [{ id: 'blue-sub', name: 'Blue', category: 'SUBSCRIPTIONS', pricingMode: 'subscription', allowMonthly: true, hasAnnualDiscount: true, basePrice: 25 },
+    { id: 'gold-sub', name: 'Gold', category: 'SUBSCRIPTIONS', pricingMode: 'subscription', allowMonthly: true, hasAnnualDiscount: true, basePrice: 30 }];
+  const tiers = [{ id: '40', hours: 40, monthlyDiscount: 0, monthlyCap: 15, freeProductIds: [] }];
+  assert.equal(replacementPriceText({ products, productId: 'blue-sub', interval: 'year', paidPence: 15500, now }),
+    'Your current price: £155.00 a year. New price: £180.00 a year from 1 March 2027 until you cancel. The price has gone up by £25.00 a year.');
+  assert.equal(replacementPriceText({ products, tiers, productId: 'gold-sub', interval: 'month', volunteerHours: 40, paidPence: 1500, now }),
+    'Your current price: £15.00 a month. New price: £15.00 a month from 1 January 2027 until you cancel.');
 });

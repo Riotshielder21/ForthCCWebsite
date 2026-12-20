@@ -33,12 +33,13 @@ export default function LinkBasket({ kind, groups, replacement, replacementError
                 </>}
           </div>}
           <div className="CartItemList">
-            {groups.map(({ key, title: name, label, price, count }) => (
+            {groups.map(({ key, title: name, label, price, count, priceText = [] }) => (
               <div key={key} className="CartItemCard">
                 <div className="CartItemRow">
                   <div>
                     <h4 className="CartItemTitle">{name}{count > 1 ? ` × ${count}` : ''}</h4>
                     <span className="CartItemMeta">{label}</span>
+                    {priceText.map((line) => <p key={line} className="CartItemMeta LinkBasketCreditText">{line}</p>)}
                   </div>
                   <div className="CartItemActions"><span className="CartItemPrice">{price}</span></div>
                 </div>

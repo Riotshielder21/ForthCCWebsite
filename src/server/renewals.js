@@ -2,10 +2,10 @@ import crypto from 'crypto';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
 import { ageOn } from '../utils/checkout.js';
-import { needsRenewal, renewalBasket, renewalChoice, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
+import { needsRenewal, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
 import { rateLimit } from './rateLimit.js';
 import { needsVolunteerRenewal, volunteerYear } from '../utils/volunteering.js';
-import { loadEntitlements } from './membershipTerms.js';
+import { loadEntitlements, loadPurchases } from './membershipTerms.js';
 import { currentCheckoutPolicies } from './policies.js';
 import { loadNotices } from './notices.js';
 import { noticeVersionMap } from '../utils/notices.js';
@@ -286,13 +286,20 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       if (!members.length) return res.status(410).json({ code: 'renewal_done', error: 'Everyone on this renewal link has already renewed.' });
       let index = 0;
       const entitlements = await loadEntitlements(db(), members.map((member) => member.id), null, { members: new Map(members.map((member) => [member.id, member])) });
-      const basket = renewalBasket(members.map((member) => ({ ...member, entitlements: entitlements.get(member.id) || [] })), await loadCatalogue(now),
+      const catalogue = await loadCatalogue(now);
+      const basket = renewalBasket(members.map((member) => ({ ...member, entitlements: entitlements.get(member.id) || [] })), catalogue,
         invite.renewalYear - 1, () => `renew-${++index}`);
+      // The price comparison is information only, so a failed order read leaves it out rather than blocking the renewal.
+      const purchases = await loadPurchases(db(), members.map((member) => member.id)).catch((error) => {
+        console.error('Could not load renewal price comparison:', error.message);
+        return new Map();
+      });
+      const previous = renewalPreviousPrices(basket, purchases, catalogue, invite.renewalYear - 1, choice === 'next');
       // The link went to the household's contact email, so checkout can tick what each person agreed to the current wording.
       const [policies, noticeVersions] = await Promise.all([currentCheckoutPolicies(db(), live()), loadNotices(db()).then(noticeVersionMap)]);
       const byId = new Map(members.map((member) => [member.id, member]));
       res.json({ email: invite.email, renewalYear: invite.renewalYear, clubYearChoice: choice, billingMode: basket.billingMode,
-        items: basket.items.map((item) => ({ ...item, clubYearChoice: choice })),
+        items: basket.items.map((item) => ({ ...item, clubYearChoice: choice, ...(previous.has(item.lineId) ? { previousPrice: previous.get(item.lineId) } : {}) })),
         people: basket.people.map(({ membershipId, ...person }) => ({ ...person, junior: (ageOn(person.dob, now) ?? 18) < 18,
           prefill: consentPrefill(byId.get(membershipId), policies, noticeVersions) })) });
     } catch (error) {

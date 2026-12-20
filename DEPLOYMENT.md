@@ -221,8 +221,8 @@ the recorded verification details are rejected and must be reviewed rather than 
    and invoices, and to cancel subscriptions. The CLI's read-only key cannot do that. Keep these staging
    settings out of the default production deploy, which does not configure them.
 2. In your shell, keep the settings from steps 1 and 2. Also set `STRIPE_REPLACEMENT_TEST_PROJECT`,
-   `STRIPE_REPLACEMENT_TEST_URL` and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
-   base64url). Use Firebase Application Default Credentials for the same isolated Firestore project
+   `STRIPE_REPLACEMENT_TEST_URL`, `STRIPE_REPLACEMENT_API_URL` (the staging API's HTTPS address) and
+   `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes, base64url). Use Firebase Application Default Credentials for the same isolated Firestore project
    as the staging API. Start with only one eligible synthetic subscription for the test inbox:
 
    ```bash
@@ -268,7 +268,8 @@ Before sending any live invitation:
 4. With production Firestore Application Default Credentials, set `WEBSITE_ISLIVE=true`,
    `STRIPE_REPLACEMENT_ENABLED=true`, `STRIPE_REPLACEMENT_LIVE_PROJECT`, `STRIPE_REPLACEMENT_LIVE_URL`
    (exactly the `PUBLIC_SITE_URL` origin), `STRIPE_SOURCE_ACCOUNT_ID`, `STRIPE_DEST_ACCOUNT_ID`,
-   `STRIPE_REPLACEMENT_SOURCE_KEY`, and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
+   `STRIPE_REPLACEMENT_SOURCE_KEY`, `STRIPE_REPLACEMENT_API_URL` (the production Cloud Run API's HTTPS
+   address, for the public shop prices) and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
    base64url). Keep the token secret private.
 5. Preview exactly one member without sending email. This makes read-only Stripe requests and prints the
    proposed plain-text and HTML email with a non-working placeholder link; it does not print the member's
@@ -291,7 +292,11 @@ Before sending any live invitation:
    and credit (from `POST /api/subscription-replacement/details`, using the token alone). Other shop items
    can be added; checkout starts only from the link basket and still verifies the token and billing email.
    Once the old subscription is stopped (or a local preview completes) the link is refused. Renewal, retry
-   and restart links use the same full-screen basket with club year and billing fixed by the link. Repeat the preview/send sequence for the next person only after
+   and restart links use the same full-screen basket with club year and billing fixed by the link.
+   Every link item states its old price (the current subscription; last year's payment and full price for
+   a renewal; the earlier order or subscription for a retry or restart), the new website price, and how much
+   it has gone up. The invitation email gives the same comparison from the API's public shop prices
+   (`/api/availability`, `/api/volunteer-benefits`), including any invitation volunteer rate. Repeat the preview/send sequence for the next person only after
    reconciling the first result.
 6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
    and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe
