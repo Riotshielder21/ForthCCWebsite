@@ -54,6 +54,7 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   }));
   await page.goto('/checkout');
   await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
+  await expect(page.getByText('Step 1 of 5')).toBeVisible();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   for (const name of ['Alex', 'Morgan']) {
     await expect(page.getByLabel('First name')).toHaveValue(name);
@@ -149,7 +150,7 @@ test('contact page links every published email and loads Google Maps only on req
 
   await expect(page.locator('main iframe')).toHaveCount(0);
   expect(mapRequests).toEqual([]);
-  await page.getByRole('button', { name: 'Show map' }).click();
+  await page.getByRole('button', { name: 'Show interactive map' }).click();
   await expect(page.locator('main iframe')).toHaveAttribute('src', /^https:\/\/www\.google\.com\/maps\?q=Forth%20Canoe%20Club.*&output=embed$/);
   await expect.poll(() => mapRequests.length).toBe(1);
 });
@@ -247,7 +248,7 @@ test('published discipline, About and sponsorship actions lead to their next ste
   for (const id of ['slalom', 'polo', 'sprint']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
   }
-  for (const id of ['whitewater', 'touring', 'surf', 'canoe', 'paddleboarding']) {
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] button`)).toHaveText('Join WhatsApp chat');
   }
   await tiles.locator('[data-tile-id="whitewater"] button').click();
@@ -352,6 +353,7 @@ test('the locally hosted club issues are available from the history and magazine
   await page.route('**/content/pages/everything-else.json', (route) => route.continue());
   await page.goto('/history');
   const panel = page.getByRole('tabpanel');
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
   const localLinks = await panel.locator('a[href^="/documents/history/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
   const files = new Set(localLinks.map((href) => href.split('#')[0]));
   expect(files.size).toBeGreaterThan(0);

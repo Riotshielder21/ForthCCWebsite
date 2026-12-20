@@ -120,6 +120,8 @@ export default function App() {
   const [pageContent, setPageContent] = useState({});
   const [restoredCart] = useState(() => restoreDraftLines(initialDraft?.cart, products, draftLine));
   const [cart, setCart] = useState(restoredCart.lines);
+  const [waitingForDraft, setWaitingForDraft] = useState(() => !restoredCart.complete && Boolean(initialDraft?.cart?.some((line) => line?.id)));
+  const waitingDraft = useRef(waitingForDraft ? initialDraft.cart.filter((line) => line?.id) : null);
   const { checkoutLines, bundleDetails, bundleError } = useMemo(() => {
     const checkoutLines = [];
     const bundleDetails = new Map();
@@ -154,8 +156,6 @@ export default function App() {
   }, [cart, products]);
   // Saved lines the cached catalogue lacks (such as a new event) wait for the live catalogue rather than being dropped,
   // and until then the attendees and draft are left as they are.
-  const waitingDraft = useRef(restoredCart.complete ? null : initialDraft.cart.filter((line) => line?.id));
-  const waitingForDraft = Boolean(waitingDraft.current);
   useEffect(() => {
     if (!isCartOpen) return;
     const previousOverflow = document.body.style.overflow;
@@ -306,6 +306,7 @@ export default function App() {
     const waiting = waitingDraft.current;
     if (waiting && !catalogueLive) return;
     waitingDraft.current = null;
+    setWaitingForDraft(false);
     setCart((prev) => (waiting ? [...waiting, ...prev.filter((line) => !waiting.some((saved) => saved.lineId === line.lineId))] : prev)
       .map((line) => {
         const product = line.giftCode ? line.giftBundle : products.find((candidate) => candidate.id === line.id);
@@ -349,6 +350,7 @@ export default function App() {
       return product || Array.isArray(item.bundleItems) ? draftLine(product || { name: 'Unavailable bundle' }, item) : null;
     }).filter(Boolean);
     waitingDraft.current = null;
+    setWaitingForDraft(false);
     setCart(lines);
     setPeople(result.people.map((person) => applyConsentPrefill({ ...blankPerson(person.id), ...person, ...(person.returning ? { verifiedDob: person.dob,
       verifiedEmail: result.email.trim().toLowerCase(), verifiedName: normaliseName(`${person.firstName} ${person.lastName}`) } : {}) }, person.prefill)));
@@ -364,7 +366,7 @@ export default function App() {
   }, [basketLink, catalogueLive, products]);
 
   useEffect(() => { if (!waitingForDraft && !bundleError) setPeople((prev) => assignLines(prev, checkoutLines, newId)); }, [checkoutLines, bundleError, waitingForDraft]);
-  useEffect(() => { if (!cart.length && !waitingDraft.current) setResumeLink(null); }, [cart.length]);
+  useEffect(() => { if (!cart.length && !waitingForDraft) setResumeLink(null); }, [cart.length, waitingForDraft]);
   // A checkout refusal (e.g. "needs a membership") describes the basket it was given, so it goes once the basket changes.
   const cartKey = JSON.stringify(cart.map(basketItem));
   const refusedCartKey = useRef(cartKey);
@@ -377,6 +379,7 @@ export default function App() {
     if (currentPage === 'payment-success') {
       if (new URLSearchParams(window.location.search).has('replacement')) setReplacementToken('');
       waitingDraft.current = null;
+      setWaitingForDraft(false);
       clearDraft();
       setCart([]);
       setPeople([]);
@@ -385,10 +388,10 @@ export default function App() {
       setMembershipAutoRenew(true);
       return;
     }
-    if (waitingDraft.current) return;
+    if (waitingForDraft) return;
     if (!cart.length && !people.length && !checkoutEmail) clearDraft();
     else saveDraft({ email: checkoutEmail, people, cart: cart.map(basketItem), isAnnual, resumeLink, wording: checkoutWording() });
-  }, [currentPage, cart, people, checkoutEmail, isAnnual, resumeLink]);
+  }, [currentPage, cart, people, checkoutEmail, isAnnual, resumeLink, waitingForDraft]);
 
   const handleStartCheckout = () => {
     if (bundleError) return;
