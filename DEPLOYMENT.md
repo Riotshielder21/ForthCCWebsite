@@ -47,7 +47,7 @@ enter its number. Each successful run posts a new comment. Old failed runs use t
 trigger instead of rerunning them. New issues are summarized automatically. Copilot usage is charged against the token
 owner's allowance; repository code is not checked out or needed for summarization.
 
-**GitHub Actions variables** (Settings → Secrets and variables → Actions → Variables, applied on the next deploy): `PUBLIC_SITE_URL` (canonical address used in emails and Stripe returns; default `https://new.forthcanoeclub.co.uk`), `APP_CHECK_MODE`, `VITE_FIREBASE_AUTH_DOMAIN` and the `JUSTGO_*` settings ([JustGo](#justgo)). Monitoring/budget recipients are `API_ALERT_EMAILS` in the workflow file; `STAFF_ALERT_EMAIL` sets Needs attention emails. Both currently use `jack.watt@forthcanoeclub.co.uk`.
+**GitHub Actions variables** (Settings → Secrets and variables → Actions → Variables, applied on the next deploy): `PUBLIC_SITE_URL` (canonical address used in emails and Stripe returns; default `https://new.forthcanoeclub.co.uk`), `APP_CHECK_MODE`, `VITE_FIREBASE_AUTH_DOMAIN` and the `JUSTGO_*` settings ([JustGo](#justgo)). Keep these as variables: a secret of the same name for `PUBLIC_SITE_URL`, `APP_CHECK_MODE` or `VITE_FIREBASE_AUTH_DOMAIN` is used only when the variable is unset, and GitHub hides secret values in logs. Monitoring/budget recipients are `API_ALERT_EMAILS` in the workflow file; `STAFF_ALERT_EMAIL` sets Needs attention emails. Both currently use `jack.watt@forthcanoeclub.co.uk`.
 
 ## Email-code expiry cleanup
 
