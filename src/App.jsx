@@ -708,7 +708,7 @@ export default function App() {
     const details = currentReplacement?.details;
     return {
       groups,
-      replacement: summary ? { ...details.credit, interval: details.interval, hours: details.hours, year: details.year, text: summary.text } : null,
+      replacement: summary ? { hours: details.hours, year: details.year, lines: summary.lines } : null,
       replacementError: currentReplacement?.error || (details && !details.credit ? 'There is no payment on your current subscription to show.'
         : details && !replacedPriced ? 'Your new subscription is not on sale right now. Please contact the club.' : ''),
       creditPence: summary ? summary.normalPence - summary.nowPence : 0,

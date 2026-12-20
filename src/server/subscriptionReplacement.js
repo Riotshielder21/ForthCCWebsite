@@ -130,10 +130,11 @@ export async function replacementDetails(db, { token }) {
   const plan = await currentPlan(invite);
   return { productIds: invite.productIds || [], interval: replacementInterval(invite),
     ...(invite.volunteerHours ? { hours: invite.volunteerHours, year: invite.volunteerYear } : {}),
-    ...(plan ? { credit: { paidPence: plan.paidPence, paidUntil: new Date(plan.paidUntil * 1000).toISOString(), creditPence: plan.creditPence,
+    ...(plan ? { credit: { interval: plan.interval, paidPence: plan.paidPence, paidUntil: new Date(plan.paidUntil * 1000).toISOString(),
       unusedDays: plan.unusedDays, cardOnly: plan.cardOnly, firstChargeAt: plan.firstChargeAt,
-      ...(plan.cardOnly ? { coveredDays: plan.coveredDays } : {}),
-      ...(Number.isSafeInteger(plan.gapDays) ? { gapDays: plan.gapDays, yearDays: plan.yearDays } : {}) } } : {}) };
+      ...(plan.cardOnly ? { coveredDays: plan.coveredDays, nextYearDays: plan.nextYearDays } : {}),
+      ...(Number.isSafeInteger(plan.yearDays) ? { yearDays: plan.yearDays } : {}),
+      ...(Number.isSafeInteger(plan.gapDays) ? { gapDays: plan.gapDays } : {}) } } : {}) };
 }
 
 export async function replacementOffer(db, { token, email }) {
@@ -278,7 +279,8 @@ export async function stopReplacedSubscription(params) {
   const invoice = original.latest_invoice;
   const verifiedCredit = Number.isSafeInteger(quoted?.quotedAt) && invoice?.id === quoted.sourceInvoiceId
     ? replacementCredit(original, invoice, quoted.quotedAt) : null;
-  if (!verifiedCredit || verifiedCredit.interval !== quoted.interval || verifiedCredit.creditPence !== quoted.creditPence
+  if (!verifiedCredit || verifiedCredit.interval !== quoted.interval || verifiedCredit.paidPence !== quoted.sourcePaidPence
+    || verifiedCredit.paidUntil !== quoted.sourcePaidUntil
     || verifiedCredit.cardOnly !== quoted.cardOnly || (verifiedCredit.firstChargeAt || null) !== (quoted.sourceFirstChargeAt || null)) {
     throw new Error('Source payment changed or could not be verified after checkout; review before cancellation.');
   }

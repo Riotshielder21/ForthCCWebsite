@@ -6,7 +6,6 @@ const TITLES = {
   retry: ['Your payment', 'Continue to pay again'],
   restart: ['Your monthly payments', 'Continue to restart your payments']
 };
-const dayLabel = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
 const pounds = (pence) => `£${(pence / 100).toFixed(2)}`;
 
 /**
@@ -27,9 +26,10 @@ export default function LinkBasket({ kind, groups, replacement, replacementError
               : !replacement ? <p className="CartItemMeta" role="status">Checking your current subscription…</p>
                 : <>
                   <h4 className="CartItemTitle">Your current subscription</h4>
-                  <p className="CartItemMeta">{pounds(replacement.paidPence)} a {replacement.interval === 'year' ? 'year' : 'month'}, paid until {dayLabel(replacement.paidUntil)}.</p>
-                  {replacement.text.map((line) => <p key={line} className="CartItemMeta LinkBasketCreditText">{line}</p>)}
-                  {replacement.hours && <p className="CartItemMeta">Includes the {replacement.hours}-hour volunteer rate until 1 March {replacement.year + 1}.</p>}
+                  <ul className="LinkBasketPoints">
+                    {replacement.lines.map((line) => <li key={line}>{line}</li>)}
+                    {replacement.hours && <li>Includes the {replacement.hours}-hour volunteer rate until 1 March {replacement.year + 1}</li>}
+                  </ul>
                 </>}
           </div>}
           <div className="CartItemList">
@@ -39,7 +39,7 @@ export default function LinkBasket({ kind, groups, replacement, replacementError
                   <div>
                     <h4 className="CartItemTitle">{name}{count > 1 ? ` × ${count}` : ''}</h4>
                     <span className="CartItemMeta">{label}</span>
-                    {priceText.map((line) => <p key={line} className="CartItemMeta LinkBasketCreditText">{line}</p>)}
+                    {priceText.length > 0 && <ul className="LinkBasketPoints">{priceText.map((line) => <li key={line}>{line}</li>)}</ul>}
                   </div>
                   <div className="CartItemActions"><span className="CartItemPrice">{price}</span></div>
                 </div>

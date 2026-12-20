@@ -2937,7 +2937,8 @@ const startCheckout = async (req, res, credit = null) => {
         items = applied.items;
         totalPence = items.reduce((sum, item) => sum + item.pricePence, 0);
         ({ debited, groups, subscriptionPlan } = planFor(items));
-        replacementCredit = { interval: claimed.plan.interval, creditPence: claimed.plan.creditPence, appliedPence: applied.appliedPence,
+        replacementCredit = { interval: claimed.plan.interval, creditPence: applied.creditPence, appliedPence: applied.appliedPence,
+          sourcePaidPence: claimed.plan.paidPence, sourcePaidUntil: claimed.plan.paidUntil,
           carryForwardPence: applied.carryForwardPence, unusedDays: claimed.plan.unusedDays, cardOnly: claimed.plan.cardOnly,
           ...(Number.isSafeInteger(claimed.plan.gapDays) ? { gapDays: claimed.plan.gapDays } : {}),
           ...(Number.isSafeInteger(claimed.plan.coveredDays) ? { coveredDays: claimed.plan.coveredDays } : {}),

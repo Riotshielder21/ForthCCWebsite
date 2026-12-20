@@ -9,7 +9,7 @@ import { replacementCredit } from '../src/server/replacementCredit.js';
 import { replacementInvites, replacementSource, replacementSourceTerms, replacementTokenHash } from '../src/server/subscriptionReplacement.js';
 import { buildRawEmail } from '../src/utils/mail.js';
 import { subscriptionReplacementEmail } from '../src/utils/subscriptionReplacementEmail.js';
-import { replacementPriceText } from '../src/utils/replacementSummary.js';
+import { replacementEmailDetails } from '../src/utils/replacementSummary.js';
 import { clubYearOf } from '../src/utils/clubYear.js';
 
 const fail = message => { throw new Error(message); };
@@ -201,8 +201,9 @@ async function main() {
     sendSettings = { site, tokenSecret, ...(mode === '--send-test' ? { testInbox: testInbox() } : {}), mailer: await workspaceMailer() };
   }
   // The email compares the current price with the website's public prices, read from the API the link will use.
+  // A dry run estimates the credit only when the API address is set.
   let shop;
-  if (sending || mode === '--preview-live') {
+  if (sending || mode === '--preview-live' || process.env.STRIPE_REPLACEMENT_API_URL) {
     const api = new URL(get('STRIPE_REPLACEMENT_API_URL'));
     if (api.protocol !== 'https:' || api.username || api.password) fail('Use the HTTPS API address for STRIPE_REPLACEMENT_API_URL.');
     const read = async (path) => {
@@ -234,23 +235,16 @@ async function main() {
       if (!plan) { credit.needsReview++; continue; }
       credit[plan.interval === 'year' ? 'yearly' : 'monthly']++;
       if (plan.cardOnly) credit.cardOnly++;
-      credit.estimatedPence += plan.creditPence;
       const targets = [...new Map(prices.map(id => [mapping[id].id, mapping[id]])).values()];
-      const day = (seconds) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
-      const creditText = plan.cardOnly
-        ? `Your current subscription is paid until ${day(plan.paidUntil)}, so nothing is taken now: your card is saved and your first yearly payment is on ${day(Date.parse(plan.firstChargeAt) / 1000)}${plan.creditPence > 0
-          ? `, less about £${(plan.creditPence / 100).toFixed(2)} of credit for the ${plan.coveredDays} days your current subscription covers after that date` : ''}. The link shows the exact amounts.`
-        : plan.interval === 'year'
-          ? `Your current subscription is paid until ${day(plan.paidUntil)}, so you pay now only for the ${plan.gapDays} days from then to 1 March, and the full yearly price from 1 March. The link shows the exact amounts.`
-          : plan.creditPence > 0
-          ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.`
-          : '';
-      const priceText = shop && targets.length === 1 ? replacementPriceText({ ...shop, productId: targets[0].id,
-        interval: plan.interval, volunteerHours: targets[0].volunteerHours, paidPence: plan.paidPence }) : '';
+      // The same points the link shows: the current subscription, credit or gap at the new price, and the price change.
+      const shown = shop && targets.length === 1 ? replacementEmailDetails({ ...shop, productId: targets[0].id, plan,
+        volunteerHours: targets[0].volunteerHours }) : null;
+      if (shown) credit.estimatedPence += shown.creditPence;
+      const details = shown ? shown.lines : ['The link shows your credit and the new prices.'];
       if (mode === '--preview-live') {
         preview = subscriptionReplacementEmail({ names: targets.map(target => target.name),
           link: 'https://example.invalid/membership#replace=PREVIEW-ONLY', testOnly: false, yearly: plan.interval === 'year',
-          priceText, creditText, volunteerHours: targets[0].volunteerHours,
+          details, volunteerHours: targets[0].volunteerHours,
           volunteerYear: targets[0].volunteerHours ? clubYearOf(new Date()) : null,
           volunteeringUrl: 'https://example.invalid/volunteering' });
         continue;
@@ -281,7 +275,7 @@ async function main() {
       link.hash = new URLSearchParams({ replace: token, ...(productIds.length === 1 ? { item: productIds[0] } : {}),
         ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
-        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', priceText, creditText, volunteerHours, volunteerYear,
+        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', details, volunteerHours, volunteerYear,
         volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
       await ref.update({ sent: true });
       report.sent++;

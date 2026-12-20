@@ -2274,6 +2274,7 @@
 .LinkBasketOverlay { justify-content: center; background: #fff; }
 .LinkBasketPanel { max-width: 48rem; box-shadow: none; }
 .LinkBasketCredit { margin-bottom: 1rem; }
-.LinkBasketCreditText { text-transform: none; letter-spacing: normal; font-size: 0.95rem; color: var(--fcc-color-ink); }
+.LinkBasketPoints { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.95rem; line-height: 1.45; color: var(--fcc-color-ink); }
+.LinkBasketPoints li + li { margin-top: 0.15rem; }
 .LinkBasketAdd { width: 100%; margin-bottom: 0.75rem; display: inline-flex; justify-content: center; gap: 0.5rem; }
 .LinkBasketRemove { width: 100%; margin-top: 0.75rem; }

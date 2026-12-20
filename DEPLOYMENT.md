@@ -293,9 +293,11 @@ Before sending any live invitation:
    can be added; checkout starts only from the link basket and still verifies the token and billing email.
    Once the old subscription is stopped (or a local preview completes) the link is refused. Renewal, retry
    and restart links use the same full-screen basket with club year and billing fixed by the link.
-   Every link item states its old price (the current subscription; last year's payment and full price for
-   a renewal; the earlier order or subscription for a retry or restart), the new website price, and how much
-   it has gone up. The invitation email gives the same comparison from the API's public shop prices
+   Each link item lists short points: its old price (the current subscription; last year's payment and full
+   price for a renewal; the earlier order or subscription for a retry or restart), the new website price, and
+   the change. A replacement also lists the original cost, days remaining, days in the new club year (or days
+   to cover to 1 March), the credit and the cost for next year. The invitation email gives the same points
+   from the API's public shop prices
    (`/api/availability`, `/api/volunteer-benefits`), including any invitation volunteer rate. Repeat the preview/send sequence for the next person only after
    reconciling the first result.
 6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
@@ -325,7 +327,8 @@ the mailbox before taking further action, because the message may have been sent
 remain for manual review. Live invitations are not enabled.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
-use. Monthly: the whole unused days of that payment come off the first payment, and anything left is
+use, priced at the **new** item's annualised price (yearly price ÷ days in that club year, or monthly price
+× 12 ÷ 365), not at what was paid. Monthly: the whole unused days of that payment come off the first payment, and anything left is
 carried forward to the next payments once the old subscription has stopped. Yearly, measured against the
 coming 1 March: if the old year is paid until on or after it (including 300+ days left), nothing is
 charged at checkout, the card is saved, and the days covered after 1 March are carried forward as a

@@ -81,17 +81,17 @@ test('a replacement invitation link opens its own basket with the credit, once',
   const token = `${'c'.repeat(64)}.${'d'.repeat(64)}`;
   await page.route('**/api/subscription-replacement/details', (route) => route.fulfill({ json: {
     productIds: ['gold-sub'], interval: 'year',
-    credit: { paidPence: 15500, paidUntil: '2027-03-15T00:00:00.000Z', creditPence: 595, unusedDays: 14, cardOnly: true,
-      firstChargeAt: '2027-03-01T00:00:00.000Z', coveredDays: 14 }
+    credit: { interval: 'year', paidPence: 15500, paidUntil: '2027-03-15T00:00:00.000Z', unusedDays: 84, cardOnly: true,
+      firstChargeAt: '2027-03-01T00:00:00.000Z', coveredDays: 14, nextYearDays: 366 }
   } }));
   await page.goto(`/membership#replace=${token}&amp;item=gold-sub&amp;billing=annual`);
   const linkBasket = page.getByRole('dialog', { name: 'Your subscription replacement' });
-  await expect(linkBasket.getByText('£155.00 a year, paid until 15 March 2027.')).toBeVisible();
-  await expect(linkBasket.getByText(/covers 14 days after 1 March 2027, so £5\.95 comes off .*£210\.05 on 1 March 2027, then £216\.00 every 1 March/)).toBeVisible();
+  for (const point of ['Original cost: £155.00 a year', 'Paid until 15 March 2027: 84 days remaining', '14 days in the new club year from 1 March 2027',
+    'Credit: £8.26 (14 days at £216.00 a year)', 'Cost for next year: £207.74 on 1 March 2027 (£216.00 less credit)']) {
+    await expect(linkBasket.getByText(point, { exact: true })).toBeVisible();
+  }
   await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
-  await expect(linkBasket.getByText('Your current price: £155.00 a year.')).toBeVisible();
-  await expect(linkBasket.getByText('New price: £216.00 a year from 1 March 2027 until you cancel.')).toBeVisible();
-  await expect(linkBasket.getByText('The price has gone up by £61.00 a year.')).toBeVisible();
+  await expect(linkBasket.getByText('Up £61.00 a year from your current £155.00 a year')).toBeVisible();
   await expect(page).toHaveURL(/\/membership$/);
   expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);
 
@@ -594,9 +594,9 @@ test('a renewal link opens its own basket with the club year and billing fixed b
   await page.goto('/membership?renew=example');
   const linkBasket = page.getByRole('dialog', { name: 'Your renewal' });
   const membership = linkBasket.locator('.CartItemCard').filter({ hasText: 'CLUB MEMBERSHIP — ADULT' });
-  await expect(membership.getByText('Last year you paid £15.00 (full price £20.00).')).toBeVisible();
-  await expect(membership.getByText('Next year\'s price: £25.00, then £25.00 a year from 1 March 2028 until you cancel.')).toBeVisible();
-  await expect(membership.getByText('The price has gone up by £5.00 a year.')).toBeVisible();
+  await expect(membership.getByText('Last year: £15.00 (full price £20.00)')).toBeVisible();
+  await expect(membership.getByText('Next year: £25.00, then £25.00 a year from 1 March 2028')).toBeVisible();
+  await expect(membership.getByText('Up £5.00 a year on this year\'s full price')).toBeVisible();
   await expect(linkBasket.getByText('£30.00 a month from 1 Mar 2027 until you cancel').first()).toBeVisible();
   await expect(linkBasket.getByRole('combobox')).toHaveCount(0);
   await expect(linkBasket.getByRole('button', { name: 'Monthly', exact: true })).toHaveCount(0);
