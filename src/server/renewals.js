@@ -28,7 +28,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const SENT = 'renewalInviteSentFor';
 const REMINDED = 'renewalReminderSentFor';
 export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, sendEmail, siteUrl, requestNow, volunteerRenewalContent, sendVolunteerRenewals,
-  live = () => false, continuations = null, contact = '', renewVolunteering = null, reprice = null }) => {
+  live = () => false, continuations = null, contact = '', renewVolunteering = null, reprice = null, replacementVolunteerReminders = null }) => {
   const memberships = () => db().collection('memberships');
 
   /** Members needing renewal grouped by contact email; `onlyUnsent` leaves out anyone whose `field` already has this year. */
@@ -193,12 +193,14 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       if (!round) return res.json({ emails: 0, members: 0, failures: 0, waiting: true });
       const result = await sendAll(now, { round });
       const volunteers = await sendVolunteerRenewals(now, round, siteUrl());
+      const replacementVolunteers = replacementVolunteerReminders ? await replacementVolunteerReminders(now, round) : { emails: 0, failures: 0 };
       const subscriptions = continuations ? await subscriptionsOnly(now, round === 'reminder') : { emails: 0, failures: 0 };
       const prices = reprice ? await reprice(now) : { changed: 0, failures: 0 };
-      if (result.failures || volunteers.failures || subscriptions.failures || prices.failures) {
+      if (result.failures || volunteers.failures || replacementVolunteers.failures || subscriptions.failures || prices.failures) {
         console.error(JSON.stringify({ severity: 'ERROR', event: 'fcc-job-problems', job: 'fcc-renewals' }));
       }
       res.json({ round, ...result, volunteerEmails: volunteers.emails, volunteerFailures: volunteers.failures,
+        replacementVolunteerEmails: replacementVolunteers.emails, replacementVolunteerFailures: replacementVolunteers.failures,
         subscriptionEmails: subscriptions.emails, subscriptionFailures: subscriptions.failures, pricesChanged: prices.changed, priceFailures: prices.failures });
     } catch (error) {
       console.error('Renewal job failed:', error.message);

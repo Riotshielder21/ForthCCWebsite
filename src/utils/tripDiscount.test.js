@@ -60,15 +60,16 @@ test('the trip discount comes off the ticket price before promo codes and never 
   assert.equal(calculateCart([trip], true, null, now).tripDiscountValue, 0);
 });
 
-test('the products in the current rules are locked', () => {
+test('core products stay locked when trip discount rules change', () => {
   assert.equal(isLockedProduct('boat-hire'), true);
-  assert.equal(isLockedProduct('keyhire'), false);
+  assert.equal(isLockedProduct('locker'), false);
   assert.deepEqual(lockedProductIds(), ['boat-hire', 'blue-sub', 'gold-sub']);
-  const keyRule = [{ id: 'key', productIds: ['keyhire'], amount: 5, label: 'key hire', short: 'Key hire' }];
-  assert.equal(isLockedProduct('keyhire', keyRule), true);
-  assert.equal(isLockedProduct('boat-hire', keyRule), true, 'core products stay protected even when the rules change');
+  const lockerRule = [{ id: 'locker', productIds: ['locker'], amount: 5, label: 'locker hire', short: 'Locker hire' }];
+  assert.equal(isLockedProduct('locker', lockerRule), true);
+  assert.equal(isLockedProduct('boat-hire', lockerRule), true);
   assert.equal(isLockedProduct('gold-sub', []), true);
-  assert.equal(isLockedProduct('keyhire', []), false);
+  assert.equal(isLockedProduct('keyhire', []), true);
+  assert.equal(isLockedProduct('membership-adult', []), true);
 });
 
 test('the own-kit tick neither gives nor takes away the discount', () => {

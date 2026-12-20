@@ -38,8 +38,8 @@ test('from 1 March a subscription costs the new club year\'s shop price, with th
   const volunteering = (years) => ({ firstName: 'Cora', volunteer: { inducted: true, years } });
   assert.deepEqual(priced({ m1: {} }), { price: 30 }, 'a discount code covered only the year it was used in');
   assert.deepEqual(priced({ m1: {} }, { interval: 'year', yearlyAmount: 115.2 }), { price: 288 }, 'twelve months less the annual discount');
-  assert.deepEqual(priced({ m1: volunteering({ 2027: { active: true, tier: '40' } }) }), { price: 10 }, 'signed up for next year: the volunteer price');
-  assert.deepEqual(priced({ m1: volunteering({ 2026: { active: true, tier: '40' } }) }), { price: 30, ifVolunteering: 10, volunteers: ['Cora'] },
+  assert.deepEqual(priced({ m1: volunteering({ 2027: { active: true, tier: '40' } }) }), { price: 15 }, 'signed up for next year: the volunteer price');
+  assert.deepEqual(priced({ m1: volunteering({ 2026: { active: true, tier: '40' } }) }), { price: 30, ifVolunteering: 15, volunteers: ['Cora'] },
     'volunteered this year only: both prices, until they sign up again');
   assert.deepEqual(priced({ m1: volunteering({ 2026: { active: true, tier: '60' } }) }, { interval: 'year', yearlyAmount: 0 }), { price: 288, ifVolunteering: 0, volunteers: ['Cora'] });
   assert.deepEqual(priced({ m1: {} }, { clubYear: 2027 }), { price: 15 }, 'one bought for the new club year keeps its price');

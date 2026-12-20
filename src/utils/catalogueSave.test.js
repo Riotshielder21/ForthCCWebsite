@@ -16,7 +16,7 @@ test('copying makes an independent unsaved product without private or server-man
   assert.deepEqual(voucher.voucherScope, { categories: ['EVENTS'], productIds: ['course'] });
   assert.throws(() => copyCatalogueItem({ id: 'membership-adult', category: 'MEMBERSHIP' }, 'new', 10, []), /cannot be copied/);
   assert.throws(() => copyCatalogueItem({ id: 'gold-sub', category: 'SUBSCRIPTIONS' }, 'new', 10, []), /cannot be copied/);
-  assert.throws(() => copyCatalogueItem({ id: 'keyhire', category: 'SERVICES' }, 'new', 10, [{ productIds: ['keyhire'] }]), /cannot be copied/);
+  assert.throws(() => copyCatalogueItem({ id: 'locker', category: 'SERVICES' }, 'new', 10, [{ productIds: ['locker'] }]), /cannot be copied/);
 });
 
 test('Save all saves new and existing event details and normalized private viewers', async () => {

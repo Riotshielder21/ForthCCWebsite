@@ -37,3 +37,12 @@ test('Stripe keys are accepted only in their own mode', () => {
   assert.match(problems, /STRIPE_WEBHOOK_SECRET is not set/);
   assert.doesNotMatch(problems, /STRIPE_SUBSCRIPTION_ADMIN_KEY/);
 });
+
+test('enabled live subscription replacement requires a matching Source Stripe key', () => {
+  const live = { WEBSITE_ISLIVE: 'true', STRIPE_REPLACEMENT_ENABLED: 'true', AUDIT_LOOKUP_SECRET: 'x', ...LIVE_STRIPE };
+  assert.ok(liveReadinessProblems({ env: live }).some((problem) => /STRIPE_REPLACEMENT_SOURCE_KEY.*live-mode/.test(problem)));
+  assert.ok(liveReadinessProblems({ env: { ...live, STRIPE_REPLACEMENT_SOURCE_KEY: 'rk_test_source' } })
+    .some((problem) => /STRIPE_REPLACEMENT_SOURCE_KEY.*live-mode/.test(problem)));
+  assert.ok(!liveReadinessProblems({ env: { ...live, STRIPE_REPLACEMENT_SOURCE_KEY: 'rk_live_source' } })
+    .some((problem) => /STRIPE_REPLACEMENT_SOURCE_KEY/.test(problem)));
+});

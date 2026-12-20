@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test';
 import { PRODUCTS } from '../fixtures/products.js';
 import { DEFAULT_CONSENT_WORDING } from '../../src/utils/consentWordingStore.js';
 import { DEFAULT_TIMETABLE, publicTimetable } from '../../src/utils/timetable.js';
+import { DEFAULT_VOLUNTEER_BENEFITS } from '../../src/utils/volunteering.js';
+import { blankPerson } from '../../src/utils/checkout.js';
+import { checkoutWording } from '../../src/utils/consents.js';
 
 const publishedWording = Object.fromEntries(Object.entries(DEFAULT_CONSENT_WORDING).map(([key, statement]) => [
   key,
@@ -13,6 +16,7 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url());
     return url.origin === 'http://127.0.0.1:4175' ? route.fallback() : route.abort();
   });
+
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     const responses = {
@@ -26,6 +30,50 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ json: responses[path] || { tiers: [], rules: [] } });
   });
   await page.route('**/content/pages/*.json', (route) => route.fulfill({ json: {} }));
+});
+
+test('a migration volunteer rate follows one chosen household subscription on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-12-18T12:00:00Z'));
+  const token = `${'a'.repeat(64)}.${'b'.repeat(64)}`;
+  const person = (id, firstName, lineId) => ({ ...blankPerson(id), firstName, lastName: 'Example', dob: '1990-01-01',
+    phone: '07911 123456', email: 'payer@example.test', address: '1 Test Street', postcode: 'EH1 1AA', swimming: 'confident',
+    emergencyContact: { name: 'Taylor Example', relationship: 'Friend', phone: '07911 123457' },
+    disclaimerAccepted: true, lineIds: [lineId] });
+  const draft = { savedAt: new Date('2026-12-18T12:00:00Z').getTime(), email: 'payer@example.test', isAnnual: false,
+    cart: [{ id: 'gold-sub', lineId: 'gold-one' }, { id: 'gold-sub', lineId: 'gold-two' }],
+    people: [person('p1', 'Alex', 'gold-one'), person('p2', 'Morgan', 'gold-two')], wording: checkoutWording() };
+  await page.addInitScript(({ token, draft }) => {
+    window.sessionStorage.setItem('fcc-subscription-replacement', token);
+    window.sessionStorage.setItem('fcc-subscription-replacement-billing', 'monthly');
+    window.sessionStorage.setItem('fcc-checkout-draft', JSON.stringify(draft));
+  }, { token, draft });
+  await page.route('**/api/volunteer-benefits', (route) => route.fulfill({ json: { tiers: DEFAULT_VOLUNTEER_BENEFITS } }));
+  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill({
+    json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026 }
+  }));
+  await page.goto('/checkout');
+  await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
+  await expect(page.getByText('Step 1 of 5')).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  for (const name of ['Alex', 'Morgan']) {
+    await expect(page.getByLabel('First name')).toHaveValue(name);
+    await page.locator('.PolicyTick input[type="checkbox"]').first().check();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Who are the add-ons for?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  const select = page.getByLabel('Apply the replacement to');
+  await expect(select).toBeVisible();
+  await expect(page.getByText(/does not sign them up as a volunteer/)).toBeVisible();
+  await select.selectOption('gold-two');
+  const rows = page.locator('.ReviewItem');
+  await expect(rows.nth(0)).toContainText('£30.00 a month');
+  await expect(rows.nth(1)).toContainText('£15.00 a month');
+  await select.selectOption('gold-one');
+  await expect(rows.nth(0)).toContainText('£15.00 a month');
+  await expect(rows.nth(1)).toContainText('£30.00 a month');
+  expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
 
 test('returning to a page loads published edits without a full reload', async ({ page }) => {
@@ -102,7 +150,7 @@ test('contact page links every published email and loads Google Maps only on req
 
   await expect(page.locator('main iframe')).toHaveCount(0);
   expect(mapRequests).toEqual([]);
-  await page.getByRole('button', { name: 'Show map' }).click();
+  await page.getByRole('button', { name: 'Show interactive map' }).click();
   await expect(page.locator('main iframe')).toHaveAttribute('src', /^https:\/\/www\.google\.com\/maps\?q=Forth%20Canoe%20Club.*&output=embed$/);
   await expect.poll(() => mapRequests.length).toBe(1);
 });
@@ -200,7 +248,7 @@ test('published discipline, About and sponsorship actions lead to their next ste
   for (const id of ['slalom', 'polo', 'sprint']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
   }
-  for (const id of ['whitewater', 'touring', 'surf', 'canoe', 'paddleboarding']) {
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] button`)).toHaveText('Join WhatsApp chat');
   }
   await tiles.locator('[data-tile-id="whitewater"] button').click();
@@ -305,6 +353,7 @@ test('the locally hosted club issues are available from the history and magazine
   await page.route('**/content/pages/everything-else.json', (route) => route.continue());
   await page.goto('/history');
   const panel = page.getByRole('tabpanel');
+  await expect(panel.locator('a[href^="/documents/history/"]').first()).toBeVisible();
   const localLinks = await panel.locator('a[href^="/documents/history/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
   const files = new Set(localLinks.map((href) => href.split('#')[0]));
   expect(files.size).toBeGreaterThan(0);
@@ -484,11 +533,11 @@ test('the mobile basket uses one code field and keeps annual renewal wording sho
   await expect(code).toBeInViewport({ ratio: 1 });
   await expect(apply).toBeInViewport({ ratio: 1 });
   await expect(basket.getByText('Recurring 1st March annually', { exact: true })).toBeVisible();
-  await expect(basket.getByText('Then £30.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
+  await expect(basket.getByText('Then £25.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
 
   await code.fill(' winter20 ');
   await code.press('Enter');
-  const total = basket.getByText('Total: £24.00', { exact: true });
+  const total = basket.getByText('Total: £20.00', { exact: true });
   await expect(total).toBeVisible();
 
   await code.fill(`FCC-GIFT-${'B'.repeat(32)}`);

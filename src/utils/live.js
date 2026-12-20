@@ -41,6 +41,10 @@ export const REQUIRED_LIVE_POLICIES = [
 export const liveReadinessProblems = ({ env = process.env, currentVersions = {} } = {}) => {
   if (!isLive(env)) return [];
   const problems = [...stripeKeyProblems(env)];
+  if (String(env.STRIPE_REPLACEMENT_ENABLED || '').trim() === 'true' &&
+    !new RegExp(`^(rk|sk)_${stripeMode(env)}_`).test(String(env.STRIPE_REPLACEMENT_SOURCE_KEY || '').trim())) {
+    problems.push(`STRIPE_REPLACEMENT_SOURCE_KEY is not a ${stripeMode(env)}-mode Stripe key.`);
+  }
   if (!String(env.STRIPE_WEBHOOK_SECRET || '').trim()) problems.push('STRIPE_WEBHOOK_SECRET is not set, so paid orders are never confirmed.');
   if (!String(env.AUDIT_LOOKUP_SECRET || '').trim()) problems.push('AUDIT_LOOKUP_SECRET is not set, so deletions are refused and GDPR erasure cannot find earlier deletions.');
   for (const [key, label] of REQUIRED_LIVE_POLICIES) {

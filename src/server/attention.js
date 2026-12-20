@@ -7,6 +7,7 @@ export const ATTENTION_KINDS = {
   'scheduled-job': { title: 'Scheduled job failed or missed', retry: false },
   'order-unrecorded': { title: 'Paid order not recorded', retry: true },
   'subscription-setup': { title: 'Monthly payments not set up', retry: true },
+  'subscription-replacement': { title: 'Old subscription stop or credit not confirmed', retry: true },
   'receipt-email': { title: 'Receipt email not sent', retry: true },
   'payment-failed': { title: 'Payment did not clear', retry: false },
   'invoice-failed': { title: 'Monthly debits failed and Stripe stopped retrying', retry: false },
@@ -34,7 +35,8 @@ export const createAttention = ({ db, sendEmail, alertEmail }) => {
     const opened = await db().runTransaction(async (transaction) => {
       const current = await transaction.get(reference);
       if (current.exists && current.data().open) {
-        transaction.update(reference, { detail: String(detail).slice(0, 1000), lastSeenAt: now, occurrences: FieldValue.increment(1) });
+        transaction.update(reference, { detail: String(detail).slice(0, 1000), lastSeenAt: now, occurrences: FieldValue.increment(1),
+          ...(Object.keys(data).length ? { data: { ...(current.data().data || {}), ...data } } : {}) });
         return false;
       }
       transaction.set(reference, { kind, key: String(key), title: ATTENTION_KINDS[kind].title, detail: String(detail).slice(0, 1000),
@@ -61,7 +63,7 @@ export const createAttention = ({ db, sendEmail, alertEmail }) => {
   return { raise, settle };
 };
 
-export const registerAttentionRoutes = (app, { requireAdmin, db, retry }) => {
+export const registerAttentionRoutes = (app, { requireAdmin, db, retry, reconcileReplacementCheckout, resolveReplacementErasure }) => {
   const view = (document) => {
     const data = document.data();
     const time = (value) => value?.toDate ? value.toDate().toISOString() : null;
@@ -100,6 +102,14 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry }) => {
       const loaded = await load(req, res);
       if (!loaded) return;
       const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+      if (loaded.entry.data?.erasureReconciliation) {
+        if (req.body?.confirmReplacementReconciliation !== true) {
+          return res.status(400).json({ error: 'Confirm that the checkout, old subscription and any outstanding credit were reconciled in Stripe.' });
+        }
+        if (!note) return res.status(400).json({ error: 'Record what was reconciled before completing erasure.' });
+        if (!resolveReplacementErasure) return res.status(503).json({ error: 'Replacement erasure reconciliation is not configured.' });
+        await resolveReplacementErasure(loaded.entry, loaded.admin);
+      }
       await loaded.reference.update({ open: false, resolvedAt: Timestamp.now(), resolvedBy: loaded.admin.email || loaded.admin.uid, resolutionNote: note });
       res.json({ success: true });
     } catch (error) {
@@ -123,6 +133,30 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry }) => {
       await db().collection('attention').doc(req.params.id).update({ detail: `Retry failed: ${error.message}`.slice(0, 1000), lastSeenAt: Timestamp.now() })
         .catch(() => {});
       res.status(error.status || 502).json({ error: `Retry did not complete: ${error.message}` });
+    }
+  });
+
+  app.post('/api/admin/attention/:id/reconcile-checkout', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const loaded = await load(req, res);
+      if (!loaded) return;
+      const noSession = loaded.entry.data?.checkoutNeedsReconciliation === true;
+      const knownSession = loaded.entry.data?.checkoutSessionNeedsReview === true;
+      if (loaded.entry.kind !== 'subscription-replacement' || (!noSession && !knownSession) ||
+        loaded.entry.data?.erasureReconciliation) {
+        return res.status(409).json({ error: 'This entry is not an uncertain replacement checkout.' });
+      }
+      if (noSession && req.body?.confirmNoSession !== true) {
+        return res.status(400).json({ error: 'Confirm that Stripe has no Checkout Session for this order.' });
+      }
+      if (!reconcileReplacementCheckout) return res.status(503).json({ error: 'Replacement checkout recovery is not configured.' });
+      const message = await reconcileReplacementCheckout(loaded.entry, loaded.admin);
+      await loaded.reference.update({ open: false, resolvedAt: Timestamp.now(),
+        resolvedBy: loaded.admin.email || loaded.admin.uid, resolutionNote: message || 'No Checkout Session was confirmed in Stripe; invitation released for retry.' });
+      res.json({ success: true, message: message || 'Invitation released for a safe retry.' });
+    } catch (error) {
+      console.error('Could not reconcile an uncertain replacement checkout:', error.message);
+      res.status(error.status || 500).json({ error: error.message || 'Could not reconcile the replacement checkout.' });
     }
   });
 };

@@ -20,7 +20,8 @@ service cloud.firestore {
       // Protected product records must remain available, even when they are not on sale.
       allow write: if isClubAdmin()
         && !(request.resource == null
-          && (productId in ['boat-hire', 'blue-sub', 'gold-sub'] || isTripDiscountProduct(productId)));
+          && (productId in ['boat-hire', 'blue-sub', 'gold-sub', 'membership-junior', 'membership-adult', 'membership-family', 'keyhire']
+            || isTripDiscountProduct(productId)));
     }
 
     // Published notices are public; they are written, versioned and archived only through the API.

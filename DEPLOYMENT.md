@@ -13,7 +13,9 @@ How the live site is deployed, configured and kept running. For what each part d
 5. Rebuilds the JustGo jobs and updates the Cloud Scheduler jobs ([scheduled-jobs.sh](scripts/scheduled-jobs.sh)).
 6. Updates outage, browser-error, scheduled-job and project budget alerts ([setup-site-monitoring.mjs](scripts/setup-site-monitoring.mjs)).
 
-Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of `boat-hire`, `blue-sub`, `gold-sub` and products in `settings/tripDiscounts`, but allow admins to stop selling them. At API startup missing core products are recreated at server default prices; inactive products remain inactive. Admins can check and restore missing products in the catalogue. Review prices and details after a restore.
+Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of the three memberships, Boathouse Access, annual boat hire, Blue and Gold subscriptions, and products in `settings/tripDiscounts`. Admins can still edit prices and stop selling these products in the **Catalogue**.
+
+Missing core products are recreated at API startup or through **Restore protected products**. Annual defaults are £25 for adult membership, £12.50 for junior membership, £50 for family membership and £40 for Boathouse Access. Restoring missing products does not change saved prices or put inactive products back on sale. For products already in the shop, check their prices in the **Catalogue** and save any needed changes there.
 
 ## Secrets And Settings
 
@@ -109,6 +111,218 @@ Do this in each mode (test now, live later); each endpoint has its own signing s
 Subscriptions carry on until cancelled: the website never sets an end date when it creates one. The only end it sets is the year-end stop a payer asks for with the Cancel in their renewal email (`cancel_at` and `metadata.cutoff_at` = 1 March); a subscription ending there is expected, and any unpaid February invoice is voided and raised for staff.
 
 Subscription receipts are sent once per Stripe invoice even though Stripe can deliver an event more than once: website subscriptions record it in `subscriptions/{id}.receiptedInvoices`, and subscriptions set up outside the site (such as the old Bookwhen ones) in `invoiceReceipts/{invoiceId}`. Do not delete these records, or receipts may be sent again.
+
+### Website replacement subscriptions (sandbox and controlled live pilot)
+
+**Status:** replacement processing is disabled unless `STRIPE_REPLACEMENT_ENABLED=true`. Test invitations
+remain sandbox-only. The live CLI accepts one explicit Source subscription ID at a time and requires an
+additional confirmation flag; it cannot send to the full live cohort. It uses live Stripe accounts only
+when `WEBSITE_ISLIVE=true`, checks that the Source and Destination accounts match the invitation, and
+stops the old subscription only after the paid replacement is verified. The full sandbox rehearsal has
+not been run; the first live members are a supervised pilot, not a bulk migration. A live payment is not
+automatically refunded if a problem is found; staff must review and refund it in Stripe as appropriate.
+
+An annual replacement with more than 300 days left uses Stripe Setup Checkout: it saves the card without
+taking a payment now, then schedules the first annual payment for 1 March after the old paid-through club
+year. No £0.01 charge is made.
+
+#### 1. Send yourself a preview
+
+Use the same Google Workspace setup as the website: `GOOGLE_WORKSPACE_DELEGATED_USER`,
+`GOOGLE_WORKSPACE_SENDER` (or omit it to send as the delegated user), and either
+`FIREBASE_SERVICE_ACCOUNT_PATH` or `FIREBASE_SERVICE_ACCOUNT_JSON`. The service account needs
+domain-wide delegation for `https://www.googleapis.com/auth/gmail.send`, and Gmail API must be enabled.
+No separate email-provider API key is needed. The script requests only the Gmail send scope.
+
+From the repository root, with the website's local settings in the ignored `.env` file:
+
+```bash
+export STRIPE_REPLACEMENT_TEST_INBOX='jack.watt@forthcanoeclub.co.uk'
+node --env-file=.env scripts/invite-subscription-replacements.mjs --dry-run
+```
+
+This sends one professionally formatted `[TEST ONLY]` email with official invitation wording but no working checkout link. It needs neither a
+Stripe key nor a Firestore connection. A successful run reports Gmail acceptance, not inbox delivery.
+If you already exported the settings in your shell, omit `--env-file=.env`. Each preview invocation sends
+a new email. If Gmail fails or times out, check the delegated mailbox's Sent folder before retrying.
+
+##### Working localhost link using the first live subscription
+
+Start the [local emulator stack](DEVELOPMENT.md#run-locally) with its Firestore emulator on
+`127.0.0.1:8080` and website on `http://localhost:3000`. To complete real Stripe sandbox checkout,
+run the local API with the sandbox `STRIPE_SECRET_KEY` and webhook signing secret as described under
+[Stripe testing](DEVELOPMENT.md). The API must have `LOCAL_FIREBASE_EMULATORS=true`,
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and `GCLOUD_PROJECT=demo-fcc`.
+
+In a separate terminal, keep Workspace settings and the **same Destination sandbox key** in `.env`, then:
+
+```bash
+set +x
+export STRIPE_REPLACEMENT_TEST_INBOX='jack.watt@forthcanoeclub.co.uk'
+read -rs -p 'Read-only Source rk_live key: ' PREVIEW_KEY
+printf '\n'
+STRIPE_REPLACEMENT_PREVIEW_SOURCE_KEY="$PREVIEW_KEY" \
+  node --env-file=.env scripts/invite-subscription-replacements.mjs --dry-run --local-link
+unset PREVIEW_KEY
+```
+
+Only GET requests are made to live Stripe. The script picks the first active subscription and includes
+its product names in the email sent **only to the test inbox**, never to the subscriber. It creates a
+24-hour invitation in the **local demo Firestore emulator**. No live customer or subscription identifier
+is stored there, and no customer or card is copied. `STRIPE_REPLACEMENT_TEST_URL` may override the local
+website URL, but only HTTP `localhost` or `127.0.0.1` is accepted; the emulator must also be loopback and
+the project must begin with `demo-`.
+
+Open the email on the computer serving localhost (or with the local port forwarded). Use the test inbox
+email at checkout, choose any available monthly website product and supply Stripe sandbox payment details.
+This tests the normal basket and monthly setup, not product mapping or the credit. The receipt reports
+**Sandbox checkout confirmed**; the live subscription is never cancelled. Production APIs reject these
+preview invitations. The preview does not require the separate replacement feature flag or a live key on
+the API. If the local stack was started without Stripe keys, restart just the API with `.env` followed by
+`.env.emulator` (`node --env-file=.env --env-file=.env.emulator server.js`) and the test webhook secret.
+
+#### 2. Check the sandbox cohort
+
+Use two isolated Stripe sandboxes. **Source** is the old subscription account; **Destination** is the
+account used by website checkout. Create a synthetic Source subscription using the test inbox. In a
+private local `replacement-map.json`, map each old Stripe price ID to the approved website product ID
+and its shop name. The new price comes from normal website checkout, not from this file or the old invoice:
+
+```json
+{ "price_SANDBOX": { "id": "website-product-id", "name": "Website product name" } }
+```
+
+Export `STRIPE_SOURCE_ACCOUNT_ID`, `STRIPE_DEST_ACCOUNT_ID` and `STRIPE_REPLACEMENT_SOURCE_KEY`. The
+CLI can use a read-only Source test key with access to the account, subscriptions, customers, invoices
+and charges. Then run:
+
+```bash
+node scripts/invite-subscription-replacements.mjs --dry-run replacement-map.json
+```
+
+This checks active and trialling Source subscriptions and sends the same single fictional preview. It
+does not email the cohort, write to Stripe or Firestore, or verify the Destination catalogue. Separately
+check that each mapped product can actually be bought on staging with the same payment frequency as the
+old subscription. The check accepts one-item, quantity-one monthly or yearly subscriptions whose last invoice is a
+settled GBP payment with an unrefunded, undisputed charge and quantity one. If the invoice also includes separate
+one-off items, credit uses only the subscription line, and only when its allocation is unambiguous (no discounts,
+tax, balances, credit notes or proration). The report shows under `credit` how many are monthly,
+yearly and card-only, with an estimate of the total credit today. Mixed, unsupported or unverifiable cases
+need review and are never invited. The source item ID, price and quantity are rechecked at checkout and before
+cancellation. Before cancelling, the server also rechecks the paid invoice used to calculate credit; a new,
+refunded or otherwise unverifiable payment requires staff review. Older sandbox invitations or orders without
+the recorded verification details are rejected and must be reviewed rather than reused.
+
+#### 3. Rehearse one real sandbox checkout
+
+1. On the HTTPS staging API, use the Destination test key for normal checkout and configure its signed
+   Stripe webhook. Enable `STRIPE_REPLACEMENT_ENABLED=true` on staging only. Give staging its own
+   `STRIPE_REPLACEMENT_SOURCE_KEY` with permission to read the Source account, subscriptions, customers
+   and invoices, and to cancel subscriptions. The CLI's read-only key cannot do that. Keep these staging
+   settings out of the default production deploy, which does not configure them.
+2. In your shell, keep the settings from steps 1 and 2. Also set `STRIPE_REPLACEMENT_TEST_PROJECT`,
+   `STRIPE_REPLACEMENT_TEST_URL` and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
+   base64url). Use Firebase Application Default Credentials for the same isolated Firestore project
+   as the staging API. Start with only one eligible synthetic subscription for the test inbox:
+
+   ```bash
+   node scripts/invite-subscription-replacements.mjs --send-test replacement-map.json
+   ```
+
+3. Open the working invitation. Use the original billing email, keep the payment frequency the link
+   selects (monthly, or yearly for a yearly subscription) for every approved replacement product, and
+   complete normal website checkout. Checkout shows the credit taken off today's payment. No customer or
+   card is copied; no PostgreSQL or Stripe customer sharing is needed.
+4. Verify both dashboards. The server confirms the order and the new subscription's approved items
+   before cancelling the matching Source subscription immediately, without an automatic refund or final
+   invoice. Opening the link, leaving checkout, or an unconfirmed payment does not cancel anything.
+   On return, the receipt shows the old stop as confirmed, pending or needing review. If cancellation
+   fails (for example, Source has an open invoice or Stripe refuses the stop), reconcile it in **Needs
+   attention** and in the Source dashboard. Do not ask the subscriber to pay again. Credit left over after
+   the first payment is then added to the subscriber's Destination customer balance, which Stripe takes
+   off their next subscription payments; check it under the customer's **Balance**. If it fails, **Needs
+   attention** retries it without adding it twice.
+
+Gmail has no send idempotency key. A functional invitation is recorded before sending, so an unresolved
+send blocks automatic resending. Reconcile Gmail Sent and the private Firestore invitation record before
+retrying; never delete the record merely to force a resend. Successful sends are skipped on subsequent runs.
+
+If an earlier replacement checkout fails, the invitation can be reused only after Stripe confirms that the
+same checkout session expired without payment. A missing or uncertain session requires staff review; do not
+delete the invitation or ask the subscriber to pay again until its outcome is known.
+
+#### Controlled live pilot (one member at a time)
+
+Before sending any live invitation:
+
+1. Publish the approved privacy and data-retention notices. Version 1 covers the data collected and its
+   storage terms. The invitation and any checkout must use the exact billing email already on the Source
+   subscription.
+2. Verify the approved old-price-to-website-product mapping and both Stripe account IDs. The live Source
+   key must be restricted to the required account/subscription/invoice reads and subscription cancellation.
+   The production Destination API must use its normal live Stripe key and webhook.
+3. Keep `STRIPE_REPLACEMENT_ENABLED=false` until the API build is deployed. To enable the feature, set the
+   GitHub Actions variable `STRIPE_REPLACEMENT_ENABLED=true` and create the Secret Manager secret
+   `stripe-replacement-source-key` with the live Source key. Deploy and confirm Cloud Run reports no
+   `STRIPE_REPLACEMENT_SOURCE_KEY` readiness warning and that the live Destination account is correct.
+4. With production Firestore Application Default Credentials, set `WEBSITE_ISLIVE=true`,
+   `STRIPE_REPLACEMENT_ENABLED=true`, `STRIPE_REPLACEMENT_LIVE_PROJECT`, `STRIPE_REPLACEMENT_LIVE_URL`
+   (exactly the `PUBLIC_SITE_URL` origin), `STRIPE_SOURCE_ACCOUNT_ID`, `STRIPE_DEST_ACCOUNT_ID`,
+   `STRIPE_REPLACEMENT_SOURCE_KEY`, and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
+   base64url). Keep the token secret private.
+5. Preview exactly one member without sending email. This makes read-only Stripe requests and prints the
+   proposed plain-text and HTML email with a non-working placeholder link; it does not print the member's
+   email address or store an invitation:
+
+   ```bash
+   node --env-file=.env scripts/invite-subscription-replacements.mjs --preview-live sub_SOURCE_ID scripts/subscription-replacement-map.json
+   ```
+
+   Review the preview and the reported credit with the member's expected annual/monthly case. Then send
+   only after the member has explicitly agreed and the copy is approved:
+
+   ```bash
+   node --env-file=.env scripts/invite-subscription-replacements.mjs --send-live sub_SOURCE_ID scripts/subscription-replacement-map.json --confirm-live-send
+   ```
+
+   This sends to the billing email on that single Stripe subscription. It does not print the address or
+   enumerate other Source subscriptions. Repeat the preview/send sequence for the next person only after
+   reconciling the first result.
+6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
+   and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe
+   outcome is uncertain, use **Needs attention** and inspect both dashboards; never ask for another payment
+   or clear the invitation until the result is known. Refund incorrect payments manually through Stripe.
+
+#### Before any broader live migration
+
+Review the two-member pilot results, email wording, source mapping, and outstanding reconciliation/privacy
+issues first. Do not bulk-cancel the old subscriptions in advance; non-responders keep their old subscriptions.
+
+To identify the Source price IDs before deciding the mapping, use a **restricted read-only** Source live
+key with account, subscription and product read permissions. Set `STRIPE_REPLACEMENT_PREVIEW_SOURCE_KEY`
+and `STRIPE_SOURCE_ACCOUNT_ID` in a private environment, then run
+`node scripts/inventory-source-subscriptions.mjs`. It only makes Stripe GET requests and prints aggregated
+product and price groups, not customer or subscription IDs. It does not send emails or change subscriptions.
+Review the price names and quantities manually; this inventory does not approve any mapping.
+The reviewed Source prices are in [subscription-replacement-map.json](scripts/subscription-replacement-map.json).
+The volunteer variants record their 20- or 40-hour tier. A sandbox invitation offers the corresponding
+website tier rate to one person chosen by the payer; other subscriptions do not receive that offer.
+It lasts only until the 1 March following the invitation, and does not record anyone as a volunteer.
+The invitation and checkout link to volunteering signup. The renewal job sends the payer a reminder in
+each February round if the holder has not signed up for the next club year. If a reminder's delivery is
+uncertain, its subscription record is marked `replacementVolunteerReminders` as `needs-review`; inspect
+the mailbox before taking further action, because the message may have been sent. Unknown source prices
+remain for manual review. Live invitations are not enabled.
+
+**Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
+use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%
+steps, rounded down (for example, 2 months left of 12 is under 20%, so no credit). The credit comes off
+the replaced products' first payment, and anything left is carried forward to the next payments once
+the old subscription has stopped. With more than 300 days of a yearly payment left, nothing is charged
+at checkout: the card is saved and the first yearly payment is taken on the 1 March after the paid year
+ends. If the last payment cannot be checked, checkout refuses and nothing is charged. The new
+subscriptions then follow the normal rules: monthly payments on the 1st, yearly on 1 March, until the
+member cancels.
 
 ## One-Off Setup
 

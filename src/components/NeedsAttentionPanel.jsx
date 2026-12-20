@@ -12,6 +12,9 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [resolving, setResolving] = useState(null);
+  const [reconciling, setReconciling] = useState(null);
+  const [confirmedNoSession, setConfirmedNoSession] = useState(false);
+  const [confirmedReplacementReconciliation, setConfirmedReplacementReconciliation] = useState(false);
   const [note, setNote] = useState('');
   const [open, setOpen] = useState(true);
 
@@ -46,13 +49,32 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
       await load();
     } finally { setBusy(''); }
   };
+  const reconcileCheckout = async (entry) => {
+    setBusy(entry.id);
+    setError('');
+    setMessage('');
+    try {
+      const result = await request(`/api/admin/attention/${encodeURIComponent(entry.id)}/reconcile-checkout`, 'POST',
+        entry.data?.checkoutNeedsReconciliation ? { confirmNoSession: true } : {});
+      setReconciling(null);
+      setConfirmedNoSession(false);
+      setMessage(result.message);
+      await load();
+    } catch (reconcileError) {
+      setError(reconcileError.message);
+      await load();
+    } finally { setBusy(''); }
+  };
   const resolve = async (event) => {
     event.preventDefault();
     setBusy(resolving.id);
     setError('');
     try {
-      await request(`/api/admin/attention/${encodeURIComponent(resolving.id)}/resolve`, 'POST', { note });
+      await request(`/api/admin/attention/${encodeURIComponent(resolving.id)}/resolve`, 'POST', {
+        note, ...(resolving.data?.erasureReconciliation ? { confirmReplacementReconciliation: true } : {})
+      });
       setResolving(null);
+      setConfirmedReplacementReconciliation(false);
       setNote('');
       setMessage('Marked resolved.');
       await load();
@@ -76,6 +98,7 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
         <div>
           <strong>{entry.title}</strong>{entry.occurrences > 1 && <span className="ReportWarning">seen {entry.occurrences} times</span>}
           <p>{entry.detail}</p>
+          {entry.data?.checkoutSessionId && <p className="NeedsAttentionMeta">Stripe Checkout Session: {entry.data.checkoutSessionId}</p>}
           <p className="NeedsAttentionMeta">{when(entry.createdAt)}
             {entry.orderRef && <> · Order {onOpenRecord ? <button type="button" className="ContentLink" onClick={() => onOpenRecord('orders', entry.orderRef)}>{entry.orderRef}</button> : entry.orderRef}</>}
             {entry.subscriptionId && <> · {entry.subscriptionId}</>}
@@ -84,11 +107,31 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
         {resolving?.id === entry.id
           ? <form className="NeedsAttentionResolve" onSubmit={resolve}>
             <label className="FormLabel">What was done<input className="FormInput" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} required autoFocus /></label>
-            <button className="EditorCommand" type="submit" disabled={busy === entry.id}><Check size={18} /> Mark resolved</button>
-            <button className="EditorCommand" type="button" onClick={() => setResolving(null)}>Cancel</button>
+            {entry.data?.erasureReconciliation && <label className="CheckoutCheck">
+              <input type="checkbox" checked={confirmedReplacementReconciliation} onChange={(event) => setConfirmedReplacementReconciliation(event.target.checked)} />
+              <span>I reconciled the checkout, old subscription and any outstanding credit in Stripe without contacting the erased member.</span>
+            </label>}
+            <button className="EditorCommand" type="submit" disabled={busy === entry.id || (entry.data?.erasureReconciliation && !confirmedReplacementReconciliation)}><Check size={18} /> Mark resolved</button>
+            <button className="EditorCommand" type="button" onClick={() => { setResolving(null); setConfirmedReplacementReconciliation(false); }}>Cancel</button>
           </form>
+          : reconciling?.id === entry.id
+            ? <div className="NeedsAttentionResolve">
+              <p>Check Stripe for order {entry.orderRef}. Continue only if you confirmed that no Checkout Session was created; if one exists or the result is uncertain, leave this entry open.</p>
+              <label className="CheckoutCheck"><input type="checkbox" checked={confirmedNoSession} onChange={(event) => setConfirmedNoSession(event.target.checked)} />
+                <span>I checked Stripe and confirmed there is no Checkout Session for this order.</span></label>
+              <button className="EditorCommand" type="button" disabled={busy === entry.id || !confirmedNoSession} onClick={() => reconcileCheckout(entry)}>
+                <Check size={18} /> {busy === entry.id ? 'Checking…' : 'Release invitation for retry'}
+              </button>
+              <button className="EditorCommand" type="button" disabled={busy === entry.id} onClick={() => { setReconciling(null); setConfirmedNoSession(false); }}>Cancel</button>
+            </div>
           : <div className="ReportsRowActions">
-            {entry.retry && <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => retry(entry)}><RotateCcw size={18} /> {busy === entry.id ? 'Retrying…' : 'Retry'}</button>}
+            {entry.data?.erasureReconciliation
+              ? <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); setConfirmedReplacementReconciliation(false); }}>Reconcile erasure…</button>
+              : entry.data?.checkoutSessionNeedsReview
+                ? <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => reconcileCheckout(entry)}>Verify Stripe session</button>
+                : entry.data?.checkoutNeedsReconciliation
+              ? <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setReconciling(entry); setConfirmedNoSession(false); }}>Reconcile checkout…</button>
+              : entry.retry && <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => retry(entry)}><RotateCcw size={18} /> {busy === entry.id ? 'Retrying…' : 'Retry'}</button>}
             <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); }}><Check size={18} /> Resolve…</button>
           </div>}
       </li>)}

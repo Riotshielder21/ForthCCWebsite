@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyVolunteerBenefits, DEFAULT_VOLUNTEER_BENEFITS as tiers, needsVolunteerRenewal, normaliseVolunteerLevels, validateVolunteerBenefits, volunteerLevelLabel, volunteerProfileLabels, volunteerBenefitText, volunteerBenefitList, volunteerBenefitsEmail, volunteerPrivileges } from './volunteering.js';
+import { applyReplacementVolunteerPrice, applyVolunteerBenefits, DEFAULT_VOLUNTEER_BENEFITS as tiers, needsVolunteerRenewal, normaliseVolunteerLevels, validateVolunteerBenefits, volunteerLevelLabel, volunteerProfileLabels, volunteerBenefitText, volunteerBenefitList, volunteerBenefitsEmail, volunteerPrivileges } from './volunteering.js';
 import { clubYearOf } from './clubYear.js';
 import { calculateCart } from './pricing.js';
 import { volunteerCancellationPhases } from './volunteerCancellation.js';
@@ -40,20 +40,22 @@ const price = (tier, item = line, holders = people, records = new Map([['m1', me
 
 test('20+, 40+ and 60+ volunteer subscription rates are exact, never negative and apply to Blue and Gold only', () => {
   assert.equal(price('20').basePrice, 20);
-  assert.equal(price('40').basePrice, 10);
+  assert.equal(price('40').basePrice, 15);
   assert.equal(price('60').basePrice, 0);
   assert.equal(price('20', { ...line, basePrice: 3 }).basePrice, 0);
   assert.equal(price('40', { ...line, basePrice: 8 }).basePrice, 8);
   assert.equal(price('20', { ...line, id: 'blue-sub' }).basePrice, 20);
+  assert.equal(price('40', { ...line, id: 'blue-sub' }).basePrice, 15);
   assert.equal(price('60', { ...line, id: 'coaching' }).basePrice, 25);
   assert.equal(price('60', { ...line, id: 'membership-adult' }).basePrice, 25);
+  assert.equal(volunteerBenefitText(tiers[1]), 'Blue and Gold subscriptions at up to £15/month. Free boat-hire. Free keyhire');
 });
 
 test('discounted monthly rates also determine the annual and prorated upfront prices', () => {
   const annual = calculateCart([price('20')], true, null, now);
   const original = calculateCart([line], true, null, now);
   assert.equal(annual.items[0].displayPrice, original.items[0].displayPrice * 0.8);
-  assert.equal(calculateCart([price('40')], false, null, now).items[0].monthlyAmount, 10);
+  assert.equal(calculateCart([price('40')], false, null, now).items[0].monthlyAmount, 15);
 });
 
 test('benefits require induction, activation and the correct year; shared lines cannot discount another person', () => {
@@ -67,6 +69,25 @@ test('benefits require induction, activation and the correct year; shared lines 
   assert.equal(price('20', { ...line, id: 'boat-hire' }).basePrice, 25);
   assert.equal(price('40', { ...line, id: 'boat-hire' }).basePrice, 0);
   assert.deepEqual(volunteerPrivileges(member('40'), tiers, now).map((privilege) => privilege.productId), ['boat-hire', 'keyhire']);
+});
+
+test('a migration volunteer price covers only the chosen holder and ends with the offered club year', () => {
+  const lines = [{ ...line, basePrice: 30 }, { ...line, lineId: 'other', basePrice: 30 }, { ...line, id: 'keyhire', lineId: 'key', basePrice: 15 }];
+  const holders = [{ membershipId: 'm1', lineIds: ['line', 'key'] }, { membershipId: 'm2', lineIds: ['other'] }];
+  const offer = { productId: 'gold-sub', hours: 40, year: 2027 };
+  const result = applyReplacementVolunteerPrice(lines, holders, tiers, offer, 'line', now);
+  assert.deepEqual(result.lines.map((item) => item.basePrice), [15, 30, 15]);
+  assert.equal(result.lines[0].replacementVolunteerBenefit, true);
+  assert.equal(result.lines[0].volunteerBenefit, undefined);
+  assert.equal(holders[0].volunteer, undefined);
+  assert.equal(calculateCart(result.lines, false, null, now).items[0].renewalAmount, 30);
+  assert.equal(calculateCart(result.lines, true, null, now).items[0].yearlyAmount, 360);
+  assert.equal(applyReplacementVolunteerPrice(lines, holders, tiers, { ...offer, hours: 20 }, 'line', now).lines[0].basePrice, 25);
+  assert.equal(applyReplacementVolunteerPrice(lines, holders, tiers, offer, 'line', new Date('2028-03-01T00:00:00Z')).lines[0].basePrice, 30);
+  assert.equal(applyReplacementVolunteerPrice([{ ...lines[0], clubYearPart: 'next' }], holders, tiers, offer, 'line', now).lines[0].basePrice, 30);
+  assert.ok(applyReplacementVolunteerPrice(lines, [...holders, { membershipId: 'm3', lineIds: ['line'] }], tiers, offer, 'line', now).error);
+  assert.ok(applyReplacementVolunteerPrice(lines, holders, tiers, offer, 'key', now).error);
+  assert.ok(applyReplacementVolunteerPrice(lines, holders, [], offer, 'line', now).error);
 });
 
 test('yearly volunteer renewal is independent of next-year membership and paid benefits', () => {

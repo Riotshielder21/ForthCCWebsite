@@ -30,7 +30,7 @@ const leftHouseholdIds = (records, targets) => {
  * GDPR erasure. Starts from the member register, follows the person into every other collection, keeps orders for the
  * accounts with identifying details removed, and leaves only a masked audit entry.
  */
-export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest, localFirebase, normalizeEmail, isValidEmail, stopSubscriptionItems, sendEmail, loadCatalogue = async () => [], justgoErasure = createJustgoErasure() }) => {
+export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest, localFirebase, normalizeEmail, isValidEmail, stopSubscriptionItems, sendEmail, raiseAttention, loadCatalogue = async () => [], justgoErasure = createJustgoErasure() }) => {
   const auditSecret = () => process.env.AUDIT_LOOKUP_SECRET || (localFirebase ? 'local-audit-secret' : '');
 
   /** Everything an erasure for this request would touch. `scope` is 'person' or 'family'. */
@@ -339,6 +339,7 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
       for (const email of scope.erasedEmails) linkedRecords.push(...(await adminDb.collection('renewalConfirmations').where('email', '==', email).get()).docs);
       for (const email of scope.erasedEmails) {
         linkedRecords.push(...(await adminDb.collection('emailSessions').where('email', '==', email).get()).docs);
+        linkedRecords.push(...(await adminDb.collection('subscriptionReplacementInvites').where('emailHash', '==', emailBlockId(email)).get()).docs);
         linkedRecords.push(...(await adminDb.collection('eventRosterAccessLog').where('email', '==', email).get()).docs);
         const codes = await adminDb.getAll(...Object.keys(EMAIL_CODE_PURPOSES).map((purpose) => adminDb.collection('emailCodes').doc(codeDocumentId(purpose, email))));
         linkedRecords.push(...codes.filter((document) => document.exists));
@@ -348,6 +349,29 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
         [...new Set(update.items.filter((item) => item.attendeeErased).map((item) => item.id))].map((productId) => ({ id, productId, items: update.items })));
       const stockDocuments = stockChanges.length ? await adminDb.getAll(...stockChanges.map(({ productId }) => adminDb.collection('stock').doc(productId))) : [];
       const batch = adminDb.batch();
+      const retainedReplacementInvites = new Set();
+      const replacementReconciliations = [];
+      for (const document of linkedRecords.filter((record) => record.ref.parent.id === 'subscriptionReplacementInvites')) {
+        const invite = document.data();
+        if (!invite.orderRef || invite.previewOnly) continue;
+        const orderRefDoc = adminDb.collection('orders').doc(invite.orderRef);
+        const orderDocument = await orderRefDoc.get();
+        const order = orderDocument.data();
+        if (['stopped', 'preview-complete'].includes(order?.replacementStatus)) continue;
+        retainedReplacementInvites.add(document.ref.path);
+        batch.set(document.ref, {
+          sourceId: invite.sourceId || '', sourceAccount: invite.sourceAccount || '', destinationAccount: invite.destinationAccount || '',
+          ...(invite.sourceTerms ? { sourceTerms: invite.sourceTerms } : {}),
+          ...(Array.isArray(invite.productIds) ? { productIds: invite.productIds } : {}),
+          ...(invite.interval ? { interval: invite.interval } : {}),
+          orderRef: invite.orderRef, livemode: invite.livemode === true, erasurePending: true, erasedAt: Timestamp.now()
+        });
+        if (orderDocument.exists) {
+          batch.update(orderRefDoc, { replacementStatus: 'needs-review', replacementErasurePending: true,
+            gdprErasurePending: false, suppressNormalEmails: true });
+        }
+        replacementReconciliations.push({ orderRef: invite.orderRef, sourceId: invite.sourceId || '' });
+      }
       batch.delete(stripeJournal);
       for (const id of scope.orders.keys()) batch.update(adminDb.collection('orders').doc(id), {
         gdprErasurePending: false, suppressNormalEmails: scope.erasedEmails.has(normalizeEmail(scope.orders.get(id).email))
@@ -367,7 +391,9 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
         email: '', detail: 'Personal details removed during GDPR erasure.', data: {}, resolutionNote: '',
         personalDataErasedAt: Timestamp.now()
       }));
-      new Map(linkedRecords.map((document) => [document.ref.path, document])).forEach((document) => batch.delete(document.ref));
+      new Map(linkedRecords.map((document) => [document.ref.path, document])).forEach((document) => {
+        if (!retainedReplacementInvites.has(document.ref.path)) batch.delete(document.ref);
+      });
       const replaceHouseholds = new Set(leftHouseholdIds(scope.family, scope.targets));
       scope.targets.forEach((record) => batch.delete(adminDb.collection('memberships').doc(record.id)));
       if (left.length && shared) {
@@ -425,6 +451,21 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
       }));
       await batch.commit();
 
+      const replacementWarnings = [];
+      for (const reconciliation of replacementReconciliations) {
+        try {
+          if (!raiseAttention) throw new Error('Replacement reconciliation alerts are not configured.');
+          await raiseAttention('subscription-replacement', reconciliation.orderRef, {
+            orderRef: reconciliation.orderRef, subscriptionId: reconciliation.sourceId,
+            data: { erasureReconciliation: true },
+            detail: 'GDPR erasure paused automatic subscription replacement. Reconcile the old subscription and any unpaid credit without contacting the erased member.'
+          });
+        } catch (error) {
+          console.error('Could not flag an erased replacement for reconciliation:', error.message);
+          replacementWarnings.push('An erased subscription replacement needs staff reconciliation; its alert could not be recorded.');
+        }
+      }
+
       const emailWarnings = [];
       for (const email of scope.erasedEmails) {
         try {
@@ -445,12 +486,13 @@ export const registerGdprRoutes = (app, { requireAdmin, db, stripeReportRequest,
       if (scope.targets.some(hasJustgoLink)) manual.push('FCC club links were confirmed removed from JustGo. JustGo accounts and other clubs were not deleted. The person must request any wider account/data erasure through JustGo and the relevant governing body privacy process.');
       if (stripeIds.size || scope.erasedEmails.size) manual.push('Stripe retains historical invoices, payments and mandate records that its API cannot fully erase. Review these in Stripe and use Stripe privacy support for any further erasure required; this is not a complete purge of Stripe financial history.');
       if (stripeErasure.retained) manual.push('A Stripe customer still pays for other people. Its contact details were cleared, but its payment method was retained to avoid cancelling their payments. Arrange a replacement payer and review the retained mandate in Stripe.');
+      if (replacementReconciliations.length) manual.push('A subscription replacement was awaiting completion during erasure. It was blocked and retained with only billing references needed for staff reconciliation; review it under Needs attention.');
       manual.push('Remove any rows about them from Google Sheets and form responses.');
       res.json({ success: true, erased: people.length, ordersRedacted: scope.orderUpdates.length, subscriptionsCancelled: cancellations.length,
         subscriptionItemsStopped: scope.itemStops.reduce((sum, stop) => sum + stop.items.length, 0), stripeCustomersDeleted: stripeErasure.deleted,
         earlierDeletionsPurged: scope.auditDocs.size, justgoUnlinked: justgoResult.unlinked, justgoAlreadyUnlinked: justgoResult.alreadyUnlinked,
         eventTicketsReleased: scope.orderUpdates.reduce((sum, { id, update }) => sum + (update.items || []).filter((item, index) => item.attendeeErased && !scope.orders.get(id)?.items?.[index]?.attendeeErased).length, 0),
-        warnings: [...scope.warnings, ...emailWarnings], manual });
+        warnings: [...scope.warnings, ...emailWarnings, ...replacementWarnings], manual });
     } catch (error) {
       console.error('GDPR erasure failed:', error.message);
       res.status(500).json({ error: 'Erasure could not be completed. Some payments may already have stopped or FCC links may have been removed from JustGo, but member records were kept so you can retry. Check Stripe and JustGo, reconcile any unconfirmed unlinking, and try again.' });

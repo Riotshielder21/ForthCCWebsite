@@ -5,7 +5,7 @@ export const MAX_VOLUNTEER_LEVELS = 10;
 const LEVEL_TEXT_LIMITS = { title: 80, description: 1000, extra: 500 };
 export const DEFAULT_VOLUNTEER_BENEFITS = [
   { id: '20', hours: 20, title: 'Get Started', description: '', extra: '', monthlyDiscount: 5, monthlyCap: null, freeProductIds: ['keyhire'] },
-  { id: '40', hours: 40, title: 'Regular Volunteer', description: '', extra: '', monthlyDiscount: 0, monthlyCap: 10, freeProductIds: ['boat-hire', 'keyhire'] },
+  { id: '40', hours: 40, title: 'Regular Volunteer', description: '', extra: '', monthlyDiscount: 0, monthlyCap: 15, freeProductIds: ['boat-hire', 'keyhire'] },
   { id: '60', hours: 60, title: 'Core Team', description: '', extra: 'Ask the club about 25% off CVC or camping paid for at our Tully weekend trip.',
     monthlyDiscount: 0, monthlyCap: 0, freeProductIds: ['boat-hire', 'keyhire'] }
 ];
@@ -117,3 +117,24 @@ export const applyVolunteerBenefits = (lines, people, members, tiers, now = new 
   const price = Math.max(...prices);
   return price < line.basePrice ? { ...line, basePrice: price, volunteerOriginalPrice: line.basePrice, volunteerBenefit: true } : line;
 });
+
+/** Applies an invitation-only price to one selected subscription, without changing a member's volunteer record. */
+export const applyReplacementVolunteerPrice = (lines, people, tiers, offer, lineId, now = new Date()) => {
+  const matches = lines.filter((line) => line.lineId === lineId && line.id === offer?.productId
+    && line.pricingMode === 'subscription');
+  const holders = people.filter((person) => person.lineIds.includes(lineId));
+  const tier = tiers.find((candidate) => candidate.hours === offer?.hours);
+  if (matches.length !== 1 || holders.length !== 1 || !tier || ![20, 40].includes(offer?.hours)
+    || !Number.isInteger(offer?.year) || !['blue-sub', 'gold-sub'].includes(offer?.productId)) {
+    return { error: 'Choose one person for the subscription in your replacement invitation, or contact the club.' };
+  }
+  const line = matches[0];
+  if (offer.year !== clubYearOf(now) || line.clubYearPart === 'next') return { lines };
+  const originalPrice = line.volunteerOriginalPrice ?? line.basePrice;
+  const syntheticMember = { volunteer: { inducted: true, years: { [offer.year]: { active: true, tier: tier.id } } } };
+  const [price] = applyVolunteerBenefits([{ ...line, basePrice: originalPrice }], [{ membershipId: 'offer', lineIds: [lineId] }],
+    new Map([['offer', syntheticMember]]), [tier], now);
+  if (price.basePrice >= line.basePrice) return { lines };
+  return { lines: lines.map((item) => item.lineId === lineId
+    ? { ...item, basePrice: price.basePrice, volunteerOriginalPrice: originalPrice, replacementVolunteerBenefit: true } : item) };
+};

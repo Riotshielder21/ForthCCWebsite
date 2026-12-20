@@ -76,6 +76,7 @@ jobs:
             PUBLIC_SITE_URL=${{ env.PUBLIC_SITE_URL }}
             PUBLIC_SITE_URLS=https://forthcanoeclub.co.uk\,https://www.forthcanoeclub.co.uk\,https://new.forthcanoeclub.co.uk\,https://fccwebsite-23cfc.web.app\,https://fccwebsite-23cfc.firebaseapp.com
             WEBSITE_ISLIVE=${{ env.WEBSITE_ISLIVE }}
+            STRIPE_REPLACEMENT_ENABLED=${{ vars.STRIPE_REPLACEMENT_ENABLED || 'false' }}
             JUSTGO_API_ENABLED=${{ vars.JUSTGO_API_ENABLED || 'false' }}
             JUSTGO_API_WRITES_ENABLED=${{ vars.JUSTGO_API_WRITES_ENABLED || 'false' }}
             JUSTGO_ORGANISATION_ID=${{ vars.JUSTGO_ORGANISATION_ID }}
@@ -86,6 +87,7 @@ jobs:
             STRIPE_WEBHOOK_SECRET=${{ env.WEBSITE_ISLIVE == 'true' && 'stripe-live-webhook-secret' || 'stripe-test-webhook-secret' }}:latest
             AUDIT_LOOKUP_SECRET=audit-lookup-secret:latest
             STRIPE_SUBSCRIPTION_ADMIN_KEY=${{ env.WEBSITE_ISLIVE == 'true' && 'stripe-live-subscription-admin-key' || 'stripe-subscription-admin-key' }}:latest
+            ${{ vars.STRIPE_REPLACEMENT_ENABLED == 'true' && 'STRIPE_REPLACEMENT_SOURCE_KEY=stripe-replacement-source-key:latest' || '' }}
             RENEWAL_JOB_TOKEN=renewal-job-token:latest
             ${{ vars.JUSTGO_API_ENABLED == 'true' && vars.JUSTGO_API_WRITES_ENABLED == 'true' && 'JUSTGO_API_SECRET=justgo-api-secret:latest' || '' }}
 
