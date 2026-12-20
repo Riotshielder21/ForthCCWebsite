@@ -533,11 +533,11 @@ test('the mobile basket uses one code field and keeps annual renewal wording sho
   await expect(code).toBeInViewport({ ratio: 1 });
   await expect(apply).toBeInViewport({ ratio: 1 });
   await expect(basket.getByText('Recurring 1st March annually', { exact: true })).toBeVisible();
-  await expect(basket.getByText('Then £30.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
+  await expect(basket.getByText('Then £25.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
 
   await code.fill(' winter20 ');
   await code.press('Enter');
-  const total = basket.getByText('Total: £24.00', { exact: true });
+  const total = basket.getByText('Total: £20.00', { exact: true });
   await expect(total).toBeVisible();
 
   await code.fill(`FCC-GIFT-${'B'.repeat(32)}`);

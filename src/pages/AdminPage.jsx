@@ -374,7 +374,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
               {selectedProduct && tripDiscounts && !isLockedProduct(selectedProduct, tripDiscounts) && selectedSavedProduct && selectedSavedProduct.category !== 'MEMBERSHIP' && <button type="button" className="EditorCommand" disabled={uploading || saving || reservingId || changingSale} onClick={copyProduct}><Copy className="IconMd" /> Copy saved product</button>}
               {selectedSavedProduct && <button type="button" className="EditorCommand" disabled={uploading || saving || reservingId || changingSale} onClick={toggleProductSale}>{selectedSavedProduct.active === false ? 'Put back on sale' : 'Stop selling'}</button>}
             </div>
-            {selectedSavedProduct?.category === 'MEMBERSHIP' && <p className="text_container text_container_note">Membership products cannot be copied.</p>}
+            {selectedSavedProduct?.category === 'MEMBERSHIP' && !CORE_PRODUCT_IDS.includes(selectedProduct) && <p className="text_container text_container_note">Membership products cannot be copied.</p>}
             {selectedProduct && tripDiscounts && isLockedProduct(selectedProduct, tripDiscounts) && <p className="text_container text_container_note">
               {CORE_PRODUCT_IDS.includes(selectedProduct) ? 'Core product: cannot delete or copy. Stopping sales keeps existing purchases.'
                 : `Gives £${tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off day trips. Cannot delete or copy; stopping sales keeps the discount.`}

@@ -314,6 +314,8 @@ try {
   // Protected products may stop being sold, but their records remain protected.
   await db.collection('products').doc('TEST-HIRE').set({ name: 'Test hire', category: 'SERVICES', type: 'yearly-service', basePrice: 10 });
   const boatHire = await db.collection('products').doc('boat-hire').get();
+  const protectedProducts = await db.getAll(...['membership-adult', 'membership-junior', 'membership-family', 'keyhire']
+    .map((id) => db.collection('products').doc(id)));
   const discountSettings = await db.collection('settings').doc('tripDiscounts').get();
   try {
     const deactivate = (productId) => setDoc(doc(browserDb, 'products', productId), { active: false }, { merge: true });
@@ -325,6 +327,13 @@ try {
     const saveRules = () => request('/api/admin/trip-discounts', { method: 'PUT', headers, body: JSON.stringify({ rules }) });
     const saved = await saveRules();
     assert.equal(saved.status, 200, JSON.stringify(saved.result));
+    for (const product of protectedProducts) {
+      const browserProduct = doc(browserDb, 'products', product.id);
+      const basePrice = product.data().basePrice + 1;
+      await setDoc(browserProduct, { basePrice }, { merge: true });
+      assert.equal((await product.ref.get()).data().basePrice, basePrice);
+      await assert.rejects(deleteDoc(browserProduct), /permission/i);
+    }
     await deactivate('TEST-HIRE');
     const withInactive = await saveRules();
     assert.equal(withInactive.status, 200, JSON.stringify(withInactive.result));
@@ -334,6 +343,7 @@ try {
     assert.ok((await request('/api/availability')).result.products.some((product) => product.id === 'boat-hire'));
   } finally {
     await (boatHire.exists ? db.collection('products').doc('boat-hire').set(boatHire.data()) : db.collection('products').doc('boat-hire').delete());
+    await Promise.all(protectedProducts.map((product) => product.ref.set(product.data())));
     await (discountSettings.exists ? discountSettings.ref.set(discountSettings.data()) : db.collection('settings').doc('tripDiscounts').delete());
     await db.collection('products').doc('TEST-HIRE').delete();
   }

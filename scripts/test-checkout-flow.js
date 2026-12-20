@@ -614,7 +614,7 @@ await test('multiple copies of shop services can be bought by different members 
   const boatPrice = monthsRemaining <= 5 ? 51 : 85;
   // Paid yearly: the rest of this club year in 20% steps of twelve months, less the annual discount; the full year follows on 1 March.
   const goldPrice = Math.round(30 * 12 * 0.8 * thresholdShare(now) * 100) / 100;
-  assert.equal(order.totalPence, Math.round((60 + boatPrice * 2 + 100 + goldPrice) * 100), 'each member and product line is priced, including the annual gold subscription');
+  assert.equal(order.totalPence, Math.round(((25 + boatPrice + 40) * 2 + goldPrice) * 100), 'each member and product line is priced, including the annual gold subscription');
   assert.equal(order.totalPence, order.items.reduce((total, item) => total + item.pricePence, 0));
   assert.ok(order.items.every((item) => Number.isInteger(item.pricePence) && !('price' in item)), 'order lines hold whole pence');
   assert.deepEqual(
@@ -1126,7 +1126,7 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   assert.deepEqual([audit.kind, audit.action, audit.recordKind, audit.reason, audit.by], ['deletion', 'delete-record', 'orders', 'Duplicate order', 'admin@forthcanoeclub.co.uk']);
   assert.equal(audit.summary.maskedEmail, 'g***@e***.test');
   assert.equal(audit.summary.people[0].name, 'G*** E***');
-  assert.equal(audit.summary.total, 50);
+  assert.equal(audit.summary.total, 40);
   assert.equal(JSON.stringify(audit.summary).includes(gdpr), false, 'the summary holds no readable email');
   assert.equal(audit.snapshot.email, gdpr, 'the hidden snapshot allows recovery until erasure');
 
@@ -1437,7 +1437,7 @@ await test('activating a volunteer lowers existing monthly payments and offers p
   }
   const key = result.annual.find((entry) => entry.orderRef === orderRef);
   assert.equal(key.adjusted, false);
-  assert.equal(key.amount, Math.round(5000 * result.monthsLeft / 12), 'Boathouse Access: £50 ÷ 12 × months left');
+  assert.equal(key.amount, Math.round(4000 * result.monthsLeft / 12), 'Boathouse Access: £40 ÷ 12 × months left');
   assert.equal(key.paymentIntent, `pi_${orderRef}`);
   const retried = await call('POST', `/api/admin/volunteers/${signupId}/adjust-monthly`, { headers: admin });
   assert.equal(retried.status, 200, retried.text);

@@ -13,7 +13,9 @@ How the live site is deployed, configured and kept running. For what each part d
 5. Rebuilds the JustGo jobs and updates the Cloud Scheduler jobs ([scheduled-jobs.sh](scripts/scheduled-jobs.sh)).
 6. Updates outage, browser-error, scheduled-job and project budget alerts ([setup-site-monitoring.mjs](scripts/setup-site-monitoring.mjs)).
 
-Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of `boat-hire`, `blue-sub`, `gold-sub` and products in `settings/tripDiscounts`, but allow admins to stop selling them. At API startup missing core products are recreated at server default prices; inactive products remain inactive. Admins can check and restore missing products in the catalogue. Review prices and details after a restore.
+Deploy [firestore.rules](firestore.rules) whenever the API is deployed; the workflow does both in one run. If you deploy the API by hand, also run `npx firebase-tools deploy --project fccwebsite-23cfc --only firestore:rules`. The rules prevent deletion of the three memberships, Boathouse Access, annual boat hire, Blue and Gold subscriptions, and products in `settings/tripDiscounts`. Admins can still edit prices and stop selling these products in the **Catalogue**.
+
+Missing core products are recreated at API startup or through **Restore protected products**. Annual defaults are £25 for adult membership, £12.50 for junior membership, £50 for family membership and £40 for Boathouse Access. Restoring missing products does not change saved prices or put inactive products back on sale. For products already in the shop, check their prices in the **Catalogue** and save any needed changes there.
 
 ## Secrets And Settings
 

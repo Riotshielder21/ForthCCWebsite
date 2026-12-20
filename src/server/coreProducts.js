@@ -1,30 +1,12 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { CORE_PRODUCT_IDS } from '../constants/coreProducts.js';
+import { CORE_PRODUCT_DEFAULTS, CORE_PRODUCT_IDS } from '../constants/coreProducts.js';
 import { rateLimit } from './rateLimit.js';
-
-const definitions = {
-  'boat-hire': {
-    name: 'ANNUAL BOAT & KIT HIRE', category: 'SERVICES', basePrice: 85,
-    description: 'Unlimited kit hire for the club year.', type: 'yearly-service', pricingMode: 'prorated',
-    allowMonthly: false, active: true, sortOrder: 10
-  },
-  'blue-sub': {
-    name: 'BLUE SUBSCRIPTION', category: 'SUBSCRIPTIONS', basePrice: 25,
-    description: 'One (1) coached session per week. Covers Polo, Slalom, or Sprint, River Trips and more.',
-    hasAnnualDiscount: true, type: 'subscription', pricingMode: 'subscription', allowMonthly: true, active: true, sortOrder: 60
-  },
-  'gold-sub': {
-    name: 'GOLD SUBSCRIPTION', category: 'SUBSCRIPTIONS', basePrice: 30,
-    description: 'Unlimited coached sessions. Ideal for competitive Sprint and Marathon paddlers, Canoe polo and more.',
-    hasAnnualDiscount: true, type: 'subscription', pricingMode: 'subscription', allowMonthly: true, active: true, sortOrder: 70
-  }
-};
 
 export async function coreProductProblems(db) {
   const refs = CORE_PRODUCT_IDS.map((id) => db.collection('products').doc(id));
   const documents = await db.getAll(...refs);
   return documents.flatMap((document) => !document.exists
-    ? [{ id: document.id, name: definitions[document.id].name, status: 'missing' }] : []);
+    ? [{ id: document.id, name: CORE_PRODUCT_DEFAULTS[document.id].name, status: 'missing' }] : []);
 }
 
 export async function restoreCoreProducts(db) {
@@ -34,7 +16,7 @@ export async function restoreCoreProducts(db) {
     const restored = [];
     for (const document of documents) {
       if (!document.exists) {
-        transaction.create(document.ref, { ...definitions[document.id], updatedAt: FieldValue.serverTimestamp() });
+        transaction.create(document.ref, { ...CORE_PRODUCT_DEFAULTS[document.id], updatedAt: FieldValue.serverTimestamp() });
         restored.push({ id: document.id, status: 'created' });
       }
     }
