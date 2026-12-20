@@ -54,7 +54,7 @@ export default function CheckinSessionsPanel({ adminUser }) {
 
   return <section className="main_tile SpaceT6">
     <h3 className="tile_heading_bold_2">Check-in sessions</h3>
-    <p className="text_container_note">Check-ins at /check-ins and volunteer access are open all day on each session date, until midnight UK time. Times describe the session, not the access window. Previous sessions are never shown to volunteers.</p>
+    <p className="text_container_note">Volunteers can use /check-ins all day on the session date, regardless of session times. Access ends at midnight UK time.</p>
     <form className="SpaceB4" onSubmit={save}>
       {sessions.map((session, index) => <fieldset className="CheckinSessionCard" key={session.key}>
         <legend className="FormLabel">{session.name || 'New session'}</legend>

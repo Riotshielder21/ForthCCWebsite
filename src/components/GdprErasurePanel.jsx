@@ -99,7 +99,7 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
       <button className="EditorCommand" type="button" onClick={onClose}>Close</button>
     </> : <>
       {!start.membershipId && <form className="CheckoutDetails" onSubmit={(event) => { event.preventDefault(); setScope(''); setConfirmation(''); setPaymentsConfirmed(false); setQuery({ ...lookup, affiliationNumber: lookup.affiliationNumber || undefined }); }}>
-        <p className="ReportNotice">Find the person by email, name and date of birth. This also finds records that were deleted earlier. The membership number is optional.</p>
+        <p className="ReportNotice">Search by email, name and date of birth, including previously deleted records.</p>
         <div className="CheckoutGrid">
           <label className="FormLabel">Email<input className="FormInput" type="email" required value={lookup.email} onChange={lookupChange('email')} /></label>
           <label className="FormLabel">First name<input className="FormInput" required value={lookup.firstName} onChange={lookupChange('firstName')} /></label>
@@ -116,15 +116,14 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
 
       {preview && !nothingFound && <form onSubmit={submit}>
         <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div><strong>This cannot be undone.</strong>
-          <p>Member details are removed from club records; anonymised financial records stay for the accounts. Their recurring items stop immediately, without stopping other members' payments. Complete any refunds before erasing; no refunds are made here.
-            Stripe customer details are cleared and unused customers deleted. Stripe can retain historical invoices, payments and mandates; review these separately before treating the erasure as complete.</p></div></div>
+          <p>Refund first. Erasure removes personal details and stops this member's recurring items now. Anonymised accounts and other members' payments stay. Review retained Stripe invoices, payments and mandates separately.</p></div></div>
 
         <h4 className="CartItemTitle">Member records to erase</h4>
         {preview.people.length ? <ul className="ReportItems">{preview.people.map((person) => <li key={person.id}>{person.name} ({person.junior ? 'junior' : person.tier || 'member'}, {person.status || 'no status'})</li>)}</ul> : <p className="text_container">None on the register.</p>}
 
         {preview.refundChecks?.length > 0 && <fieldset className="CheckoutFieldset">
           <legend>Check refunds first</legend>
-          <p className="text_container">These event tickets are for events that have not finished. Once erased, the person is removed from the attendee list and their place is freed, but the club can no longer contact them about a refund. If a refund is due, make it from the order's Purchased item actions before erasing.</p>
+          <p className="text_container">For these upcoming or ongoing events, use Purchased item actions to refund before losing the attendee's contact details.</p>
           <ul className="ReportItems">{preview.refundChecks.map((ticket) => <li key={`${ticket.orderRef}-${ticket.lineId}`}>
             {ticket.attendee || 'Attendee'}: {ticket.name}{ticket.lastDate ? ` (ends ${formatDay(ticket.lastDate)})` : ''}, paid {money(ticket.pricePence)}{ticket.refundedPence ? `, ${money(ticket.refundedPence)} already refunded` : ''}. Order {ticket.orderRef}.
           </li>)}</ul>
@@ -139,19 +138,19 @@ export default function GdprErasurePanel({ adminUser, start, onClose, onErased }
 
         {needsShared && <fieldset className="CheckoutFieldset">
           <legend>New shared details for the family who stay</legend>
-          <p className="text_container">The remaining members shared this person's address, email and emergency contact, so each of their records needs these replaced.</p>
+          <p className="text_container">Replace the address, email and emergency contact for the remaining family.</p>
           <div className="CheckoutGrid">{SHARED_FIELDS.map(([key, label]) => <label className="FormLabel" key={key}>{label}<input className="FormInput" type={key === 'email' ? 'email' : 'text'} value={shared[key]} onChange={sharedChange(key)} /></label>)}</div>
           {sharedProblems.length > 0 && confirmation && <p className="StatusText StatusTextError" role="alert">{sharedProblems[0]}</p>}
         </fieldset>}
 
         <ul className="ReportItems">
           <li>{preview.ordersRedacted} {preview.ordersRedacted === 1 ? 'order' : 'orders'} will have personal details removed (amounts and items are kept).</li>
-          <li>Their event tickets are removed from attendee lists and check-in, and their places freed; what was paid stays on the order as a financial record.</li>
+          <li>Event places are freed and attendees removed from lists and check-in. Payments stay on the order.</li>
           <li>{preview.subscriptionsToCancel.length} Stripe {preview.subscriptionsToCancel.length === 1 ? 'subscription' : 'subscriptions'} will be cancelled.</li>
           {(preview.subscriptionItemsToStop || []).map((stop) => <li key={stop.id}>Monthly payments stop for {stop.itemNames.join(', ')} on {stop.id}; the payer keeps paying for everyone else.</li>)}
           <li>{preview.related.discountCodes} voucher or discount {preview.related.discountCodes === 1 ? 'code' : 'codes'}, {preview.related.lists} form {preview.related.lists === 1 ? 'submission' : 'submissions'} and {preview.related.stripeRecords} Stripe mirror {preview.related.stripeRecords === 1 ? 'record' : 'records'} will be cleared.</li>
           <li>{preview.deletedRecords.length} earlier deleted {preview.deletedRecords.length === 1 ? 'record' : 'records'} will be permanently purged{preview.deletedRecords.length ? `: ${preview.deletedRecords.map((entry) => entry.summary?.label).join(', ')}` : ''}.</li>
-          {preview.people.some((person) => person.justgo) && <li>FCC will be unlinked from their JustGo accounts, with removal confirmed before erasure completes. Their JustGo accounts and other clubs remain; wider erasure must be requested separately from JustGo.</li>}
+          {preview.people.some((person) => person.justgo) && <li>FCC must be unlinked before erasure completes. JustGo accounts and other clubs stay; request wider erasure from JustGo.</li>}
           {preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
 

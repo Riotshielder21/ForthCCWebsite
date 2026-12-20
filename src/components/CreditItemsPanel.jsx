@@ -149,7 +149,7 @@ export default function CreditItemsPanel({ adminUser }) {
 
   if (step === 'details') {
     return <div className="SpaceT6">
-      <p className="ReportNotice">Crediting {cart.length} item{cart.length === 1 ? '' : 's'} to {email}: {CREDIT_METHODS.find(([value]) => value === payment.method)?.[1]}, £{Number(payment.amount).toFixed(2)} received. Fill in each person's details as the customer would at checkout, including their disclaimer and consent answers.</p>
+      <p className="ReportNotice">Crediting {cart.length} item{cart.length === 1 ? '' : 's'} to {email}: {CREDIT_METHODS.find(([value]) => value === payment.method)?.[1]}, £{Number(payment.amount).toFixed(2)} received. Use each person's own disclaimer and consent answers.</p>
       <CheckoutPage lines={cart} people={people} onPeopleChange={setPeople} email={email} onEmailChange={setEmail} serverErrors={errors} focusPersonId={focusPersonId}
         busy={busy} total={total} pricedItems={priced.items} onBack={() => { setErrors([]); setStep('items'); }} onReset={() => setPeople(assignLines([], cart, newId))} onPay={credit} makeId={newId}
         labels={{ back: 'Back to items', review: 'Review and credit', submit: 'Credit items', submitting: 'Crediting…' }} />
@@ -160,7 +160,7 @@ export default function CreditItemsPanel({ adminUser }) {
   return (
     <div className="main_tile SpaceT6">
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Shop</span><h3 className="tile_heading_bold_2">Credit items</h3></div></div>
-      <p className="text_container SpaceB4">Record items a customer paid for outside the website (bank transfer, cash or cheque) or is given free. The same checks as checkout apply: someone who is not a member needs a membership first, which can be credited in the same order. No card payment is taken, the usual receipt is emailed, and the order shows in Purchases as credited rather than as Stripe takings. Refunds of credited orders are made outside the website.</p>
+      <p className="text_container SpaceB4">Record free items or payments made outside the website. Checkout checks still apply; add a membership if needed. A receipt is emailed, but no card is charged. Refund outside the website.</p>
 
       <form className="SpaceB4" onSubmit={findCustomer}>
         <label className="FormLabel">Customer email<input className="FormInput" type="email" required value={lookup.query} onChange={(event) => setLookup({ ...lookup, query: event.target.value })} /></label>
@@ -171,7 +171,7 @@ export default function CreditItemsPanel({ adminUser }) {
         ? <ul className="text_container SpaceB4">{lookup.result.memberships.map((member) => (
           <li key={member.id}>{member.name} ({member.id}): {member.membershipTier || 'membership'}, {member.status}{member.validUntil ? ` until ${new Date(member.validUntil).toLocaleDateString('en-GB')}` : ''}</li>
         ))}</ul>
-        : <p className="ReportNotice">No membership under {lookup.result.email}. Add a membership to the items so they become a member, or enter a returning member's details on the next step.</p>)}
+        : <p className="ReportNotice">No membership under {lookup.result.email}. Add one or enter a returning member's details on the next step.</p>)}
 
       <h4 className="FormLabel">Items</h4>
       {cart.map((line) => <p key={line.lineId} className="text_container">

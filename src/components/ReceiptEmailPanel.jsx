@@ -52,7 +52,7 @@ export default function ReceiptEmailPanel({ adminUser }) {
   return (
     <form className="main_tile SpaceT6" onSubmit={save}>
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Shop</span><h3 className="tile_heading_bold_2">Receipt email details</h3></div></div>
-      <p className="text_container SpaceB4">Choose which submitted details are repeated under each person in the purchase confirmation email, so buyers can check what they entered. For existing members who confirmed themselves by date of birth, missing details are taken from their membership record, but only when the receipt goes to that member's own contact email. Names, email addresses and purchases are always included. These details are only sent to the buyer's email address; the secure receipt link on the website never shows them.</p>
+      <p className="text_container SpaceB4">Choose extra details for the buyer's email receipt, not the online receipt. For members verified by date of birth, saved details can fill gaps only on receipts sent to their own contact email.</p>
       <div className="SpaceB4">
         {RECEIPT_PERSON_FIELDS.map((field) => (
           <label className="CheckoutCheck" key={field.key}>
@@ -60,7 +60,7 @@ export default function ReceiptEmailPanel({ adminUser }) {
           </label>
         ))}
       </div>
-      <p className="text_container text_container_note">Email is not encrypted end to end and may be forwarded, and these emails often include children's details. Only include what buyers need to check.</p>
+      <p className="text_container text_container_note">Email can be forwarded and is not encrypted end to end. Keep personal details, especially children's, to a minimum.</p>
       {saved?.updatedAt > 0 && <p className="text_container text_container_note">Last changed {new Date(saved.updatedAt).toLocaleString('en-GB')} by {saved.updatedBy}.</p>}
       {message && <p className="StatusText StatusTextSuccess">{message}</p>}{error && <p className="StatusText StatusTextError">{error}</p>}
       <button className="FormSubmitButton" type="submit" disabled={saving || !saved}><Mail className="IconMd" /> Save receipt email details</button>

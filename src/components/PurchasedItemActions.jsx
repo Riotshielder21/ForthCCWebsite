@@ -61,16 +61,16 @@ export default function PurchasedItemActions({ order, adminUser, onChanged }) {
   return <section className="SpaceT4">
     <h4 className="CartItemTitle">Purchased item actions</h4>
     <ul className="text_container">
-      <li><strong>Revoke access</strong> removes the benefit now. No money is returned. For a subscription item (monthly or yearly) it also stops future payments.</li>
-      <li><strong>Refund one payment</strong> (or <strong>Refund only</strong>) returns money through Stripe. Access stays and subscription payments carry on.</li>
-      <li><strong>Refund and cancel</strong> (subscription) or <strong>Refund and revoke</strong> (one-off) returns money, removes the benefit now and stops future subscription payments. If nothing else is on the Stripe subscription, the whole subscription is cancelled.</li>
-      <li><strong>Resume unfinished action</strong> finishes a recorded action that was interrupted. It never issues a second refund.</li>
+      <li><strong>Revoke access:</strong> ends access now and stops future payments for the item. No refund.</li>
+      <li><strong>Refund only:</strong> refunds one Stripe payment. Access and future payments continue.</li>
+      <li><strong>Refund and cancel/revoke:</strong> refunds one payment, ends access now and stops future payments for the item. Cancels the subscription if no items remain.</li>
+      <li><strong>Resume unfinished action:</strong> finishes without refunding twice.</li>
     </ul>
-    <p className="text_container">None of these deletes the order. To stop subscription payments without a refund and let access run to the paid-up date (membership is not affected), use Subscription payments below or the Subscriptions tab.</p>
-    {order.credited && <p className="ReportWarning">This order was credited by staff and paid outside Stripe. Refund the customer directly and tell the treasurer; revoke the items here if needed.</p>}
+    <p className="text_container">These actions keep the order. To stop billing but keep paid-up access, use Subscription payments or the Subscriptions tab.</p>
+    {order.credited && <p className="ReportWarning">Refund credited orders outside Stripe and tell the treasurer. Revoke access here if needed.</p>}
     {order.items.map((item) => <div key={item.lineId} className="SpaceT4">
       <strong>{item.name}</strong>
-      {item.attendeeErased && <p className="text_container">Attendee's personal data erased: removed from the attendee list and their place freed. Kept as a record of what was paid.</p>}
+      {item.attendeeErased && <p className="text_container">Attendee erased and place freed. Payment record kept.</p>}
       {item.revokedAt && <p className="text_container">Revoked {new Date(item.revokedAt).toLocaleString('en-GB')} by {item.revokedBy}: {item.revokeReason}</p>}
       {item.monthlyCancelledAt && <p className="text_container">Monthly payments stopped {new Date(item.monthlyCancelledAt).toLocaleString('en-GB')}.</p>}
       {item.refunds.map((refund) => <p key={refund.id} className="text_container">{money(refund.amount)} refund ({refund.status}), {refund.id}, by {refund.by}: {refund.reason}</p>)}

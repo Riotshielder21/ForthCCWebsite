@@ -45,10 +45,10 @@ export default function RenewalsPanel({ adminUser }) {
   return (
     <section className="main_tile SpaceT6">
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Membership</span><h3 className="tile_heading_bold_2">Renewal emails</h3></div></div>
-      <p className="text_container SpaceB4">Website members whose membership ends this club year get one email per contact address with a link that fills the basket with next year's membership and the services they hold now. They can remove anything before paying. The same email lists volunteering again and each subscription the address pays for (at the new club year's price from 1 March), with Confirm all first, a smaller Confirm for each part, and a red Cancel for the subscriptions at the bottom. Payers with nothing to renew get an email about just their subscriptions. Cancelling stops a subscription at the end of February; no answer means it carries on.</p>
+      <p className="text_container SpaceB4">One email per address covers any website renewals, volunteering and subscriptions. Subscriptions continue at the new price from 1 March unless cancelled.</p>
       {summary && <p className="text_container SpaceB4">
         {summary.renewalYear && `For ${clubYearLabel(summary.renewalYear)}: `}{summary.members} member{summary.members === 1 ? '' : 's'} at {summary.contacts} contact address{summary.contacts === 1 ? '' : 'es'} still to renew; {summary.unsentContacts} not yet emailed.
-        {' '}Emails are sent automatically on {dayLabel(summary.scheduledFrom)} to anyone not yet emailed, and a reminder on {dayLabel(summary.reminderFrom)} to anyone who still has not renewed. Basket, volunteer and Confirm all links work until the end of 21 March.
+        {' '}Automatic send: {dayLabel(summary.scheduledFrom)}. Reminder if not renewed: {dayLabel(summary.reminderFrom)}. Basket, volunteer and Confirm all links expire after 21 March.
       </p>}
       {summary?.subscriptions && <p className="text_container SpaceB4">
         Subscriptions for {clubYearLabel(summary.subscriptions.renewalYear)}: {summary.subscriptions.confirmed} confirmed, {summary.subscriptions.unconfirmed} unconfirmed (carrying on), {summary.subscriptions.cancelled} cancelled; {summary.subscriptions.notEmailed} payer{summary.subscriptions.notEmailed === 1 ? '' : 's'} not yet emailed.
