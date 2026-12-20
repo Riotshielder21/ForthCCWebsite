@@ -1,7 +1,7 @@
 /**
  * Starting drafts for the club notices. Admins load them on the Notices page (Edit notices → Add drafted notices),
- * check and edit them there, and publish each one; from then on the published notice in Firestore is the record and
- * every change is a new numbered version. Editing a draft here does not change a notice that is already published.
+ * check and edit them there, and save each one. The saved Firestore notice is the record: edits replace version 1
+ * before launch and create a new numbered version after launch. Editing a source draft does not change a saved notice.
  */
 
 const SECRETARY = '[secretary@forthcanoeclub.co.uk](mailto:secretary@forthcanoeclub.co.uk)';
@@ -19,6 +19,7 @@ Contact for anything about your information: ${SECRETARY}.
 ## What we collect
 
 - Member and household details: names, date of birth, email address, phone number, postal address and postcode, membership type and history, and your Paddle Scotland (JustGo) membership number.
+- Sex (planned): an optional question with the choices Male, Female, Other or Prefer not to say. We will use the answers only to produce anonymous club statistics (see [Data Analytics](/notices#data-analytics)).
 - Emergency contacts: the name, phone number and relationship of someone to contact in an emergency.
 - Health and swimming: swimming ability, and any medical or other information you choose to tell us so that leaders can keep you safe.
 - Under-18s: a junior's details, and their parent or guardian's name, contact details, address and relationship to them.
@@ -141,19 +142,18 @@ As a volunteer-run charity, the club needs to understand who takes part and how,
 
 ## What the statistics cover
 
-We count and average information we already hold for running the club. We do not ask for extra information just for statistics. The statistics include:
+Most of these statistics use information we already hold for running the club. The statistics include:
 
 - Membership: the number of members by membership type and club year, and how many people join, renew and leave each year.
 - Taking part: the number of people attending events, courses, trips and club nights, and how often people come.
 - Breadth of attendance: the average number of different kinds of activity members take part in, such as club nights, trips, courses and events, worked out for the whole club or for broad groups, never reported for one person.
 - Disciplines and activities: which paddling disciplines and activities people take part in.
 - Age: the number of people in broad age ranges, such as under 12, 12 to 17, 18 to 25, 26 to 40, 41 to 60 and over 60.
+- Sex (planned): anonymous counts from an optional question with the choices Male, Female, Other or Prefer not to say.
 - Area: the number of people from each area, using only the first half of the postcode (for example EH11).
 - Spending: totals and averages per person, and spending by category, such as membership, events and courses, kit hire and merchandise.
 - Volunteering: the number of volunteers, the roles they fill and the hours given.
 - Inclusion: the number of people who have told us about a disability, medical condition or additional support need, counted in broad groups, so that we can show the club includes and supports them.
-
-We do not currently ask about gender. If we add an optional question about gender in future, with a "prefer not to say" choice, it will be used only in the same anonymous way, and this notice will be updated first.
 
 ## How we make the statistics anonymous
 
@@ -169,7 +169,7 @@ Once information has been made anonymous it can no longer be linked to you, so i
 
 ## Our lawful basis
 
-We make these statistics because it is in the club's legitimate interests to plan its activities, look after its finances and show the people it serves. We have considered your interests: the statistics are anonymous, they use information we already hold, and they are never used to make decisions about you.
+We make these statistics because it is in the club's legitimate interests to plan its activities, look after its finances and show the people it serves. We have considered your interests: the results are anonymous and are never used to make decisions about you.
 
 Health and disability information is special category data. We count it only to monitor and promote equality of opportunity for people with disabilities or health conditions, as the Data Protection Act 2018 allows, and only as anonymous totals.
 
