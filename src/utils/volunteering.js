@@ -5,7 +5,7 @@ export const MAX_VOLUNTEER_LEVELS = 10;
 const LEVEL_TEXT_LIMITS = { title: 80, description: 1000, extra: 500 };
 export const DEFAULT_VOLUNTEER_BENEFITS = [
   { id: '20', hours: 20, title: 'Get Started', description: '', extra: '', monthlyDiscount: 5, monthlyCap: null, freeProductIds: ['keyhire'] },
-  { id: '40', hours: 40, title: 'Regular Volunteer', description: '', extra: '', monthlyDiscount: 0, monthlyCap: 10, freeProductIds: ['boat-hire', 'keyhire'] },
+  { id: '40', hours: 40, title: 'Regular Volunteer', description: '', extra: '', monthlyDiscount: 0, monthlyCap: 15, freeProductIds: ['boat-hire', 'keyhire'] },
   { id: '60', hours: 60, title: 'Core Team', description: '', extra: 'Ask the club about 25% off CVC or camping paid for at our Tully weekend trip.',
     monthlyDiscount: 0, monthlyCap: 0, freeProductIds: ['boat-hire', 'keyhire'] }
 ];

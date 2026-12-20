@@ -69,9 +69,9 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   await select.selectOption('gold-two');
   const rows = page.locator('.ReviewItem');
   await expect(rows.nth(0)).toContainText('£30.00 a month');
-  await expect(rows.nth(1)).toContainText('£10.00 a month');
+  await expect(rows.nth(1)).toContainText('£15.00 a month');
   await select.selectOption('gold-one');
-  await expect(rows.nth(0)).toContainText('£10.00 a month');
+  await expect(rows.nth(0)).toContainText('£15.00 a month');
   await expect(rows.nth(1)).toContainText('£30.00 a month');
   expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
