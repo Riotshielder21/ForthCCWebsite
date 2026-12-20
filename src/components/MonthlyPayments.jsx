@@ -59,7 +59,7 @@ export default function MonthlyPayments({ adminUser, query }) {
   };
 
   const ask = (subscription, items, path, done) => { setReason(''); setConfirming({ subscription, path, done, needsReason: true,
-    text: `Stop ${subscriptionPrice({ ...subscription, items: items.map((item) => ({ ...item, status: 'active', cancelScheduledAt: null })) })} for ${items.map((item) => `${item.name}${item.names?.length ? ` (${item.names.join(', ')})` : ''}`).join(', ')} on ${subscription.email}'s subscription ${subscription.id}? This takes effect in Stripe now. No money is returned. What these items pay for runs to the date it is paid up to. Membership and anything paid once are not affected.${items.length === activeSubscriptionItems(subscription).length ? ' Nothing else is on it, so the whole subscription is cancelled.' : ' Everything else on it carries on.'} To return money as well, use Refund and cancel under Purchased item actions.` }); };
+    text: `Stop ${subscriptionPrice({ ...subscription, items: items.map((item) => ({ ...item, status: 'active', cancelScheduledAt: null })) })} for ${items.map((item) => `${item.name}${item.names?.length ? ` (${item.names.join(', ')})` : ''}`).join(', ')} on ${subscription.email}'s subscription ${subscription.id}? Billing stops now. No refund; access lasts through the paid period. Membership and one-off purchases stay.${items.length === activeSubscriptionItems(subscription).length ? ' Cancels the whole subscription.' : ' Other items continue.'} For refunds, use Purchased item actions.` }); };
 
   if (state.loading) return <p className="ReportNotice">Loading subscription payments…</p>;
   if (!state.subscriptions.length && !state.failed.length) return state.error ? <p className="StatusTextError" role="alert">{state.error}</p> : null;
@@ -95,7 +95,7 @@ export default function MonthlyPayments({ adminUser, query }) {
                       onClick={() => ask(subscription, [item], `items/${encodeURIComponent(item.lineId)}/cancel`, `${item.name} removed from subscription ${subscription.id}.`)}>Cancel item</button>}
                       {membershipId && volunteerCancellable.includes(item.lineId) && !item.cancelScheduledAt && <button className="EditorCommand" type="button" disabled={Boolean(busy)}
                         onClick={() => setConfirming({ subscription, path: `items/${encodeURIComponent(item.lineId)}/volunteer-cancel`,
-                          text: `Schedule ${item.name} to stop at the end of its paid period, only if every holder qualifies for it as a free volunteer benefit? No refund. Other items and payments are preserved.` })}>Schedule cancellation of free volunteer benefit</button>}
+                          text: `Stop billing for ${item.name} after its paid period if every holder qualifies for it free? No refund or changes to other items.` })}>Schedule cancellation of free volunteer benefit</button>}
                     </td>
                   </tr>
                 ))}

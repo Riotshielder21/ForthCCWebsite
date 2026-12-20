@@ -34,7 +34,7 @@ export default function LifetimeMembershipControl({ member, adminUser, onChanged
       <h4 className="CartItemTitle"><InfinityIcon className="IconSm" /> Lifetime membership: {member.lifetime ? 'Yes' : 'No'}</h4>
       {member.lifetime
         ? <p className="text_container">Granted {member.lifetime.grantedAt ? new Date(member.lifetime.grantedAt).toLocaleDateString('en-GB') : ''} by {member.lifetime.grantedBy}: {member.lifetime.reason}</p>
-        : <p className="text_container">Removes this membership's expiry for good. It stays active without renewing, is never sent renewal emails, and the JustGo sync no longer changes its expiry or status (a Paddle Scotland suspension still applies). Only for members the committee has agreed should be lifetime members.</p>}
+        : <p className="text_container">Committee approval only. Permanently removes expiry and renewal emails. Paddle Scotland suspensions still apply.</p>}
       <label className="FormLabel">Reason (required)<textarea className="FormInput" required maxLength={1000} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></label>
       <label className="FormLabel">Type the member ID <strong>{member.id}</strong> to confirm<input className="FormInput" value={confirmation} autoComplete="off" disabled={busy} onChange={(event) => setConfirmation(event.target.value)} /></label>
       <button className="EditorCommand" disabled={busy || confirmation !== member.id || !reason.trim()}>{action === 'grant' ? 'Make lifetime member' : 'Remove lifetime membership'}</button>

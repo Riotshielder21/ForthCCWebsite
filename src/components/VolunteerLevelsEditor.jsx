@@ -43,7 +43,7 @@ export default function VolunteerLevelsEditor({ adminUser, products = [], levels
   };
   const number = (value) => value === '' ? '' : Number(value);
   return <form className="VolunteerConfigPanel" onSubmit={save}>
-    <p className="text_container_note">Each level is a card on this page and an option on the form. Discounts apply to Blue and Gold subscriptions, including up-front purchases. Free services are added to the membership after induction and activation. Saving takes effect immediately; existing payments never change.</p>
+    <p className="text_container_note">Levels appear on the page and form. Discounts cover Blue and Gold, including up-front purchases. Free services start after induction and activation. Saving goes live without changing existing payments.</p>
     <div className="VolunteerLevelPicker">
       <label className="FormLabel">Level
         <select className="FormInput" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>

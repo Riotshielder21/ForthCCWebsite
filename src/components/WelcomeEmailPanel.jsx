@@ -99,7 +99,7 @@ export default function WelcomeEmailPanel({ adminUser }) {
   return (
     <form className="main_tile SpaceT6" onSubmit={save}>
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Membership</span><h3 className="tile_heading_bold_2">Welcome email</h3></div></div>
-      <p className="text_container SpaceB4">Sent once to everyone who gets a membership: new website members and renewals, and people who join or renew through JustGo (picked up by the daily sync). For juniors it goes to the parent or guardian. Members imported by the very first JustGo sync are not emailed.</p>
+      <p className="text_container SpaceB4">Sent once per join or renewal, including via JustGo. Juniors' emails go to their parent or guardian. The first JustGo import is excluded.</p>
       <label className="AdminCheckbox SpaceB4"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={!saved} /> Send the welcome email</label>
       <label className="FormLabel">Subject
         <input className="FormInput" value={subject} maxLength={WELCOME_LIMITS.subject} onChange={(event) => setSubject(event.target.value)} disabled={!saved} />
@@ -123,7 +123,7 @@ export default function WelcomeEmailPanel({ adminUser }) {
           <button key={key} type="button" className="EditorCommand" disabled={!editor || !saved} onClick={() => editor.chain().focus().insertContent(`{{${key}}}`).run()}>{label}</button>
         ))}
       </div>
-      <p className="text_container text_container_note SpaceT3">Details such as <code>{'{{firstName}}'}</code> are filled in for each member. Links must start with https://, http:// or mailto:. Pasted styles, images and scripts are removed.</p>
+      <p className="text_container text_container_note SpaceT3">Fields like <code>{'{{firstName}}'}</code> fill in automatically. Use https://, http:// or mailto: links. Pasted styles, images and scripts are stripped.</p>
 
       <h4 className="CartItemTitle SpaceT6">Preview with sample details</h4>
       {preview ? <>

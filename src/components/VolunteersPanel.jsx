@@ -151,13 +151,13 @@ export default function VolunteersPanel({ adminUser }) {
   };
   return <section className="main_tile SpaceT6">
     <h3 className="tile_heading_bold_2">Volunteer sign-ups</h3>
-    <p className="text_container SpaceB4">Activate once induction is complete. Deactivation keeps their induction history. Benefits and yearly volunteer status are recorded on their membership and apply automatically at checkout. Existing monthly payments are lowered from the next debit (or removed at the end of the paid month when free); refunds for anything paid in full are under each volunteer's details. PVG and safeguarding become read-only statuses after JustGo synchronisation.</p>
+    <p className="text_container SpaceB4">Activate after induction to apply benefits. Open a volunteer's details for refunds on paid-in-full items. JustGo-synced PVG and safeguarding statuses are read-only.</p>
     <form className="SpaceB4" onSubmit={saveCoordinator}>
       <label className="FormLabel">Induction coordinator email
         <input className="FormInput" type="email" maxLength="254" value={coordinatorEmail}
           onChange={(event) => setCoordinatorEmail(event.target.value)} placeholder="volunteer.coordinator@example.org" />
       </label>
-      <p className="text_container_note">New volunteer sign-ups are emailed to this address so someone can arrange their induction. Leave blank to turn off notifications.</p>
+      <p className="text_container_note">New sign-ups go to this address for induction. Leave blank to turn off notifications.</p>
       <button type="submit" className="EditorCommand" disabled={coordinatorSaving}>
         {coordinatorSaving ? 'Saving…' : 'Save coordinator'}
       </button>

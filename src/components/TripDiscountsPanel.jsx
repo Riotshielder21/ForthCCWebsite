@@ -58,7 +58,7 @@ export default function TripDiscountsPanel({ adminUser }) {
   return (
     <form className="main_tile SpaceT6" onSubmit={save}>
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Shop</span><h3 className="tile_heading_bold_2">Service trip discounts</h3></div></div>
-      <p className="text_container SpaceB4">Money off single-day trips for people who hold a service or subscription, such as annual boat hire. Each attendee gets the discount if they hold a qualifying service this club year, or are buying one in the same basket. Discounts add together when someone qualifies for more than one. Ticking own kit makes no difference: the discount depends only on what the attendee holds. Products chosen here cannot be removed from the shop.</p>
+      <p className="text_container SpaceB4">Day-trip discounts stack per attendee for qualifying services held this year or bought together. Own kit does not affect eligibility. Linked products cannot be deleted.</p>
       {rules.map((rule) => (
         <fieldset className="CheckoutFieldset SpaceB4" key={rule.id}>
           <legend>{rule.short || 'New discount'}</legend>

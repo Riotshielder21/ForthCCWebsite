@@ -376,8 +376,8 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
             </div>
             {selectedSavedProduct?.category === 'MEMBERSHIP' && <p className="text_container text_container_note">Membership products cannot be copied.</p>}
             {selectedProduct && tripDiscounts && isLockedProduct(selectedProduct, tripDiscounts) && <p className="text_container text_container_note">
-              {CORE_PRODUCT_IDS.includes(selectedProduct) ? 'This core product cannot be deleted or copied. You can stop selling it without affecting existing purchases.'
-                : `This product cannot be deleted or copied: holding it gives £${tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off single-day trips. You can stop selling it without changing the discount.`}
+              {CORE_PRODUCT_IDS.includes(selectedProduct) ? 'Core product: cannot delete or copy. Stopping sales keeps existing purchases.'
+                : `Gives £${tripDiscountForProduct(selectedProduct, tripDiscounts).amount} off day trips. Cannot delete or copy; stopping sales keeps the discount.`}
             </p>}
             {EDITABLE_FIELDS.map((field) => (
               <label className="FormLabel" key={field}>{field === 'basePrice' ? (isBundle(draft) ? 'Bundle discount (£)' : draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price') : field}
@@ -400,8 +400,9 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                 <input type="checkbox" checked={draft.bundleGiftEnabled === true} onChange={(event) => updateDraft('bundleGiftEnabled', event.target.checked)} />
                 <span>Allow buying as a gift</span>
               </label>
-              <p className="text_container text_container_note">Choose at least two shop items. Non-recurring annual bundles cover the selected club year; monthly bundles cover one calendar month. Gifts provide a single-use code valid for 12 months, never start recurring payments, and do not reserve stock until redemption. Dated events and vouchers cannot be gifted.</p>
-              {draft.bundleTerm === 'monthly' && <p className="text_container text_container_note">Choose at least one monthly subscription. Memberships and annual-only subscriptions cannot be in a monthly bundle.</p>}
+              <p className="text_container text_container_note">Choose at least two items. One-off annual bundles cover the chosen club year; monthly bundles cover one calendar month.</p>
+              <p className="text_container text_container_note">Gifts use a single-use, 12-month code. No recurring payments or stock held before redemption. No dated events or vouchers.</p>
+              {draft.bundleTerm === 'monthly' && <p className="text_container text_container_note">Include a monthly subscription. No memberships or annual-only subscriptions.</p>}
               {products.filter((item) => item.id !== draft.id && ((draft.bundleItems || []).includes(item.id)
                 || (item.active !== false && canBundle(item, draft.bundleTerm)))).map((item) => (
                 <label key={item.id} className="CheckoutCheck">
@@ -421,7 +422,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
             {clubYearKind(draft) && <label className="FormLabel">{`${draft.pricingMode === 'subscription' ? 'Monthly price' : 'Price'} for club year ${clubYearLabel(clubYearOf() + 1)}`}
               <input className="FormInput" type="number" min="0" step="0.01" placeholder="Same as now" value={draft.nextYearPriceInput}
                 onChange={(event) => updateDraft('nextYearPriceInput', event.target.value)} />
-              <span className="text_container_note">Quoted and charged for anything bought for next club year, in renewal emails, and for subscription payments from 1 March, when it becomes the price. This club year&apos;s price still applies to this year until then. Leave blank to keep the same price.</span>
+              <span className="text_container_note">Used for next-year purchases and renewal quotes, and for subscription payments from 1 March. Leave blank to keep the current price.</span>
             </label>}
             <fieldset className="AdminEventSchedule">
               <legend className="tile_heading_bold_1">Product image</legend>
@@ -439,7 +440,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                 }}><Trash2 className="IconMd" /> Remove image</button>
               </div>
               {imageFile && !uploading && <p className="StatusText" role="status">Not uploaded yet: {imageFile.name}. Upload it before saving.</p>}
-              <p className="text_container text_container_note"><ImagePlus className="IconSm" /> PNG, JPG, or WebP up to 25 MB, ideally at least 1280 px wide. Uploads are resized in your browser into several sizes so each visitor downloads only the size their screen needs. Paste a URL or upload an image, then save the product. Remove image clears the product image without deleting the stored file.</p>
+              <p className="text_container text_container_note"><ImagePlus className="IconSm" /> PNG, JPG or WebP, up to 25 MB. Aim for 1280 px wide. Paste a URL or upload, then save.</p>
             </fieldset>
             {draft.category === 'EVENTS' && <fieldset className="AdminEventSchedule">
               <legend className="tile_heading_bold_1">Event schedule</legend>
@@ -450,7 +451,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
               <div className="AdminEventTimes"><label className="FormLabel">Start time<input className="FormInput" type="time" required value={draft.eventSchedule.startTime} onChange={(event) => updateEventSchedule('startTime', event.target.value)} /></label><label className="FormLabel">End time<input className="FormInput" type="time" required value={draft.eventSchedule.endTime} onChange={(event) => updateEventSchedule('endTime', event.target.value)} /></label></div>
               <p className="text_container">{eventScheduleLabel(draft.eventSchedule)}</p>
               <label className="FormLabel">Capacity (tickets available, blank for unlimited)<input className="FormInput" type="number" min="1" step="1" value={draft.capacity ?? ''} onChange={(event) => updateDraft('capacity', event.target.value)} /></label>
-              <p className="text_container text_container_note">With a close date, bookings stop at the end of that day and the event leaves the shop after its first date. Without one, people can book until the end of the last date, so a course can be joined part way through. The event also leaves the shop when every ticket is sold; delete a refunded order in Reports to free its place.</p>
+              <p className="text_container text_container_note">Bookings close at the end of the close date, or the final day if none is set. With a close date, the listing is removed after the first day. Sold-out events are hidden; delete refunded orders in Reports to free places.</p>
               <p className="text_container text_container_note">One ticket covers the whole event/course. Times are Europe/London.</p>
             </fieldset>}
             {draft.category === 'EVENTS' && <fieldset className="AdminEventSchedule">
@@ -458,11 +459,11 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
               <label className="FormLabel">Leader name<input className="FormInput" maxLength={120} value={draft.leaderName || ''} onChange={(event) => updateDraft('leaderName', event.target.value)} /></label>
               <label className="FormLabel">Leader email (shown in the shop)<input className="FormInput" type="email" maxLength={254} value={draft.leaderEmail || ''} onChange={(event) => updateDraft('leaderEmail', event.target.value)} /></label>
               <label className="FormLabel">Bookings close (end of this day)<input className="FormInput" type="date" max={draft.eventSchedule.startDate || undefined} value={draft.closeDate || ''} onChange={(event) => updateDraft('closeDate', event.target.value)} /></label>
-              <p className="text_container text_container_note">When bookings close, the leader is emailed the attendee list once, with emergency contacts, medical details and who needs boat hire. Leave blank to keep bookings open.</p>
+              <p className="text_container text_container_note">The leader gets the attendee list when bookings close.</p>
               <label className="FormLabel">Also allowed to view the attendee list
                 <textarea className="FormInput" rows="2" value={viewerText} disabled={!viewersReady || saving} placeholder="One email per line" onChange={(event) => setViewerText(event.target.value)} />
               </label>
-              <p className="CartItemMeta">The leader and these people can open the list on the check-in page with an email code until the end of the event's last day. Saving the product also saves these viewers.</p>
+              <p className="CartItemMeta">The leader and saved viewers can use an email code on the check-in page until the final day ends.</p>
               {!viewersReady && !viewerLoadError && <p role="status">Loading attendee-list viewers...</p>}
               {viewerLoadError && <div><p className="StatusTextError" role="alert">{viewerLoadError}</p><button className="EditorCommand" type="button" onClick={() => setViewerLoadAttempt((attempt) => attempt + 1)}>Retry loading viewers</button></div>}
               {selectedProduct && <EventRosterControl adminUser={adminUser} productId={selectedProduct} leaderEmail={products.find((product) => product.id === selectedProduct)?.leaderEmail} disabled={saving} />}
@@ -477,7 +478,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
                 </div>
               ))}
               <button type="button" className="EditorCommand" onClick={addVariant}>Add size</button>
-              <p className="text_container text_container_note">Customers choose a size and quantity. A size that sells out is greyed out, and the item leaves the shop when every size is gone. Delete a refunded order in Reports to return its stock.</p>
+              <p className="text_container text_container_note">Sold-out sizes cannot be bought. Delete refunded orders in Reports to restore stock.</p>
             </fieldset>}
             <label className="FormLabel">Shop position (lower numbers show first)<input className="FormInput" type="number" required step="1" value={draft.sortOrder} onChange={(event) => updateDraft('sortOrder', event.target.value)} /></label>
             {draft.category === 'SERVICES'
@@ -489,8 +490,8 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
               <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.hasAnnualDiscount} onChange={(event) => updateDraft('hasAnnualDiscount', event.target.checked)} /> 20% off when paid yearly</label>
               <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.thresholdProration !== false} onChange={(event) => updateDraft('thresholdProration', event.target.checked)} /> Reduce the first yearly payment in 20% steps</label>
               <p className="text_container text_container_note">{draft.thresholdProration !== false
-                ? 'Joining part way through the club year, the first yearly payment drops by 20% each time another fifth of the year has gone (about mid May, late July, early October and mid December).'
-                : 'The first yearly payment is the full year price, whenever they join.'}</p>
+                ? 'The first yearly payment drops by 20% for each fifth of the club year that has passed.'
+                : 'The first yearly payment is full price, regardless of join date.'}</p>
             </>}
             {draft.membershipRule && <>
               <label className="FormLabel">Membership<select className="FormInput" value={draft.membershipRule} onChange={(event) => updateDraft('membershipRule', event.target.value)}>{Object.entries(MEMBERSHIP_RULE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>

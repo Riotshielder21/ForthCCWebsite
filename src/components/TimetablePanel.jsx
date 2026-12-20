@@ -93,7 +93,7 @@ export default function TimetablePanel({ adminUser }) {
 
   return <section className="main_tile SpaceT6">
     <div className="AdminListHeader"><div><span className="tile_eyebrow">Public website</span><h3 className="tile_heading_bold_2">Weekly timetable</h3></div></div>
-    <p className="text_container SpaceB4">The club's regular sessions, shown to everyone at the bottom of the Disciplines page, grouped by day in time order. Untick "Show on the website" to hide a session without deleting it. This does not change check-ins; one-off events and courses stay in the shop. Calendar exports use a two-hour duration when no end time is set.</p>
+    <p className="text_container SpaceB4">Regular sessions appear on Disciplines, separately from check-ins and shop events. Untick "Show on the website" to hide a session. Calendar exports default to two hours without an end time.</p>
     <form onSubmit={save}>
       <div className="TimetableSessionPicker">
         <label className="FormLabel">Session
@@ -141,7 +141,7 @@ export default function TimetablePanel({ adminUser }) {
       </fieldset>}
       {!sessions.length && saved && <p className="text_container">No regular sessions yet, so the Disciplines page does not show a timetable.</p>}
       {saved?.updatedAt > 0 && <p className="text_container text_container_note SpaceT4">Last changed {new Date(saved.updatedAt).toLocaleString('en-GB')} by {saved.updatedBy}.</p>}
-      {saved && !saved.updatedAt && <p className="text_container text_container_note SpaceT4">These are the starting sessions, taken from the old Disciplines tile text; nothing has been saved yet. Check the summer and winter months for Sprint & marathon.</p>}
+      {saved && !saved.updatedAt && <p className="text_container text_container_note SpaceT4">Default sessions, not yet saved. Check the Sprint & marathon months before saving.</p>}
       {message && <p className="StatusText StatusTextSuccess">{message}</p>}
       {error && <div>
         <p className="StatusText StatusTextError" role="alert">{error}</p>

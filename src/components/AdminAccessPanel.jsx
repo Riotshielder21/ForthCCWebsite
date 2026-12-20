@@ -51,7 +51,7 @@ export default function AdminAccessPanel({ adminUser }) {
   return (
     <form className="main_tile SpaceT6" onSubmit={(event) => { event.preventDefault(); change('grant', email.trim().toLowerCase()); }}>
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Access</span><h3 className="tile_heading_bold_2">Website admins</h3></div></div>
-      <p className="text_container SpaceB4">Admins can see member data, cancel subscriptions, erase records and change the boathouse access codes. To add someone, ask them to sign in once at /admin with their @{ADMIN_DOMAIN} Google account, then approve them here.</p>
+      <p className="text_container SpaceB4">Admins can access member data, billing, erasure and boathouse codes. Ask new admins to sign in at /admin with their @{ADMIN_DOMAIN} account before approving them.</p>
       <ul className="SpaceB4">
         {admins.map((admin) => (
           <li key={admin.uid} className="AdminListHeader">

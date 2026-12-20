@@ -38,7 +38,7 @@ export default function FormsPanel({ adminUser }) {
 
   return <form className="main_tile AdminFormBuilder SpaceT6" onSubmit={handleCreate}>
     <div className="AdminListHeader"><div><span className="tile_eyebrow">Google Workspace</span><h3 className="tile_heading_bold_2">Create a form</h3></div></div>
-    <p className="text_container SpaceB4">Creates one response spreadsheet in the current club-year folder on the Shared Drive. Forms currently appear on the Contact page.</p>
+    <p className="text_container SpaceB4">Contact page form responses go to a spreadsheet in this club year's Shared Drive folder.</p>
     <label className="FormLabel">Form name<input className="FormInput" required disabled={saving} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
     <label className="FormLabel">Description<textarea className="FormInput" rows="2" disabled={saving} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
     <label className="FormLabel">Fields, one per line<textarea className="FormInput" rows="5" required disabled={saving} value={draft.fields} onChange={(event) => setDraft({ ...draft, fields: event.target.value })} /></label>

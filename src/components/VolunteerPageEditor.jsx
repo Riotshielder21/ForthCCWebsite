@@ -25,7 +25,7 @@ export default function VolunteerPageEditor({ adminUser, content, panel, onSaved
     finally { setBusy(false); }
   };
   return <form className="VolunteerConfigPanel" onSubmit={save}>
-    <p className="text_container_note">Saving publishes the page wording, ways to volunteer and form wording immediately. The layout and form questions are fixed. Volunteer levels are saved separately.</p>
+    <p className="text_container_note">Saving publishes wording and opportunities immediately. Save volunteer levels separately.</p>
     <fieldset className="CheckoutFieldset" disabled={busy}>
       <div hidden={panel !== 'page'}>
         <label className="FormLabel">Page heading<input className="FormInput" maxLength={200} value={draft.title} onChange={(event) => update({ title: event.target.value })} /></label>
@@ -44,7 +44,7 @@ export default function VolunteerPageEditor({ adminUser, content, panel, onSaved
           onClick={() => update({ opportunities: [...draft.opportunities, { title: 'New opportunity', description: '' }] })}><Plus size={16} /> Add item</button>
       </div>
       <div hidden={panel !== 'form'}>
-        <p className="text_container_note">Only the heading and description can be changed. Questions, required fields and submission behaviour stay the same.</p>
+        <p className="text_container_note">Edit the heading and description only. Form questions and behaviour stay the same.</p>
         <label className="FormLabel">Form heading<input className="FormInput" maxLength={200} value={draft.formTitle} onChange={(event) => update({ formTitle: event.target.value })} /></label>
         <label className="FormLabel">Form description<textarea className="FormInput" rows={3} maxLength={2000} value={draft.formDescription} onChange={(event) => update({ formDescription: event.target.value })} /></label>
       </div>
