@@ -128,8 +128,11 @@ export default function PaymentSuccessPage({ onPaymentConfirmed, onReturnToBaske
         </p>}
         {paid && receipt?.replacementCredit && <p className="text_container SpaceT4 text-center">
           {receipt.replacementCredit.cardOnly
-            ? `Your previous subscription is paid up for longer, so nothing was taken today. The first payment is on ${new Date(receipt.replacementCredit.firstChargeAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' })}.`
-            : `£${(receipt.replacementCredit.appliedPence / 100).toFixed(2)} of credit from your previous subscription was taken off today's payment${receipt.replacementCredit.carryForwardPence
+            ? `Your previous subscription is paid up for longer, so nothing was taken today. The first payment is on ${new Date(receipt.replacementCredit.firstChargeAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' })}${receipt.replacementCredit.carryForwardPence
+              ? `, less £${(receipt.replacementCredit.carryForwardPence / 100).toFixed(2)} of credit for the days your previous subscription covers after 1 March` : ''}.`
+            : Number.isSafeInteger(receipt.replacementCredit.gapDays)
+              ? `Today's payment covers only the ${receipt.replacementCredit.gapDays} days from the end of your previous subscription to 1 March.`
+              : `£${(receipt.replacementCredit.appliedPence / 100).toFixed(2)} of credit from your previous subscription was taken off today's payment${receipt.replacementCredit.carryForwardPence
               ? `, and £${(receipt.replacementCredit.carryForwardPence / 100).toFixed(2)} more comes off your next payments` : ''}.`}
         </p>}
         {paid && receiptUnavailable && <p className="text_container SpaceT4 text-center" role="status">The {free ? 'booking' : 'payment'} is confirmed, but the website receipt could not be loaded. Please check your email for its copy.</p>}

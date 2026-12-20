@@ -17,6 +17,8 @@ import { eventShopState } from './utils/eventRoster';
 import { basketItem, bundleLines, bundleProducts, bundleTermLabel, bundleYearChoices, isBundle, MAX_CHECKOUT_ITEMS } from './utils/bundles';
 import { bundleGiftCode, bundleGiftLine, redeemedBundleLines } from './utils/bundleGifts';
 import SiteNavigation from './components/SiteNavigation';
+import LinkBasket from './components/LinkBasket';
+import { replacementSummary } from './utils/replacementSummary';
 import NotFoundPage from './pages/NotFoundPage';
 import { pageModules } from './pages/pageModules';
 import { useSiteRoute } from './utils/useSiteRoute';
@@ -66,6 +68,15 @@ const draftLine = (product, line) => isBundle(product) || Array.isArray(line.bun
   ? { ...product, ...basketItem(line), category: 'BUNDLES' }
   : { ...withClubYear(normaliseProduct(product), line.clubYearChoice), lineId: line.lineId, ...(line.size ? { size: line.size } : {}) };
 const groupKey = (line) => JSON.stringify([line.id, line.size, line.clubYearChoice, line.bundleSizes, line.bundleGift, line.giftCode]);
+const groupLines = (lines) => {
+  const groups = new Map();
+  for (const line of lines) {
+    const key = groupKey(line);
+    if (groups.has(key)) groups.get(key).lines.push(line);
+    else groups.set(key, { key, item: line, lines: [line] });
+  }
+  return [...groups.values()];
+};
 // A subscription carries on, so its choice is only when it starts.
 const choiceLabel = (choice, item) => {
   const year = clubYearOf(new Date());
@@ -76,6 +87,12 @@ const choiceLabel = (choice, item) => {
     : choice === 'next' ? `Next club year (${clubYearLabel(year + 1)})`
     : `Both (${clubYearLabel(year)} and ${clubYearLabel(year + 1)})`;
 };
+
+// An invitation link's hash (`#replace=…&item=…&billing=annual`); some mail and chat apps send `&` as `&amp;`.
+const invitationParams = () => window.location.pathname === '/membership'
+  ? new URLSearchParams(window.location.hash.slice(1).replace(/&amp;/g, '&')) : null;
+const LINK_BASKET_KEY = 'fcc-link-basket';
+const TITLE_KINDS = { replace: 'replacement', renew: 'renewal', retry: 'payment', restart: 'monthly payments' };
 
 const BASKET_LINKS = [
   { param: 'renew', path: (token) => `/api/renewals/${token}`, failure: 'Could not load your renewal. Add your membership to the basket instead.' },
@@ -93,20 +110,19 @@ const SHOP_NOTICES = {
 export default function App() {
   const [initialDraft] = useState(() => { loadCachedConsentWording(); return draftForCurrentWording(loadDraft()); });
   const [replacementToken, setReplacementToken] = useState(() => {
-    const fromInvitation = window.location.pathname === '/membership'
-      ? new URLSearchParams(window.location.hash.slice(1)).get('replace') : null;
+    const fromInvitation = invitationParams()?.get('replace');
     const token = fromInvitation || window.sessionStorage.getItem('fcc-subscription-replacement');
     return /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(token || '') ? token : '';
   });
   // A yearly subscription is replaced by a yearly one: its invitation link says `billing=annual`.
   const [replacementYearly] = useState(() => {
-    const invitation = window.location.pathname === '/membership' ? new URLSearchParams(window.location.hash.slice(1)) : null;
+    const invitation = invitationParams();
     return invitation?.get('replace') ? invitation.get('billing') === 'annual'
       : window.sessionStorage.getItem('fcc-subscription-replacement-billing') === 'annual';
   });
-  // An invitation link opens the basket, with the website product it names (`item=gold-sub`) already added.
+  // An invitation link opens the link basket, with the website product it names (`item=gold-sub`) already added.
   const [replacementLinkItem, setReplacementLinkItem] = useState(() => {
-    const invitation = window.location.pathname === '/membership' ? new URLSearchParams(window.location.hash.slice(1)) : null;
+    const invitation = invitationParams();
     if (!/^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(invitation?.get('replace') || '')) return null;
     const item = invitation.get('item') || '';
     return /^[A-Za-z0-9_-]{1,80}$/.test(item) ? item : '';
@@ -120,6 +136,20 @@ export default function App() {
       window.sessionStorage.removeItem('fcc-subscription-replacement-billing');
     }
   }, [replacementToken, replacementYearly]);
+  // The lines an emailed link put in the basket (`kind` is replace, renew, retry or restart). They are fixed, shown only in
+  // the full-screen link basket, and checkout starts from there; the normal basket holds everything else.
+  const [linkBasket, setLinkBasket] = useState(() => {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(LINK_BASKET_KEY) || 'null');
+      return saved && Object.hasOwn(TITLE_KINDS, saved.kind) && Array.isArray(saved.lineIds) ? saved : null;
+    } catch { return null; }
+  });
+  const [linkBasketOpen, setLinkBasketOpen] = useState(() => Boolean(linkBasket));
+  useEffect(() => {
+    if (linkBasket) window.sessionStorage.setItem(LINK_BASKET_KEY, JSON.stringify(linkBasket));
+    else window.sessionStorage.removeItem(LINK_BASKET_KEY);
+  }, [linkBasket]);
+  const linkLineIds = useMemo(() => new Set(linkBasket?.lineIds || []), [linkBasket]);
   const { currentPage, setCurrentPage, onLinkClick, navigateTo } = useSiteRoute();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const { products, availability, catalogueLive, refreshAvailability, shopState, refresh: catalogueRefresh } = usePublicCatalogue(currentPage, isCartOpen);
@@ -164,11 +194,11 @@ export default function App() {
   // Saved lines the cached catalogue lacks (such as a new event) wait for the live catalogue rather than being dropped,
   // and until then the attendees and draft are left as they are.
   useEffect(() => {
-    if (!isCartOpen) return;
+    if (!isCartOpen && !linkBasketOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previousOverflow; };
-  }, [isCartOpen]);
+  }, [isCartOpen, linkBasketOpen]);
   const [isAnnual, setIsAnnual] = useState(() => replacementToken ? replacementYearly : initialDraft?.isAnnual ?? true);
   const [membershipAutoRenew, setMembershipAutoRenew] = useState(true);
   // Monthly billing is only offered when something in the basket allows it.
@@ -221,7 +251,8 @@ export default function App() {
     ? cart.filter((line) => line.id === replacementOffer.productId
       && people.filter((person) => person.lineIds.includes(line.lineId)).length === 1) : [];
   const replacementLineId = replacementCandidates.some((line) => line.lineId === replacementLineChoice)
-    ? replacementLineChoice : replacementCandidates.length === 1 ? replacementCandidates[0].lineId : '';
+    ? replacementLineChoice : replacementCandidates.find((line) => linkLineIds.has(line.lineId))?.lineId
+      || (replacementCandidates.length === 1 ? replacementCandidates[0].lineId : '');
   useEffect(() => {
     if (!replacementToken || currentPage !== 'checkout' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replacementEmail)) return;
     let active = true;
@@ -299,8 +330,8 @@ export default function App() {
   const removeOneFromCart = (selection) => {
     setCart((prev) => {
       const matches = typeof selection === 'string'
-        ? (line) => groupKey(line) === selection
-        : (line) => line.id === selection.id
+        ? (line) => !linkLineIds.has(line.lineId) && groupKey(line) === selection
+        : (line) => !linkLineIds.has(line.lineId) && line.id === selection.id
           && (line.size || '') === (selection.size || '')
           && (!selection.clubYearChoice || line.clubYearChoice === selection.clubYearChoice);
       const index = prev.map((line) => matches(line) ? 1 : 0).lastIndexOf(1);
@@ -369,7 +400,8 @@ export default function App() {
       void applyBasketCode(result.discountCode);
     }
     setCheckoutError('');
-    setIsCartOpen(true);
+    setLinkBasket({ kind: link.param, lineIds: lines.map((line) => line.lineId) });
+    setLinkBasketOpen(true);
   }, [basketLink, catalogueLive, products]);
 
   // The token stays in sessionStorage, so the link leaves the address bar and a reload does not add the item again.
@@ -378,11 +410,36 @@ export default function App() {
     setReplacementLinkItem(null);
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     const product = products.find((candidate) => candidate.id === replacementLinkItem);
+    const existing = cart.find((line) => line.id === product?.id);
+    const lineId = existing?.lineId || newId();
     if (replacementLinkItem && !purchasable) showToast(SHOP_NOTICES[shopState]);
-    else if (product) setCart((prev) => (prev.some((line) => line.id === product.id) ? prev : [...prev, { ...withClubYear(product), lineId: newId() }]));
+    else if (product && !existing) setCart((prev) => [...prev, { ...withClubYear(product), lineId }]);
+    setLinkBasket({ kind: 'replace', lineIds: product && (purchasable || existing) ? [lineId] : [] });
     setIsAnnual(replacementYearly);
-    setIsCartOpen(true);
-  }, [replacementLinkItem, shopState, waitingForDraft, products, purchasable, replacementYearly]);
+    setLinkBasketOpen(true);
+  }, [replacementLinkItem, shopState, waitingForDraft, products, purchasable, replacementYearly, cart]);
+  // Once its lines have gone (paid, or removed), a link basket closes.
+  useEffect(() => {
+    if (!linkBasket || waitingForDraft || linkBasket.kind === 'replace' || cart.some((line) => linkLineIds.has(line.lineId))) return;
+    setLinkBasket(null);
+    setLinkBasketOpen(false);
+  }, [linkBasket, cart, linkLineIds, waitingForDraft]);
+
+  // What a replacement link offers, from the link alone: the old subscription, its credit and what is due when.
+  const [replacementDetails, setReplacementDetails] = useState(null);
+  useEffect(() => {
+    if (!replacementToken) return;
+    let active = true;
+    apiFetch(apiUrl('/api/subscription-replacement/details'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ token: replacementToken })
+    }).then(async (response) => {
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) throw new Error(result?.error || 'Could not load your replacement offer.');
+      if (active) setReplacementDetails({ token: replacementToken, details: result });
+    }).catch((error) => { if (active) setReplacementDetails({ token: replacementToken, error: error.message }); });
+    return () => { active = false; };
+  }, [replacementToken]);
+  const currentReplacement = replacementDetails?.token === replacementToken ? replacementDetails : null;
 
   useEffect(() => { if (!waitingForDraft && !bundleError) setPeople((prev) => assignLines(prev, checkoutLines, newId)); }, [checkoutLines, bundleError, waitingForDraft]);
   useEffect(() => { if (!cart.length && !waitingForDraft) setResumeLink(null); }, [cart.length, waitingForDraft]);
@@ -397,6 +454,8 @@ export default function App() {
   useEffect(() => {
     if (currentPage === 'payment-success') {
       if (new URLSearchParams(window.location.search).has('replacement')) setReplacementToken('');
+      setLinkBasket(null);
+      setLinkBasketOpen(false);
       waitingDraft.current = null;
       setWaitingForDraft(false);
       clearDraft();
@@ -419,6 +478,7 @@ export default function App() {
     setFocusPersonId(null);
     if (currentPage !== 'checkout') pageBeforeCheckout.current = window.location.pathname + window.location.search + window.location.hash;
     setIsCartOpen(false);
+    setLinkBasketOpen(false);
     setCurrentPage('checkout');
   };
 
@@ -434,7 +494,17 @@ export default function App() {
   const handleBackToBasket = () => {
     setCheckoutErrors([]);
     navigateTo(pageBeforeCheckout.current);
-    setIsCartOpen(true);
+    if (linkBasket) setLinkBasketOpen(true);
+    else setIsCartOpen(true);
+  };
+
+  const removeLinkBasket = () => {
+    if (!window.confirm('Remove this from your basket? You can open the link from your email again later.')) return;
+    setCart((prev) => prev.filter((line) => !linkLineIds.has(line.lineId)));
+    if (linkBasket?.kind === 'replace') setReplacementToken('');
+    if (linkBasket?.kind !== 'replace') setResumeLink(null);
+    setLinkBasket(null);
+    setLinkBasketOpen(false);
   };
 
   const handlePay = async (noticeVersions = {}) => {
@@ -575,28 +645,25 @@ export default function App() {
     const held = new Map(people.filter((person) => person.returning && person.tripHeld?.length && returningVerificationMatches(person, checkoutEmail))
       .map((person) => [person.id, person.tripHeld.map((productId) => ({ productId, clubYear: year }))]));
     let pricedLines = applyVolunteerBenefits(expanded, holders, records, volunteerTiers);
-    if (replacementOffer?.hours && replacementLineId) {
-      const offered = applyReplacementVolunteerPrice(pricedLines, holders, volunteerTiers, replacementOffer, replacementLineId);
+    // Before the email is checked, the link basket shows the invitation's volunteer rate on the line the link added.
+    const linked = currentReplacement?.details;
+    const offer = replacementOffer || (linked?.hours ? { productId: linked.productIds[0], hours: linked.hours, year: linked.year } : null);
+    const offerLineId = replacementOffer ? replacementLineId : linkBasket?.kind === 'replace' ? linkBasket.lineIds[0] : '';
+    if (offer?.hours && offerLineId) {
+      const offered = applyReplacementVolunteerPrice(pricedLines, holders, volunteerTiers, offer, offerLineId);
       if (offered.lines) pricedLines = offered.lines;
     }
     return calculateCart(applyTripDiscounts(pricedLines, holders, held, new Date(), tripDiscounts || []),
       annualBilling, activePromo);
-  }, [checkoutLines, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew, replacementOffer, replacementLineId]);
+  }, [checkoutLines, annualBilling, activePromo, people, volunteerTiers, tripDiscounts, checkoutEmail, membershipAutoRenew, replacementOffer, replacementLineId, currentReplacement, linkBasket]);
 
-  const cartGroups = useMemo(() => {
-    const groups = new Map();
-    for (const line of cart) {
-      const key = groupKey(line);
-      if (groups.has(key)) groups.get(key).lines.push(line);
-      else groups.set(key, { key, item: line, lines: [line] });
-    }
-    return [...groups.values()];
-  }, [cart]);
+  const shopCart = useMemo(() => cart.filter((line) => !linkLineIds.has(line.lineId)), [cart, linkLineIds]);
+  const cartGroups = useMemo(() => groupLines(shopCart), [shopCart]);
 
-  const removeAllFromCart = (key) => setCart((prev) => prev.filter((line) => groupKey(line) !== key));
+  const removeAllFromCart = (key) => setCart((prev) => prev.filter((line) => linkLineIds.has(line.lineId) || groupKey(line) !== key));
   const setGroupClubYear = (key, choice) => setCart((prev) => prev.map((line) => groupKey(line) === key ? { ...line, clubYearChoice: choice } : line));
   const clearCart = () => {
-    if (window.confirm('Remove everything from your basket?')) setCart([]);
+    if (window.confirm('Remove everything from your basket?')) setCart((prev) => prev.filter((line) => linkLineIds.has(line.lineId)));
   };
 
   const getPricedItemDetails = (item) => {
@@ -621,6 +688,31 @@ export default function App() {
   const getItemBillingLabel = (item) =>
     getPricedItemDetails(item).label;
 
+  const linkView = (() => {
+    if (!linkBasket) return null;
+    const replaceLineId = linkBasket.kind === 'replace' ? linkBasket.lineIds[0] : '';
+    const replacedPriced = calculations.items.find((part) => part.sourceLineId === replaceLineId && cart.some((line) => line.lineId === replaceLineId));
+    const summary = replaceLineId ? replacementSummary(currentReplacement?.details, replacedPriced) : null;
+    const groups = groupLines(cart.filter((line) => linkLineIds.has(line.lineId))).map(({ key, item, lines }) => {
+      const pence = lines.reduce((sum, line) => sum + Math.round(Number(getItemDisplayPrice(line)) * 100), 0);
+      const replaced = summary && lines.some((line) => line.lineId === replaceLineId);
+      return { key, title: itemLabel(item), count: lines.length, label: replaced && summary.label ? summary.label : getItemBillingLabel(item),
+        price: `£${((replaced ? pence - summary.normalPence + summary.nowPence : pence) / 100).toFixed(2)}` };
+    });
+    const details = currentReplacement?.details;
+    return {
+      groups,
+      replacement: summary ? { ...details.credit, interval: details.interval, hours: details.hours, year: details.year, text: summary.text } : null,
+      replacementError: currentReplacement?.error || (details && !details.credit ? 'There is no payment on your current subscription to show.'
+        : details && !replacedPriced ? 'Your new subscription is not on sale right now. Please contact the club.' : ''),
+      creditPence: summary ? summary.normalPence - summary.nowPence : 0,
+      dueNowPence: Math.round(calculations.year1Total * 100) - (summary ? summary.normalPence - summary.nowPence : 0),
+      schedule: calculations.recurringSchedule.map((payment) => `Then ${recurringText(payment)} until you cancel`),
+      otherItems: { count: shopCart.length, total: shopCart.reduce((sum, line) => sum + Number(getItemDisplayPrice(line)), 0) },
+      canContinue: purchasable && !codeBusy && !bundleError && cart.length > 0 && (linkBasket.kind !== 'replace' || Boolean(details && replacedPriced))
+    };
+  })();
+
   const renderPage = () => {
     if (currentPage === 'order-lookup') return <OrderLookupPage />;
     if (currentPage === 'payment-success') return <PaymentSuccessPage />;
@@ -638,7 +730,7 @@ export default function App() {
           serverErrors={bundleError ? [bundleError, ...checkoutErrors] : checkoutErrors}
           focusPersonId={focusPersonId}
           busy={checkoutBusy}
-          total={calculations.total}
+          total={calculations.total - (replacementOffer && replacementLineId === linkBasket?.lineIds[0] ? (linkView?.creditPence || 0) / 100 : 0)}
           pricedItems={calculations.items}
           membershipAutoRenew={membershipAutoRenew}
           onMembershipAutoRenewChange={setMembershipAutoRenew}
@@ -652,6 +744,7 @@ export default function App() {
           replacementOfferError={replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken ? replacementOfferState.error : ''}
           replacementCandidates={replacementCandidates}
           replacementLineId={replacementLineId}
+          replacementCreditText={linkView?.replacement?.text || []}
           onReplacementLineChange={setReplacementLineChoice}
           onReplacementOfferRetry={() => setReplacementOfferRetry((value) => value + 1)}
         />
@@ -672,7 +765,7 @@ export default function App() {
           <MembershipPage
             activeCategory={activeCategory}
             setActiveCategory={setActiveCategory}
-            cart={cart}
+            cart={shopCart}
             availability={availability}
             stockLeft={stockLeft}
             addToCart={addToCart}
@@ -791,7 +884,8 @@ export default function App() {
             </div>
 
             <div className="CartControls">
-              {monthlyAvailable && <div className="BillingToggle">
+              {linkBasket && <p className="CartItemMeta">Billing follows your {TITLE_KINDS[linkBasket.kind]} link: {annualBilling ? 'yearly' : 'monthly'}.</p>}
+              {monthlyAvailable && !linkBasket && <div className="BillingToggle">
                 <button
                   onClick={() => setIsAnnual(false)}
                   className={`BillingToggleButton ${!isAnnual ? 'BillingToggleButtonActive' : 'BillingToggleButtonIdle'}`}
@@ -806,14 +900,14 @@ export default function App() {
                 </button>
               </div>}
 
-              {cart.length > 0 && (
+              {shopCart.length > 0 && (
                 <button type="button" onClick={clearCart} className="CartClearButton">Clear basket</button>
               )}
             </div>
 
             <div className="CartBody" tabIndex={0} role="region" aria-label="Basket items">
               <div className="CartItemList">
-                {cart.length === 0 ? (
+                {cartGroups.length === 0 ? (
                   <div className="CartEmptyState">
                     <ShoppingBag />
                     <p className="CartEmptyText">Basket is empty</p>
@@ -913,7 +1007,16 @@ export default function App() {
                 )}
               </form>
 
-              {cart.length > 0 && <>
+              {linkBasket && <>
+                <div className="CartSummaryInner">
+                  <div className="CartSummaryLine">Other items: £{(linkView?.otherItems.total || 0).toFixed(2)}</div>
+                  {checkoutError && <p className="StatusText StatusTextError" role="alert">{checkoutError}</p>}
+                </div>
+                <button type="button" className="CheckoutButton" onClick={() => { setIsCartOpen(false); setLinkBasketOpen(true); }}>
+                  Back to your {TITLE_KINDS[linkBasket.kind]}
+                </button>
+              </>}
+              {cart.length > 0 && !linkBasket && <>
                 <div className="CartSummaryInner">
                   <div className="CartBreakdown">
                     <div className="CartBreakdownLabel">{annualBilling ? 'Your Cost' : 'Cost Breakdown'}</div>
@@ -965,6 +1068,13 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {linkBasketOpen && linkView && currentPage !== 'checkout' && <LinkBasket kind={linkBasket.kind} {...linkView}
+        error={checkoutError || bundleError || (!purchasable ? SHOP_NOTICES[shopState] : '')}
+        onAddOther={() => { setLinkBasketOpen(false); navigateTo('/membership'); }}
+        onEditOther={() => { setLinkBasketOpen(false); setIsCartOpen(true); }}
+        onContinue={handleStartCheckout}
+        onRemove={removeLinkBasket} />}
 
       {/* Toast notification */}
       {toast && (

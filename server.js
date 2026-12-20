@@ -61,7 +61,7 @@ import { allocateMemberIds } from './src/utils/memberIds.js';
 import { allocateRecordIds, reserveRecordIds } from './src/utils/recordIds.js';
 import { registerEmailCodeRoutes } from './src/server/emailCodes.js';
 import { registerMyDetailsRoutes } from './src/server/myDetails.js';
-import { claimReplacement, completeReplacement, releaseReplacement, releaseUncertainReplacementCheckout, replacementOffer, resolveErasedReplacement } from './src/server/subscriptionReplacement.js';
+import { claimReplacement, completeReplacement, releaseReplacement, releaseUncertainReplacementCheckout, replacementDetails, replacementOffer, resolveErasedReplacement } from './src/server/subscriptionReplacement.js';
 import { sendReplacementVolunteerReminders } from './src/server/replacementVolunteerReminders.js';
 import { applyReplacementCredit } from './src/server/replacementCredit.js';
 import { registerClubNightRoutes } from './src/server/clubNight.js';
@@ -2524,7 +2524,8 @@ app.get('/api/checkout-receipt', rateLimit(20, 60 * 1000), async (req, res) => {
     return res.json({ receipt, copy: receiptEmailCopy(receipt), ...(order.replacementInvite ? {
       replacementStatus: order.subscriptionPlan?.status === 'failed' ? 'needs-review' : order.replacementStatus,
       ...(credit ? { replacementCredit: { appliedPence: credit.appliedPence, carryForwardPence: credit.carryForwardPence, cardOnly: credit.cardOnly === true,
-        firstChargeAt: credit.firstChargeAt?.toDate?.().toISOString() || null } } : {})
+        firstChargeAt: credit.firstChargeAt?.toDate?.().toISOString() || null, creditPence: credit.creditPence || 0,
+        ...(Number.isSafeInteger(credit.gapDays) ? { gapDays: credit.gapDays } : {}) } } : {})
     } : {}) });
   } catch (error) {
     console.error('Could not load checkout receipt:', error.message);
@@ -2536,6 +2537,20 @@ app.get('/api/checkout-receipt', rateLimit(20, 60 * 1000), async (req, res) => {
  * Validates, prices and records a basket. A checkout then goes to Stripe; a staff credit (`credit` holds how it was
  * paid outside the website) runs the same checks and fulfilment with no Stripe payment.
  */
+// What a replacement link offers, from the link alone, so the link basket can show it before the email is asked for.
+app.post('/api/subscription-replacement/details', rateLimit(10, 60 * 1000), async (req, res) => {
+  if (!adminDb) return res.status(503).json({ error: 'Order storage is not configured.' });
+  try {
+    const details = await replacementDetails(adminDb, { token: req.body?.token });
+    res.set('Cache-Control', 'no-store');
+    return res.json(details);
+  } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message });
+    console.error('Could not load the replacement offer:', error.message);
+    return res.status(503).json({ error: 'The replacement offer could not be loaded. Please try again.' });
+  }
+});
+
 app.post('/api/subscription-replacement/offer', rateLimit(10, 60 * 1000), async (req, res) => {
   if (!adminDb) return res.status(503).json({ error: 'Order storage is not configured.' });
   const email = normalizeEmail(req.body?.email);
@@ -2924,6 +2939,8 @@ const startCheckout = async (req, res, credit = null) => {
         ({ debited, groups, subscriptionPlan } = planFor(items));
         replacementCredit = { interval: claimed.plan.interval, creditPence: claimed.plan.creditPence, appliedPence: applied.appliedPence,
           carryForwardPence: applied.carryForwardPence, unusedDays: claimed.plan.unusedDays, cardOnly: claimed.plan.cardOnly,
+          ...(Number.isSafeInteger(claimed.plan.gapDays) ? { gapDays: claimed.plan.gapDays } : {}),
+          ...(Number.isSafeInteger(claimed.plan.coveredDays) ? { coveredDays: claimed.plan.coveredDays } : {}),
           sourceInvoiceId: claimed.plan.sourceInvoiceId, quotedAt: claimed.plan.quotedAt, sourceFirstChargeAt: claimed.plan.firstChargeAt,
           ...(claimed.plan.cardOnly ? { firstChargeAt: Timestamp.fromDate(new Date(claimed.plan.firstChargeAt)) } : {}) };
       }
@@ -2974,8 +2991,11 @@ const startCheckout = async (req, res, credit = null) => {
     const dateLabel = (timestamp) => timestamp.toDate().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London' });
     const money = (value) => `£${Number(value).toFixed(2)}`;
     const replacementCreditText = (applied) => !applied ? '' : applied.cardOnly
-      ? ' Your previous subscription is paid up beyond this club year, so nothing is taken now for its replacement.'
-      : ` ${money(toPounds(applied.appliedPence))} of credit from your previous subscription is taken off today's payment${applied.carryForwardPence
+      ? ` Your previous subscription is paid up beyond this club year, so nothing is taken now for its replacement${applied.carryForwardPence
+        ? `, and ${money(toPounds(applied.carryForwardPence))} of credit for its days after 1 March comes off the first yearly payment` : ''}.`
+      : Number.isSafeInteger(applied.gapDays)
+        ? ` Your previous subscription is paid up until ${applied.gapDays} days before 1 March, so today's payment for its replacement covers only those days.`
+        : ` ${money(toPounds(applied.appliedPence))} of credit from your previous subscription is taken off today's payment${applied.carryForwardPence
         ? `, and ${money(toPounds(applied.carryForwardPence))} more comes off your next payments` : ''}.`;
     const debitText = groups.map((group) => {
       const yearly = group.interval === 'year';

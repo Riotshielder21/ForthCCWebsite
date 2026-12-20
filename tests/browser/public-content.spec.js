@@ -76,17 +76,38 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
 
-test('a replacement invitation link opens the basket with its subscription and billing, once', async ({ page }) => {
+test('a replacement invitation link opens its own basket with the credit, once', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00Z'));
   const token = `${'c'.repeat(64)}.${'d'.repeat(64)}`;
-  await page.goto(`/membership#replace=${token}&item=gold-sub&billing=annual`);
-  const basket = page.getByRole('dialog', { name: 'Your Basket' });
-  await expect(basket.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' })).toHaveCount(1);
-  await expect(basket.getByRole('button', { name: 'Club Year / Annual', exact: true })).toHaveClass(/BillingToggleButtonActive/);
+  await page.route('**/api/subscription-replacement/details', (route) => route.fulfill({ json: {
+    productIds: ['gold-sub'], interval: 'year',
+    credit: { paidPence: 15500, paidUntil: '2027-03-15T00:00:00.000Z', creditPence: 595, unusedDays: 14, cardOnly: true,
+      firstChargeAt: '2027-03-01T00:00:00.000Z', coveredDays: 14 }
+  } }));
+  await page.goto(`/membership#replace=${token}&amp;item=gold-sub&amp;billing=annual`);
+  const linkBasket = page.getByRole('dialog', { name: 'Your subscription replacement' });
+  await expect(linkBasket.getByText('£155.00 a year, paid until 15 March 2027.')).toBeVisible();
+  await expect(linkBasket.getByText(/covers 14 days after 1 March 2027, so £5\.95 comes off/)).toBeVisible();
+  await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
   await expect(page).toHaveURL(/\/membership$/);
   expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);
+
+  await linkBasket.getByRole('button', { name: 'Add other items' }).click();
+  await expect(linkBasket).toHaveCount(0);
+  await page.getByRole('button', { name: /^Open basket/ }).click();
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  await expect(basket.getByText('Billing follows your replacement link: yearly')).toBeVisible();
+  await expect(basket.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' })).toHaveCount(0);
+  await basket.getByRole('button', { name: 'Back to your replacement' }).click();
+  await expect(linkBasket).toBeVisible();
+
+  await linkBasket.getByRole('button', { name: 'Add other items' }).click();
   await page.reload();
-  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
-  await expect(basket.locator('.CartItemCard')).toHaveCount(1);
+  await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await linkBasket.getByRole('button', { name: 'Not now – remove this from my basket' }).click();
+  await expect(linkBasket).toHaveCount(0);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBeNull();
 });
 
 test('returning to a page loads published edits without a full reload', async ({ page }) => {
@@ -559,7 +580,7 @@ test('the mobile basket uses one code field and keeps annual renewal wording sho
   await expect(total).toBeVisible();
 });
 
-test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+test('a renewal link opens its own basket with the club year and billing fixed by the link', async ({ page }) => {
   await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
   await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
     email: 'alex@example.test', renewalYear: 2027, billingMode: 'monthly',
@@ -567,10 +588,22 @@ test('basket billing details appear below the club-year selector at narrow and w
     people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold'] }]
   } }));
   await page.goto('/membership?renew=example');
+  const linkBasket = page.getByRole('dialog', { name: 'Your renewal' });
+  await expect(linkBasket.getByText('£30.00 a month from 1 Mar 2027 until you cancel').first()).toBeVisible();
+  await expect(linkBasket.getByRole('combobox')).toHaveCount(0);
+  await expect(linkBasket.getByRole('button', { name: 'Monthly', exact: true })).toHaveCount(0);
+  await expect(linkBasket.getByRole('button', { name: 'Continue to renew' })).toBeEnabled();
+});
+
+test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'Add GOLD SUBSCRIPTION to basket', exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
   const card = page.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' });
   const selector = card.getByRole('combobox', { name: 'Club year for GOLD SUBSCRIPTION' });
   const details = card.locator('.CartItemMeta');
-  await expect(details).toContainText('£30.00 a month from 1 Mar 2027 until you cancel');
+  await expect(details).toBeVisible();
 
   for (const width of [390, 1200]) {
     await page.setViewportSize({ width, height: 800 });

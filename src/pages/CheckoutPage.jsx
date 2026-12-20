@@ -21,7 +21,7 @@ import { SEX_OPTIONS } from '../utils/sex';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {},
-  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', onReplacementLineChange, onReplacementOfferRetry }) {
+  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', replacementCreditText = [], onReplacementLineChange, onReplacementOfferRetry }) {
   const { disclaimer: DISCLAIMER, photoVideo: PHOTO_CONSENT } = useConsentWording();
   const text = { back: 'Back to basket', review: 'Review and pay', submit: 'Continue to payment', submitting: 'Starting payment…', ...labels };
   const addOnLines = lines.filter((line) => needsPerson(line) && !isMembership(line));
@@ -504,6 +504,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                       {' '}It applies to one person only and does not sign them up as a volunteer.{' '}
                       <a href="/volunteering" target="_blank" rel="noopener">Find out about volunteering</a>.
                     </p>}
+                    {replacementCreditText.map((line) => <p key={line} className="CartItemMeta">{line}</p>)}
                     <p className="CartItemMeta">Your unused payment credit is checked again and shown on the secure payment page before you confirm.</p>
                   </>}
             </div>}

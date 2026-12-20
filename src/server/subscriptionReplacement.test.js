@@ -6,8 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { emailBlockId } from './emailSuppression.js';
-import { applyReplacementCredit, replacementCredit } from './replacementCredit.js';
-import { claimReplacement, completeReplacement, releaseUncertainReplacementCheckout, replacementItems, replacementOffer, replacementSource, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
+import { applyReplacementCredit, gapPence, replacementCredit } from './replacementCredit.js';
+import { claimReplacement, completeReplacement, releaseUncertainReplacementCheckout, replacementDetails, replacementItems, replacementOffer, replacementSource, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
 import { subscriptionReplacementEmail } from '../utils/subscriptionReplacementEmail.js';
 
 function fixture() {
@@ -278,8 +278,17 @@ test('local preview can claim and verify a sandbox order but can never cancel th
     attention: { settle: async () => {}, raise: () => assert.fail('Unexpected cancellation warning') }
   });
   assert.deepEqual(updates, [{ previewComplete: true }, { replacementStatus: 'preview-complete' }]);
+  const now = Math.floor(Date.now() / 1000);
+  params.invite.previewPlan = { paidPence: 2500, start: now - 2 * day, end: now + 28 * day + 3600 };
+  const details = await replacementDetails(db, { token });
+  assert.deepEqual([details.interval, details.credit.creditPence, details.credit.unusedDays, details.credit.paidPence], ['month', 2333, 28, 2500],
+    'a local preview shows the credit from its stored amounts, from the link alone');
+  assert.equal((await claimReplacement(db, { token, email: params.order.email, orderRef: 'order', items: params.order.items,
+    subscriptionPlan: params.order.subscriptionPlan, destination: params.destination })).plan.creditPence, 2333);
   await assert.rejects(stopReplacedSubscription(params), /must never cancel/);
   assert.equal(calls.length, 0);
+  params.invite.previewComplete = true;
+  await assert.rejects(replacementDetails(db, { token }), /unavailable/, 'a completed preview link no longer opens');
   process.env.LOCAL_FIREBASE_EMULATORS = 'false';
   await assert.rejects(claimReplacement(db, { token, email: params.order.email }), /unavailable/);
 });
@@ -435,19 +444,23 @@ const paidInvoice = (subscription, price, start, end, amount) => ({
 });
 const day = 86400;
 
-test('yearly credit is the unused share in 20% steps, rounded down; over 300 days left is card only until the next 1 March', () => {
+test('yearly replacement: paid until after the coming 1 March is card only with exact credit for the covered days; before it, pay only the gap', () => {
   const price = { id: 'price_annual', recurring: { interval: 'year', interval_count: 1 } };
   const subscription = { id: 'sub_annual', items: { data: [{ price, quantity: 1 }] } };
-  const start = Date.parse('2027-01-01T00:00:00Z') / 1000;
-  const end = start + 365 * day;
-  const invoice = paidInvoice(subscription, price, start, end, 12000);
-  assert.deepEqual([90, 146, 219, 300].map((left) => replacementCredit(subscription, invoice, end - left * day).creditPence), [2400, 4800, 7200, 9600],
-    '90 days left is 24.7%, so one fifth; 146 days is exactly two fifths');
-  assert.equal(replacementCredit(subscription, invoice, end - 300 * day).cardOnly, false);
-  assert.deepEqual(replacementCredit(subscription, invoice, end - 301 * day), {
-    interval: 'year', creditPence: 0, unusedDays: 301, paidPence: 12000, cardOnly: true, firstChargeAt: '2028-03-01T00:00:00.000Z'
-  });
-  assert.equal(replacementCredit(subscription, { ...invoice, charge: { ...invoice.charge, amount_refunded: 1 } }, start), null);
+  const at = (iso) => Date.parse(iso) / 1000;
+  const now = at('2026-12-20T12:00:00Z');
+  const into = paidInvoice(subscription, price, at('2026-03-15T00:00:00Z'), at('2027-03-15T00:00:00Z'), 15500);
+  assert.deepEqual(replacementCredit(subscription, into, now), { interval: 'year', creditPence: 595, coveredDays: 14, unusedDays: 84,
+    paidPence: 15500, paidUntil: at('2027-03-15T00:00:00Z'), cardOnly: true, firstChargeAt: '2027-03-01T00:00:00.000Z' },
+    '14 of 365 days of £155 is £5.95, taken off the first yearly payment on 1 March');
+  const mostly = paidInvoice(subscription, price, at('2027-02-01T00:00:00Z'), at('2028-02-01T00:00:00Z'), 15500);
+  assert.deepEqual([337, 14311], ['coveredDays', 'creditPence'].map((key) => replacementCredit(subscription, mostly, at('2027-02-10T12:00:00Z'))[key]),
+    '300+ days of the new club year follow the same rule');
+  const before = replacementCredit(subscription, paidInvoice(subscription, price, at('2026-02-01T00:00:00Z'), at('2027-02-01T00:00:00Z'), 15500), now);
+  assert.deepEqual([before.cardOnly, before.creditPence, before.gapDays, before.yearDays], [false, 0, 28, 365]);
+  assert.equal(gapPence({ pricePence: 4800, yearlyPence: 24000 }, before), 1841, '28/365 of £240');
+  assert.equal(gapPence({ pricePence: 1000, yearlyPence: 24000 }, before), 1000, 'never more than the usual rest-of-year charge');
+  assert.equal(replacementCredit(subscription, { ...into, charge: { ...into.charge, amount_refunded: 1 } }, now), null);
 });
 
 test('monthly credit is the whole unused days of the last payment', () => {
@@ -468,15 +481,16 @@ test('monthly credit is the whole unused days of the last payment', () => {
 test('credits only the subscription on an independently allocated invoice, refusing ambiguous adjustments', () => {
   const price = { id: 'price_annual', recurring: { interval: 'year', interval_count: 1 } };
   const subscription = { id: 'sub_annual', items: { data: [{ price, quantity: 1 }] } };
-  const start = Date.parse('2026-03-01T00:00:00Z') / 1000;
+  const start = Date.parse('2026-06-01T00:00:00Z') / 1000;
   const end = start + 365 * day;
   const invoice = paidInvoice(subscription, price, start, end, 15000);
   invoice.lines.data[0].amount = 12000;
   invoice.lines.data.unshift({ type: 'invoiceitem', proration: false, amount: 3000, discount_amounts: [] });
   Object.assign(invoice, { subtotal: 15000, total: 15000, discount: null, discounts: [], total_discount_amounts: [],
     tax: null, total_tax_amounts: [], starting_balance: 0, ending_balance: 0, pre_payment_credit_notes_amount: 0, post_payment_credit_notes_amount: 0 });
-  const credit = replacementCredit(subscription, invoice, end - 146 * day);
-  assert.equal(credit.creditPence, 4800);
+  const now = Date.parse('2026-12-01T00:00:00Z') / 1000;
+  const credit = replacementCredit(subscription, invoice, now);
+  assert.equal(credit.creditPence, 3025, '92 days after 1 March of the £120 line');
   assert.equal(credit.paidPence, 12000);
   for (const change of [
     copy => { copy.total_discount_amounts = [{ amount: 100 }]; },
@@ -487,7 +501,7 @@ test('credits only the subscription on an independently allocated invoice, refus
   ]) {
     const copy = structuredClone(invoice);
     change(copy);
-    assert.equal(replacementCredit(subscription, copy, end - 146 * day), null);
+    assert.equal(replacementCredit(subscription, copy, now), null);
   }
 });
 
@@ -501,6 +515,10 @@ test('credit comes off the replaced lines\' first payments, and what is left is 
   const cardOnly = applyReplacementCredit(yearly, ['gold'], { cardOnly: true, firstChargeAt: '2028-03-01T00:00:00.000Z' }, { timestamp: (iso) => `at ${iso}` });
   assert.deepEqual([cardOnly.items[0].pricePence, cardOnly.items[0].firstDebitAt, cardOnly.appliedPence, cardOnly.carryForwardPence],
     [0, 'at 2028-03-01T00:00:00.000Z', 11520, 0], 'nothing now; the first yearly payment moves to the 1 March after the old year');
+  const credited = applyReplacementCredit(yearly, ['gold'], { cardOnly: true, creditPence: 595, firstChargeAt: '2027-03-01T00:00:00.000Z' });
+  assert.equal(credited.carryForwardPence, 595, 'credit for covered days comes off the 1 March payment');
+  const gap = applyReplacementCredit([{ id: 'gold', yearly: true, yearlyPence: 24000, pricePence: 4800 }], ['gold'], { gapDays: 28, yearDays: 365, creditPence: 0 });
+  assert.deepEqual([gap.items[0].pricePence, gap.appliedPence, gap.carryForwardPence], [1841, 2959, 0]);
   assert.equal(applyReplacementCredit(items, ['blue'], null).items, items);
 });
 
@@ -558,12 +576,12 @@ test('a migration offer requires the original email, valid unexpired token and s
   await assert.rejects(claimReplacement(db, { token, email,
     expectedVolunteerTerms: { productId: 'gold-sub', hours: 20, year: 2026 } }), /offer changed/);
   await assert.rejects(replacementOffer(db, { token, email: 'other@example.test' }), /billing email/);
-  await assert.rejects(replacementOffer(db, { token: `${'a'.repeat(64)}.${'c'.repeat(64)}`, email }), /billing email/);
+  await assert.rejects(replacementOffer(db, { token: `${'a'.repeat(64)}.${'c'.repeat(64)}`, email }), /unavailable/);
   invite.volunteerHours = 60;
   await assert.rejects(replacementOffer(db, { token, email }), /staff review/);
   invite.volunteerHours = 40;
   invite.expiresAt = { toMillis: () => Date.now() - 1 };
-  await assert.rejects(replacementOffer(db, { token, email }), /billing email/);
+  await assert.rejects(replacementOffer(db, { token, email }), /unavailable/);
 });
 
 test('credit left after the first payment is added once to the new subscription\'s customer, after the old one stops', async t => {

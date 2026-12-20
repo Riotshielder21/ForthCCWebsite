@@ -3,15 +3,17 @@ import { recurringText } from '../utils/pricing.js';
 import { isRecurringLine } from '../utils/subscriptions.js';
 
 const DAY = 86400;
-export const CARD_ONLY_DAYS = 300;
 const idOf = value => typeof value === 'string' ? value : value?.id;
 
 /**
  * What a Bookwhen subscriber has paid for but will not use once the website subscription replaces theirs, from the
- * last settled invoice of a one-item subscription. Monthly: the whole unused days of that payment. Yearly: the unused
- * share of the year in 20% steps, rounded down. With more than 300 days of a yearly payment left, nothing is charged at
- * checkout instead: the card is saved and the first yearly payment is taken on the 1 March after the paid year ends
- * (`cardOnly`, `firstChargeAt`). Returns null when the subscription or payment cannot be verified, so staff review it.
+ * last settled invoice of a one-item subscription. Monthly: the whole unused days of that payment come off the first
+ * payment. Yearly, against the coming 1 March (`paidUntil` is the end of the paid period):
+ * - paid until before it: they pay now only for the gap from `paidUntil` to 1 March (`gapDays` of `yearDays`, pro rata
+ *   of the website's yearly price), then the full year on 1 March;
+ * - paid until on or after it: nothing now (`cardOnly`), the card is saved and the first yearly payment is on that
+ *   1 March (`firstChargeAt`), less the exact share of the last payment for the `coveredDays` of that club year.
+ * Returns null when the subscription or payment cannot be verified, so staff review it.
  */
 export function replacementCredit(subscription, invoice, now = Math.floor(Date.now() / 1000)) {
   const price = subscription?.items?.data?.[0]?.price;
@@ -51,22 +53,29 @@ export function replacementCredit(subscription, invoice, now = Math.floor(Date.n
   const unusedDays = Math.floor(remaining / DAY);
   if (interval === 'month') {
     return { interval, creditPence: Math.round(paidPence * unusedDays / Math.round((end - start) / DAY)), unusedDays,
-      paidPence, cardOnly: false, firstChargeAt: null };
+      paidPence, paidUntil: end, cardOnly: false, firstChargeAt: null };
   }
-  if (remaining > CARD_ONLY_DAYS * DAY) {
-    return { interval, creditPence: 0, unusedDays, paidPence, cardOnly: true,
-      firstChargeAt: clubYearDates(clubYearOf(new Date((end - 1) * 1000)) + 1).start.toISOString() };
+  const thisYear = clubYearDates(clubYearOf(new Date(now * 1000)));
+  const nextStart = Math.floor(thisYear.end.getTime() / 1000);
+  if (end >= nextStart) {
+    const coveredDays = Math.floor((end - nextStart) / DAY);
+    return { interval, creditPence: Math.min(paidPence, Math.round(paidPence * coveredDays / Math.round((end - start) / DAY))),
+      coveredDays, unusedDays, paidPence, paidUntil: end, cardOnly: true, firstChargeAt: thisYear.end.toISOString() };
   }
-  const fifths = Math.floor((remaining * 5) / (end - start));
-  return { interval, creditPence: Math.round(paidPence * fifths / 5), unusedShare: fifths / 5, unusedDays,
-    paidPence, cardOnly: false, firstChargeAt: null };
+  return { interval, creditPence: 0, gapDays: Math.floor((nextStart - Math.max(end, now)) / DAY),
+    yearDays: Math.round((nextStart - thisYear.start.getTime() / 1000) / DAY), unusedDays, paidPence, paidUntil: end,
+    cardOnly: false, firstChargeAt: null };
 }
+
+/** What a yearly replacement pays now for the gap to 1 March: pro rata of the yearly price, never above the usual charge. */
+export const gapPence = (item, plan) => Math.min(item.pricePence, Math.round(item.yearlyPence * plan.gapDays / plan.yearDays));
 
 /**
  * Applies a replacement credit to the checkout lines for the invitation's products: it comes off their first payments
  * in basket order, and anything left is carried forward to the new subscription's next payments (a Stripe customer
- * balance, added once the old subscription is stopped). A card-only yearly replacement takes nothing now and starts on
- * `firstChargeAt`, made with `timestamp`.
+ * balance, added once the old subscription is stopped). A card-only yearly replacement takes nothing now, starts on
+ * `firstChargeAt` (made with `timestamp`) and carries its credit forward to that payment. A yearly replacement paid
+ * until before 1 March pays only for the gap now.
  */
 export function applyReplacementCredit(items, productIds, plan, { timestamp = (iso) => new Date(iso), lineId = '' } = {}) {
   const matches = (item) => productIds.includes(item.id) && (!lineId || item.lineId === lineId) && isRecurringLine(item) && !item.revokedAt;
@@ -76,8 +85,20 @@ export function applyReplacementCredit(items, productIds, plan, { timestamp = (i
     return { items: items.map((item) => matches(item) ? { ...item, pricePence: 0, firstDebitAt, replacementCardOnly: true,
       ...(Number.isSafeInteger(item.yearlyPence) ? { label: `Card saved now, then ${recurringText({
         amount: item.yearlyPence / 100, interval: 'year', firstCharge: new Date(plan.firstChargeAt)
-      })} until you cancel` } : {}) } : item),
-      appliedPence: items.filter(matches).reduce((sum, item) => sum + item.pricePence, 0), carryForwardPence: 0 };
+      })} until you cancel${plan.creditPence > 0 ? `; £${(plan.creditPence / 100).toFixed(2)} credit from your previous subscription comes off the first payment` : ''}` } : {}) } : item),
+      appliedPence: items.filter(matches).reduce((sum, item) => sum + item.pricePence, 0), carryForwardPence: plan.creditPence || 0 };
+  }
+  if (Number.isSafeInteger(plan.gapDays)) {
+    let done = false;
+    let appliedPence = 0;
+    const gapped = items.map((item) => {
+      if (done || !matches(item) || !Number.isSafeInteger(item.yearlyPence)) return item;
+      done = true;
+      const pricePence = gapPence(item, plan);
+      appliedPence = item.pricePence - pricePence;
+      return { ...item, pricePence, replacementGapDays: plan.gapDays };
+    });
+    return { items: gapped, appliedPence, carryForwardPence: 0 };
   }
   let left = plan.creditPence;
   const credited = items.map((item) => {

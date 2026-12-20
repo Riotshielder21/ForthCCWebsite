@@ -85,18 +85,60 @@ async function verifiedExpiredCheckout(db, inviteId, orderRef, email, invite, de
   return sessionId;
 }
 
-export async function replacementOffer(db, { token, email }) {
+async function openInvite(db, token) {
   const id = replacementTokenId(token);
   if (!id) throw refused('This replacement link is unavailable.');
-  const ref = db.collection(replacementInvites).doc(id);
-  const invite = (await ref.get()).data();
+  const invite = (await db.collection(replacementInvites).doc(id).get()).data();
   if (!invite || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true' ||
-    replacementMode(invite) !== stripeMode())) {
+    replacementMode(invite) !== stripeMode()) || invite.erasurePending || invite.tokenHash !== replacementTokenHash(token) ||
+    typeof invite.expiresAt?.toMillis !== 'function' || invite.expiresAt.toMillis() <= Date.now() || invite.stopped || invite.previewComplete || !subId(invite.sourceId)) {
     throw refused('This replacement link is unavailable.');
   }
-  if (invite.erasurePending || invite.tokenHash !== replacementTokenHash(token) || invite.emailHash !== emailBlockId(email) ||
-    typeof invite.expiresAt?.toMillis !== 'function' || invite.expiresAt.toMillis() <= Date.now() || invite.stopped ||
-    !subId(invite.sourceId) || await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
+  return { id, invite };
+}
+
+/**
+ * The credit plan for the old subscription now. Live: from its last payment in Source. A local preview has no Source
+ * subscription, so it uses the amounts stored on it (`previewPlan`: paidPence and the paid period), never Stripe.
+ */
+async function currentPlan(invite) {
+  const quotedAt = Math.floor(Date.now() / 1000);
+  if (invite.previewOnly) {
+    const preview = localPreview(invite) ? invite.previewPlan : null;
+    if (!preview) return null;
+    const price = { id: 'price_preview', recurring: { interval: replacementInterval(invite), interval_count: 1 } };
+    const subscription = { id: invite.sourceId, items: { data: [{ price, quantity: 1 }] } };
+    const invoice = { status: 'paid', currency: 'gbp', subscription: invite.sourceId, amount_paid: preview.paidPence, amount_due: preview.paidPence,
+      charge: { paid: true, currency: 'gbp', amount: preview.paidPence, amount_refunded: 0, disputed: false },
+      lines: { data: [{ type: 'subscription', proration: false, quantity: 1, period: { start: preview.start, end: preview.end }, price }] } };
+    const plan = replacementCredit(subscription, invoice, quotedAt);
+    return plan && { ...plan, sourceInvoiceId: 'in_preview', quotedAt };
+  }
+  const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=latest_invoice.charge`);
+  const plan = original?.id === invite.sourceId && original.livemode === (replacementMode(invite) === 'live')
+    && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
+    ? replacementCredit(original, original.latest_invoice, quotedAt) : null;
+  if (!plan || plan.interval !== replacementInterval(invite) || !/^in_[A-Za-z0-9]+$/.test(original.latest_invoice?.id || '')) {
+    throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
+  }
+  return { ...plan, sourceInvoiceId: original.latest_invoice.id, quotedAt };
+}
+
+/** What a replacement link offers, shown from the link alone before the email is asked for: no names or email. */
+export async function replacementDetails(db, { token }) {
+  const { invite } = await openInvite(db, token);
+  const plan = await currentPlan(invite);
+  return { productIds: invite.productIds || [], interval: replacementInterval(invite),
+    ...(invite.volunteerHours ? { hours: invite.volunteerHours, year: invite.volunteerYear } : {}),
+    ...(plan ? { credit: { paidPence: plan.paidPence, paidUntil: new Date(plan.paidUntil * 1000).toISOString(), creditPence: plan.creditPence,
+      unusedDays: plan.unusedDays, cardOnly: plan.cardOnly, firstChargeAt: plan.firstChargeAt,
+      ...(plan.cardOnly ? { coveredDays: plan.coveredDays } : {}),
+      ...(Number.isSafeInteger(plan.gapDays) ? { gapDays: plan.gapDays, yearDays: plan.yearDays } : {}) } } : {}) };
+}
+
+export async function replacementOffer(db, { token, email }) {
+  const { id, invite } = await openInvite(db, token);
+  if (invite.emailHash !== emailBlockId(email) || await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
     throw refused('Use the billing email that received your replacement invitation, or contact the club.');
   }
   if (invite.volunteerHours !== undefined && (![20, 40].includes(invite.volunteerHours) ||
@@ -120,23 +162,12 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   }
   await verifyReplacementAccounts(invite, replacementSource, destination);
   // The credit is worked out from the old subscription's last payment now, as checkout starts.
-  let plan = null;
-  if (!invite.previewOnly) {
-    const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=latest_invoice.charge`);
-    const quotedAt = Math.floor(Date.now() / 1000);
-    plan = original?.id === invite.sourceId && original.livemode === (replacementMode(invite) === 'live')
-      && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
-      ? replacementCredit(original, original.latest_invoice, quotedAt) : null;
-    if (!plan || plan.interval !== replacementInterval(invite) || !/^in_[A-Za-z0-9]+$/.test(original.latest_invoice?.id || '')) {
-      throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
-    }
-    plan = { ...plan, sourceInvoiceId: original.latest_invoice.id, quotedAt };
-  }
+  const plan = await currentPlan(invite);
   const previousRef = invite.orderRef && invite.orderRef !== orderRef ? invite.orderRef : '';
   const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, invite, destination) : '';
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
-    if (!current || current.tokenHash !== invite.tokenHash || current.stopped ||
+    if (!current || current.tokenHash !== invite.tokenHash || current.stopped || current.previewComplete ||
       typeof current.expiresAt?.toMillis !== 'function' || current.expiresAt.toMillis() <= Date.now() ||
       current.emailHash !== invite.emailHash || current.sourceId !== invite.sourceId ||
       current.sourceAccount !== invite.sourceAccount || current.destinationAccount !== invite.destinationAccount ||

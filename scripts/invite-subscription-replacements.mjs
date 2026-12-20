@@ -221,9 +221,13 @@ async function main() {
       if (plan.cardOnly) credit.cardOnly++;
       credit.estimatedPence += plan.creditPence;
       const targets = [...new Map(prices.map(id => [mapping[id].id, mapping[id]])).values()];
+      const day = (seconds) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
       const creditText = plan.cardOnly
-        ? 'No payment is taken now to save your card. Your first yearly payment is due on 1 March after your current paid period ends.'
-        : plan.creditPence > 0
+        ? `Your current subscription is paid until ${day(plan.paidUntil)}, so nothing is taken now: your card is saved and your first yearly payment is on ${day(Date.parse(plan.firstChargeAt) / 1000)}${plan.creditPence > 0
+          ? `, less about £${(plan.creditPence / 100).toFixed(2)} of credit for the ${plan.coveredDays} days your current subscription covers after that date` : ''}. The link shows the exact amounts.`
+        : plan.interval === 'year'
+          ? `Your current subscription is paid until ${day(plan.paidUntil)}, so you pay now only for the ${plan.gapDays} days from then to 1 March, and the full yearly price from 1 March. The link shows the exact amounts.`
+          : plan.creditPence > 0
           ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.`
           : '';
       if (mode === '--preview-live') {

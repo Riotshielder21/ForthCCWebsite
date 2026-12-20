@@ -122,9 +122,9 @@ stops the old subscription only after the paid replacement is verified. The full
 not been run; the first live members are a supervised pilot, not a bulk migration. A live payment is not
 automatically refunded if a problem is found; staff must review and refund it in Stripe as appropriate.
 
-An annual replacement with more than 300 days left uses Stripe Setup Checkout: it saves the card without
-taking a payment now, then schedules the first annual payment for 1 March after the old paid-through club
-year. No £0.01 charge is made.
+An annual replacement paid until on or after the coming 1 March uses Stripe Setup Checkout: it saves the
+card without taking a payment now and schedules the first annual payment for that 1 March, less a credit
+for any days the old subscription covers after it. No £0.01 charge is made.
 
 #### 1. Send yourself a preview
 
@@ -286,9 +286,12 @@ Before sending any live invitation:
    ```
 
    This sends to the billing email on that single Stripe subscription. It does not print the address or
-   enumerate other Source subscriptions. The emailed link opens the website basket with the mapped
-   replacement subscription already added and monthly or yearly billing preset; checkout still verifies the
-   token and billing email. Repeat the preview/send sequence for the next person only after
+   enumerate other Source subscriptions. The emailed link opens a full-screen link basket with the mapped
+   replacement subscription fixed, billing locked to the link, and the old subscription's paid-until date
+   and credit (from `POST /api/subscription-replacement/details`, using the token alone). Other shop items
+   can be added; checkout starts only from the link basket and still verifies the token and billing email.
+   Once the old subscription is stopped (or a local preview completes) the link is refused. Renewal, retry
+   and restart links use the same full-screen basket with club year and billing fixed by the link. Repeat the preview/send sequence for the next person only after
    reconciling the first result.
 6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
    and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe
@@ -317,12 +320,14 @@ the mailbox before taking further action, because the message may have been sent
 remain for manual review. Live invitations are not enabled.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
-use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%
-steps, rounded down (for example, 2 months left of 12 is under 20%, so no credit). The credit comes off
-the replaced products' first payment, and anything left is carried forward to the next payments once
-the old subscription has stopped. With more than 300 days of a yearly payment left, nothing is charged
-at checkout: the card is saved and the first yearly payment is taken on the 1 March after the paid year
-ends. If the last payment cannot be checked, checkout refuses and nothing is charged. The new
+use. Monthly: the whole unused days of that payment come off the first payment, and anything left is
+carried forward to the next payments once the old subscription has stopped. Yearly, measured against the
+coming 1 March: if the old year is paid until on or after it (including 300+ days left), nothing is
+charged at checkout, the card is saved, and the days covered after 1 March are carried forward as a
+Stripe customer balance that comes off the first yearly payment on 1 March. If it ends before 1 March,
+checkout charges only the gap from its end to 1 March, pro rata of the yearly price and capped at the
+normal basket price, then yearly payments start on 1 March. Local preview invitations may carry a
+`previewPlan` (`paidPence`, `start`, `end` in unix seconds) so the emulator shows the same credit. If the last payment cannot be checked, checkout refuses and nothing is charged. The new
 subscriptions then follow the normal rules: monthly payments on the 1st, yearly on 1 March, until the
 member cancels.
 
