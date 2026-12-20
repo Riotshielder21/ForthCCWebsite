@@ -104,6 +104,13 @@ export default function App() {
     return invitation?.get('replace') ? invitation.get('billing') === 'annual'
       : window.sessionStorage.getItem('fcc-subscription-replacement-billing') === 'annual';
   });
+  // An invitation link opens the basket, with the website product it names (`item=gold-sub`) already added.
+  const [replacementLinkItem, setReplacementLinkItem] = useState(() => {
+    const invitation = window.location.pathname === '/membership' ? new URLSearchParams(window.location.hash.slice(1)) : null;
+    if (!/^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(invitation?.get('replace') || '')) return null;
+    const item = invitation.get('item') || '';
+    return /^[A-Za-z0-9_-]{1,80}$/.test(item) ? item : '';
+  });
   useEffect(() => {
     if (replacementToken) {
       window.sessionStorage.setItem('fcc-subscription-replacement', replacementToken);
@@ -364,6 +371,18 @@ export default function App() {
     setCheckoutError('');
     setIsCartOpen(true);
   }, [basketLink, catalogueLive, products]);
+
+  // The token stays in sessionStorage, so the link leaves the address bar and a reload does not add the item again.
+  useEffect(() => {
+    if (replacementLinkItem === null || shopState === 'loading' || waitingForDraft) return;
+    setReplacementLinkItem(null);
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    const product = products.find((candidate) => candidate.id === replacementLinkItem);
+    if (replacementLinkItem && !purchasable) showToast(SHOP_NOTICES[shopState]);
+    else if (product) setCart((prev) => (prev.some((line) => line.id === product.id) ? prev : [...prev, { ...withClubYear(product), lineId: newId() }]));
+    setIsAnnual(replacementYearly);
+    setIsCartOpen(true);
+  }, [replacementLinkItem, shopState, waitingForDraft, products, purchasable, replacementYearly]);
 
   useEffect(() => { if (!waitingForDraft && !bundleError) setPeople((prev) => assignLines(prev, checkoutLines, newId)); }, [checkoutLines, bundleError, waitingForDraft]);
   useEffect(() => { if (!cart.length && !waitingForDraft) setResumeLink(null); }, [cart.length, waitingForDraft]);

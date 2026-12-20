@@ -257,7 +257,8 @@ async function main() {
       if (!send) { report.alreadySent++; continue; }
       if (await normalEmailBlocked(db, email, { subscriptionId: original.id })) { report.suppressed++; continue; }
       const link = new URL('/membership', sendSettings.site);
-      link.hash = new URLSearchParams({ replace: token, ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
+      link.hash = new URLSearchParams({ replace: token, ...(productIds.length === 1 ? { item: productIds[0] } : {}),
+        ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
         testOnly: mode !== '--send-live', yearly: plan.interval === 'year', creditText, volunteerHours, volunteerYear,
         volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });

@@ -286,7 +286,9 @@ Before sending any live invitation:
    ```
 
    This sends to the billing email on that single Stripe subscription. It does not print the address or
-   enumerate other Source subscriptions. Repeat the preview/send sequence for the next person only after
+   enumerate other Source subscriptions. The emailed link opens the website basket with the mapped
+   replacement subscription already added and monthly or yearly billing preset; checkout still verifies the
+   token and billing email. Repeat the preview/send sequence for the next person only after
    reconciling the first result.
 6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
    and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe

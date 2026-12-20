@@ -76,6 +76,19 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
 
+test('a replacement invitation link opens the basket with its subscription and billing, once', async ({ page }) => {
+  const token = `${'c'.repeat(64)}.${'d'.repeat(64)}`;
+  await page.goto(`/membership#replace=${token}&item=gold-sub&billing=annual`);
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  await expect(basket.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' })).toHaveCount(1);
+  await expect(basket.getByRole('button', { name: 'Club Year / Annual', exact: true })).toHaveClass(/BillingToggleButtonActive/);
+  await expect(page).toHaveURL(/\/membership$/);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);
+  await page.reload();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(basket.locator('.CartItemCard')).toHaveCount(1);
+});
+
 test('returning to a page loads published edits without a full reload', async ({ page }) => {
   let title = 'Original published heading';
   let requests = 0;
