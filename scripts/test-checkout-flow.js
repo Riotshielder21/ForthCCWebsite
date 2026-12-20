@@ -814,7 +814,7 @@ await test('checkout validation rejects bad details with a clear message', async
   assert.equal(none.status, 400);
 });
 
-await test('renewals keep a previous sex answer when skipped and replace it when answered', async () => {
+await test('verified renewals neither ask for nor replace the Sex answer', async () => {
   const address = email('sex-renewal');
   const details = adultDetails({ email: address, firstName: 'Toni', lastName: 'Renewal', sex: 'other' });
   const returning = { returning: true, firstName: details.firstName, lastName: details.lastName, dob: details.dob, disclaimerAccepted: true };
@@ -823,10 +823,10 @@ await test('renewals keep a previous sex answer when skipped and replace it when
   await renewAt(0, details);
   const [member] = await membershipsFor(address);
   const reference = db.collection('memberships').doc(member.id);
-  await renewAt(1, returning);
+  await renewAt(1, { ...returning, sex: 'female' });
   assert.equal((await reference.get()).data().sex, 'other');
-  await renewAt(2, { ...returning, sex: 'prefer-not-to-say' });
-  assert.equal((await reference.get()).data().sex, 'prefer-not-to-say');
+  await renewAt(2, returning);
+  assert.equal((await reference.get()).data().sex, 'other');
 });
 
 await test('discount codes: create, edit, scope, disable, apply', async () => {
@@ -1824,7 +1824,7 @@ await test('a membership-included product makes each buyer a member, by age, unt
     return { lines, people: assignLines([], lines, makeId).map((person) => ({ ...person, ...details })) };
   };
   const adultEmail = email('included-adult');
-  const adult = adultDetails({ firstName: 'Ida', lastName: 'Included', email: adultEmail });
+  const adult = adultDetails({ firstName: 'Ida', lastName: 'Included', email: adultEmail, sex: 'female' });
   const orderRef = await buy(adultEmail, basket(courseId, 'EVENTS', adult));
   const order = (await db.collection('orders').doc(orderRef).get()).data();
   assert.equal(order.items[0].membershipRule, 'included');
@@ -1832,6 +1832,7 @@ await test('a membership-included product makes each buyer a member, by age, unt
   const member = (await db.collection('memberships').doc(order.people[0].membershipId).get()).data();
   assert.equal(member.status, 'active');
   assert.equal(member.membershipTier, 'adult');
+  assert.equal(member.sex, 'female', 'new members through a membership-included product can answer the optional question');
   assert.equal(member.contactOnly, undefined);
   assert.equal(member.grantMembership, undefined, 'the checkout flag is not copied onto the member');
   assert.equal(member.validUntil.toDate().getUTCMonth(), 2, 'membership runs to 1 March');

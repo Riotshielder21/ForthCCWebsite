@@ -19,7 +19,7 @@ Contact for anything about your information: ${SECRETARY}.
 ## What we collect
 
 - Member and household details: names, date of birth, email address, phone number, postal address and postcode, membership type and history, and your Paddle Scotland (JustGo) membership number.
-- Sex: an optional question when you join or renew, with the choices Male, Female, Other or Prefer not to say. We use the answers only to produce anonymous club statistics (see [Data Analytics](/notices#data-analytics)).
+- Sex: an optional question when you join, with the choices Male, Female, Other or Prefer not to say. You can change your answer in [My details](/my-details). We use the answers only to produce anonymous club statistics (see [Data Analytics](/notices#data-analytics)).
 - Emergency contacts: the name, phone number and relationship of someone to contact in an emergency.
 - Health and swimming: swimming ability, and any medical or other information you choose to tell us so that leaders can keep you safe.
 - Under-18s: a junior's details, and their parent or guardian's name, contact details, address and relationship to them.
@@ -99,7 +99,7 @@ The club year runs from 1 March to the end of February. "After membership ends" 
 
 ## How long we keep each type of information
 
-- Membership and household details (names, contact details, date of birth, optional sex answer, membership history): while you are a member and for 2 club years after your membership ends, so that you can renew easily. Then deleted, apart from what is listed below.
+- Membership and household details (names, contact details, date of birth, optional sex answer, membership history): while you are a member and for 2 club years after your membership ends, so that you can renew easily. You can remove your sex answer in [My details](/my-details); it is then deleted. Other membership details are deleted after the retention period, apart from what is listed below.
 - Medical information and swimming ability: while you are a member, and deleted with your membership details. You can ask us to remove medical information at any time.
 - Emergency contacts: while you are a member, and deleted with your membership details.
 - Parent or guardian details for under-18s: for as long as the junior's membership details are kept.

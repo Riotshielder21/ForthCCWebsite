@@ -536,7 +536,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
       ...(existingMember ? {} : {
         ...details, source: 'website', renewalMethod: 'website', createdAt: paidAt, searchName: normaliseName(`${person.firstName} ${person.lastName}`)
       }),
-      ...(membershipLine && sex ? { sex } : {}),
+      ...(!existingMember && (membershipLine || includedLine) && sex ? { sex } : {}),
       // Non-members booking open events are kept as contact-only records until they buy a membership.
       ...(membershipLine || includedLine ? { contactOnly: FieldValue.delete() } : existingMember ? {} : { contactOnly: true }),
       // Only new records are stamped: this write does not convert anything older an existing record holds.
@@ -2666,7 +2666,7 @@ const startCheckout = async (req, res, credit = null) => {
       }
       storedPeople.push({ ...person, membershipId: existing?.id || '',
         existingMember: Boolean(existing),
-        ...(buysMembership && sex ? { sex } : {}),
+        ...(!existing && (buysMembership || getsMembership.has(person.id)) && !person.returning && sex ? { sex } : {}),
         // A membership-included item makes the person a member for its club year unless they already are one.
         ...(grantYears.length ? { grantMembership: true, grantMembershipYears: grantYears } : {}),
         // Keeps this year in the record's club years when a member from before club years were recorded renews.

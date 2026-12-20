@@ -472,7 +472,7 @@ test('basket billing details appear below the club-year selector at narrow and w
   }
 });
 
-test('membership asks for Sex and Paddle Scotland Number as optional fields', async ({ page }) => {
+test('new members get optional Sex and Paddle Scotland Number fields', async ({ page }) => {
   await page.goto('/membership');
   const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
   await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
@@ -491,6 +491,58 @@ test('membership asks for Sex and Paddle Scotland Number as optional fields', as
   await expect(sex).toHaveValue('');
   await sex.selectOption({ label: 'Prefer not to say' });
   await expect(sex).toHaveValue('prefer-not-to-say');
+});
+
+test('verified returning members are not asked to re-enter Sex or their Paddle Scotland number', async ({ page }) => {
+  await page.route('**/api/membership-names', async (route) => {
+    const body = route.request().postDataJSON();
+    return route.fulfill({ json: { exists: true, names: body.dob ? [{
+      firstName: 'Alex', lastName: 'Member',
+      prefill: { disclaimer: true, disclaimerChanged: false, photoConsent: false, photoChanged: false, notices: {} }
+    }] : [] } });
+  });
+  await page.goto('/membership');
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('member@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Date of birth', exact: true }).first().fill('1990-01-01');
+  await page.getByRole('button', { name: 'Check', exact: true }).click();
+  await page.getByRole('button', { name: 'Alex Member', exact: true }).click();
+
+  await expect(page.getByRole('combobox', { name: 'Sex (optional)', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Paddle Scotland Number (optional)', exact: true })).toHaveCount(0);
+});
+
+test('members can change or clear their Sex answer in My details, including JustGo records', async ({ page }) => {
+  let sex = 'other';
+  await page.addInitScript(() => window.sessionStorage.setItem('fcc-email-session-details', JSON.stringify({
+    token: 'verified-household-contact',
+    expiresAt: Date.now() + 60000
+  })));
+  const household = () => ({
+    id: 'HH-MEMBER', contactName: 'Alex Member', email: 'alex@example.test', justgo: true,
+    people: [{ memberId: 'M0001', firstName: 'Alex', lastName: 'Member', junior: false, sex, membership: 'Active member', photoConsent: null }]
+  });
+  await page.route('**/api/my-details', (route) => route.fulfill({ json: {
+    email: 'alex@example.test', households: [household()], purchases: [], monthlyPayments: []
+  } }));
+  await page.route('**/api/my-details/HH-MEMBER/sex/M0001', async (route) => {
+    sex = route.request().postDataJSON().sex;
+    return route.fulfill({ json: { success: true, changed: true, household: household() } });
+  });
+
+  await page.goto('/my-details');
+  const answer = page.getByRole('combobox', { name: 'Sex for Alex Member', exact: true });
+  await expect(answer).toHaveValue('other');
+  await answer.selectOption('female');
+  await expect(answer).toHaveValue('female');
+  await expect(page.getByRole('status')).toContainText('Sex answer saved');
+  await answer.selectOption('');
+  await expect(answer).toHaveValue('');
+  await expect(page.getByRole('status')).toContainText('Sex answer saved');
 });
 
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {

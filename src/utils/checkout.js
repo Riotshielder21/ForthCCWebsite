@@ -4,6 +4,7 @@ import {
   isValidPersonName, normaliseAffiliationNumber, normaliseName as normalisePersonName, normalisePhoneNumber, normaliseUkPostcode
 } from './personalDetails.js';
 import { DISCLAIMER, PHOTO_CONSENT, tickWording } from '../constants/consentWording.js';
+import { isSexOption } from './sex.js';
 // The full wording ticked: changing either is recorded as the next policy version after release.
 export const DISCLAIMER_TEXT = tickWording(DISCLAIMER);
 export const PHOTO_CONSENT_TEXT = tickWording(PHOTO_CONSENT);
@@ -12,13 +13,6 @@ export const SWIMMING_LEVELS = [
   ['basic', 'Can swim a short distance'],
   ['confident', 'Confident swimmer']
 ];
-export const SEX_OPTIONS = [
-  ['male', 'Male'],
-  ['female', 'Female'],
-  ['other', 'Other'],
-  ['prefer-not-to-say', 'Prefer not to say']
-];
-const isSexOption = (answer) => SEX_OPTIONS.some(([value]) => value === answer);
 export const FAMILY_MAX = 5;
 export const FAMILY_ADULT_MAX = 2;
 export const FAMILY_DEFAULT = 3;

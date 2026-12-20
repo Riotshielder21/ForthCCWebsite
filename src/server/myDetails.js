@@ -13,6 +13,7 @@ import { loadNotices } from './notices.js';
 import { noticeVersionMap } from '../utils/notices.js';
 import { noticeVersionEntries, photoConsentRecord, photoHistoryAdditions, wordingMatches } from '../utils/consents.js';
 import { cancellationRequestEmail } from '../utils/subscriptionCancellationEmails.js';
+import { isSexOption } from '../utils/sex.js';
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_-]+$/;
@@ -86,7 +87,8 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
         const member = person.data();
         const photo = member.consents?.photoVideo?.accepted;
         return { memberId: person.id, firstName: member.firstName || '', lastName: member.lastName || '', dob: member.dob || '',
-          junior: memberIsJunior(member), swimming: member.swimming || '', photoConsent: typeof photo === 'boolean' ? photo : null,
+          junior: memberIsJunior(member), swimming: member.swimming || '', sex: isSexOption(member.sex) ? member.sex : '',
+          photoConsent: typeof photo === 'boolean' ? photo : null,
           membership: member.contactOnly ? 'Not a member' : membershipActivity(member) === 'active' ? 'Active member' : 'Membership not active' };
       })
     };
@@ -189,6 +191,42 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     } catch (error) {
       console.error('Could not update photo consent:', error.message);
       res.status(500).json({ error: 'Could not save your photo consent choice. Please try again.' });
+    }
+  });
+
+  app.put('/api/my-details/:householdId/sex/:memberId', rateLimit(20, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
+      const session = await emailCodes.requireEmailSession(req, res, 'details');
+      if (!session) return;
+      if (!ID.test(req.params.householdId) || !ID.test(req.params.memberId)) return res.status(400).json({ error: 'Choose a person.' });
+      if (typeof req.body?.sex !== 'string' || (req.body.sex !== '' && !isSexOption(req.body.sex))) {
+        return res.status(400).json({ error: 'Choose one of the listed Sex options or leave it blank.' });
+      }
+
+      const householdReference = households().doc(req.params.householdId);
+      const memberReference = db().collection('memberships').doc(req.params.memberId);
+      const at = Timestamp.now();
+      const changed = await db().runTransaction(async (transaction) => {
+        const [household, member] = await transaction.getAll(householdReference, memberReference);
+        if (!household.exists || household.data().email !== session.email) return null;
+        if (!member.exists || member.data().householdId !== household.id) return null;
+        if ((member.data().sex || '') === req.body.sex) return false;
+        transaction.update(memberReference, {
+          sex: req.body.sex ? req.body.sex : FieldValue.delete(),
+          updatedAt: at
+        });
+        transaction.set(db().collection('selfServiceChanges').doc(), {
+          householdId: household.id, memberId: member.id, fields: ['sex'], at
+        });
+        return true;
+      });
+      if (changed === null) return res.status(404).json({ error: 'Person not found in this household.' });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, changed, household: await describe(await householdReference.get()) });
+    } catch (error) {
+      console.error('Could not update member Sex:', error.message);
+      res.status(500).json({ error: 'Could not save your Sex answer. Please try again.' });
     }
   });
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import {
   addFamilyMember, assignLine, blankPerson, isFamilyMembership, isMembership, needsPerson, familyRole, resolvedKind, FAMILY_ADULT_MAX,
-  displayName, normaliseName, personDetailErrors, ageProblem, FAMILY_MAX, SEX_OPTIONS, SWIMMING_LEVELS, requiresMembership, grantsMembership,
+  displayName, normaliseName, personDetailErrors, ageProblem, FAMILY_MAX, SWIMMING_LEVELS, requiresMembership, grantsMembership,
   returningVerificationMatches, invalidatePersonVerification, checkoutStepSnapshot, validateCheckout
 } from '../utils/checkout';
 import { apiUrl, apiFetch } from '../utils/api';
@@ -15,6 +15,7 @@ import { applyConsentPrefill, sameNoticeVersions } from '../utils/consents';
 import { watchPublishedNotices } from '../utils/noticesClient';
 import { useConsentWording } from '../utils/consentWordingClient';
 import { PolicyTick } from '../components/NoticeDocument';
+import { SEX_OPTIONS } from '../utils/sex';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -341,7 +342,6 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                 </label>
                 <p className="CartItemMeta">We match this with your membership record. We never show other details.</p>
                 {verificationButton(person)}
-                {memberships.length > 0 && returningVerificationMatches(person, email) && sexField(person)}
                 <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(person.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>This is not me / enter full details</button>
               </>
             ) : (
@@ -358,7 +358,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                   <label className="FormLabel">First name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.firstName} onChange={field('firstName')} /></label>
                   <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.lastName} onChange={field('lastName')} /></label>
                   <label className="FormLabel">Date of birth<input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(person, lines, role))} value={person.dob} onChange={field('dob')} />{ageProblem(person, lines, role) && <span className="StatusText StatusTextError">{ageProblem(person, lines, role)}</span>}</label>
-                  {memberships.length > 0 && sexField(person)}
+                  {(memberships.length > 0 || held(person).some(grantsMembership)) && !person.returning && sexField(person)}
                   {role !== 'member' && !minor && <label className="FormLabel">Phone<input className="FormInput" type="tel" required maxLength={40} value={person.phone} onChange={field('phone')} /></label>}
                   {role !== 'member' && !minor && <label className="FormLabel">Membership email<input className="FormInput" type="email" required maxLength={254} value={person.email} onChange={field('email')} /></label>}
                   {role !== 'member' && !minor && <label className="FormLabel">Address<input className="FormInput" required maxLength={300} value={person.address} onChange={field('address')} /></label>}
@@ -414,7 +414,6 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                         <input className="FormInput" type="date" required value={member.dob} onChange={memberField(member.id, 'dob')} />
                       </label>
                       {verificationButton(member)}
-                      {returningVerificationMatches(member, email) && sexField(member)}
                       <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(member.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>Not them / enter full details</button>
                     </> : <>
                     <fieldset className="CheckoutFieldset">
