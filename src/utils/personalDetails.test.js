@@ -47,9 +47,23 @@ test('checkout contact details are stored with normalized phone numbers and post
 test('raw API fields with invalid types or excessive lengths are rejected before sanitization', () => {
   assert.deepEqual(personInputErrors([{ firstName: 42, affiliationNumber: 123 }]), [
     'Person 1: first name must be text.',
-    'Person 1: Paddle Scotland / JustGo membership number must be text.'
+    'Person 1: Paddle Scotland number must be text.'
   ]);
   assert.deepEqual(personInputErrors([{ address: 'a'.repeat(301) }]), ['Person 1: address must be 300 characters or fewer.']);
+});
+
+test('checkout accepts an optional sex answer from the four listed choices only', () => {
+  for (const sex of ['male', 'female', 'other', 'prefer-not-to-say']) {
+    assert.deepEqual(personInputErrors([{ sex }]), []);
+    assert.equal(sanitizePerson({ sex }).sex, sex);
+  }
+  for (const person of [{}, { sex: '' }]) {
+    assert.deepEqual(personInputErrors([person]), []);
+    assert.equal(Object.hasOwn(sanitizePerson(person), 'sex'), false);
+  }
+  for (const sex of ['unlisted', null, ['male']]) {
+    assert.match(personInputErrors([{ sex }])[0], /choose a listed option for Sex or leave it blank/);
+  }
 });
 
 test('Paddle Scotland numbers accept the known range without requiring seven digits', () => {

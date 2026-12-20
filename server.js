@@ -517,7 +517,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
     }));
     writePurchaseTerms(transaction, adminDb, { membershipId: person.membershipId, orderRef, paidAt, memberships: termMemberships,
       tier: membershipLine ? membershipLine.membershipTier || '' : grantedTier, entitlementLines, yearOf });
-    const { id, lineIds, membershipId, existingMember, householdId, ownKitLineIds, grantMembership: _grant, grantMembershipYears: _years, heldClubYears: _held, subscriptionGroup: _group, ...details } = person;
+    const { id, lineIds, membershipId, existingMember, householdId, ownKitLineIds, sex, grantMembership: _grant, grantMembershipYears: _years, heldClubYears: _held, subscriptionGroup: _group, ...details } = person;
     for (const key of HOUSEHOLD_MEMBER_FIELDS) delete details[key];
     const previous = memberSnapshots.get(membershipId)?.data();
     // A parent or guardian answers for anyone under 18 when the order is created.
@@ -536,6 +536,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
       ...(existingMember ? {} : {
         ...details, source: 'website', renewalMethod: 'website', createdAt: paidAt, searchName: normaliseName(`${person.firstName} ${person.lastName}`)
       }),
+      ...(membershipLine && sex ? { sex } : {}),
       // Non-members booking open events are kept as contact-only records until they buy a membership.
       ...(membershipLine || includedLine ? { contactOnly: FieldValue.delete() } : existingMember ? {} : { contactOnly: true }),
       // Only new records are stamped: this write does not convert anything older an existing record holds.
@@ -2598,7 +2599,7 @@ const startCheckout = async (req, res, credit = null) => {
     const getsMembership = new Set(peopleGrantedMembership(lines, linePeople).map((person) => person.id));
     const nextYearEnd = clubYearDates(clubYearOf(now) + 1).end.getTime();
     const storedPeople = [];
-    for (const person of withFamilyContacts(linePeople, lines)) {
+    for (const { sex, ...person } of withFamilyContacts(linePeople, lines)) {
       const { existing, conflict, reason, contactHouseholdId } = await findMembership(person, now);
       if (conflict) {
         return res.status(409).json({
@@ -2665,6 +2666,7 @@ const startCheckout = async (req, res, credit = null) => {
       }
       storedPeople.push({ ...person, membershipId: existing?.id || '',
         existingMember: Boolean(existing),
+        ...(buysMembership && sex ? { sex } : {}),
         // A membership-included item makes the person a member for its club year unless they already are one.
         ...(grantYears.length ? { grantMembership: true, grantMembershipYears: grantYears } : {}),
         // Keeps this year in the record's club years when a member from before club years were recorded renews.

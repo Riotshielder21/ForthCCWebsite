@@ -472,6 +472,27 @@ test('basket billing details appear below the club-year selector at narrow and w
   }
 });
 
+test('membership asks for Sex and Paddle Scotland Number as optional fields', async ({ page }) => {
+  await page.goto('/membership');
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('member@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+
+  const number = page.getByRole('textbox', { name: 'Paddle Scotland Number (optional)', exact: true });
+  await expect(number).toHaveAttribute('type', 'text');
+  await expect(number).not.toHaveAttribute('required', '');
+  await expect(number.locator('..')).toHaveText('Paddle Scotland Number (optional)');
+  const sex = page.getByRole('combobox', { name: 'Sex (optional)', exact: true });
+  await expect(sex).not.toHaveAttribute('required', '');
+  await expect(sex.getByRole('option')).toHaveText(['Choose', 'Male', 'Female', 'Other', 'Prefer not to say']);
+  await expect(sex).toHaveValue('');
+  await sex.selectOption({ label: 'Prefer not to say' });
+  await expect(sex).toHaveValue('prefer-not-to-say');
+});
+
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {
   let failing = true;
   await page.route('**/api/consent-wording', (route) => route.fulfill(failing

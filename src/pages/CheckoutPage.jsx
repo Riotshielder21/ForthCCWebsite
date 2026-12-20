@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import {
   addFamilyMember, assignLine, blankPerson, isFamilyMembership, isMembership, needsPerson, familyRole, resolvedKind, FAMILY_ADULT_MAX,
-  displayName, normaliseName, personDetailErrors, ageProblem, FAMILY_MAX, SWIMMING_LEVELS, requiresMembership, grantsMembership,
+  displayName, normaliseName, personDetailErrors, ageProblem, FAMILY_MAX, SEX_OPTIONS, SWIMMING_LEVELS, requiresMembership, grantsMembership,
   returningVerificationMatches, invalidatePersonVerification, checkoutStepSnapshot, validateCheckout
 } from '../utils/checkout';
 import { apiUrl, apiFetch } from '../utils/api';
@@ -245,6 +245,12 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
     : openToNonMembers && !held(person).some(requiresMembership) ? 'Attendee' : 'Member Details';
   const memberField = (id, key) => (event) => update(id, (candidate) => ({ ...candidate, [key]: event.target.value }));
   const memberCheck = (id, key) => (event) => update(id, (candidate) => ({ ...candidate, [key]: event.target.checked }));
+  const sexField = (candidate) => <label className="FormLabel">Sex (optional)
+    <select className="FormInput" value={candidate.sex ?? ''} onChange={memberField(candidate.id, 'sex')}>
+      <option value="">Choose</option>
+      {SEX_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>;
   const shownErrors = [...errors, ...(serverErrors || []).filter((message) => !errors.includes(message))];
   // Optional photo consent and the required disclaimer; a disclaimer whose wording changed must be ticked again.
   const consentChecks = (candidate, onCheck) => {
@@ -312,7 +318,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                   <div className="CheckoutNames">
                     {choices.map((name) => (
                       <button key={`${name.firstName} ${name.lastName}`} type="button" className="PrimaryActionButtonCompact"
-                        onClick={() => update(person.id, (candidate) => applyConsentPrefill({ ...candidate, returning: true, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob, verifiedDob: dobCheck.dob,
+                        onClick={() => update(person.id, (candidate) => applyConsentPrefill({ ...candidate, returning: true, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob, verifiedDob: dobCheck.dob, sex: '',
                           email: email.trim().toLowerCase(), guardian: { ...candidate.guardian, email: email.trim().toLowerCase() },
                           verifiedEmail: email.trim().toLowerCase(), verifiedName: normaliseName(`${name.firstName} ${name.lastName}`),
                           volunteerPreview: name.volunteer ? { volunteer: name.volunteer, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob } : null,
@@ -335,6 +341,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                 </label>
                 <p className="CartItemMeta">We match this with your membership record. We never show other details.</p>
                 {verificationButton(person)}
+                {memberships.length > 0 && returningVerificationMatches(person, email) && sexField(person)}
                 <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(person.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>This is not me / enter full details</button>
               </>
             ) : (
@@ -351,11 +358,12 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                   <label className="FormLabel">First name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.firstName} onChange={field('firstName')} /></label>
                   <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.lastName} onChange={field('lastName')} /></label>
                   <label className="FormLabel">Date of birth<input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(person, lines, role))} value={person.dob} onChange={field('dob')} />{ageProblem(person, lines, role) && <span className="StatusText StatusTextError">{ageProblem(person, lines, role)}</span>}</label>
+                  {memberships.length > 0 && sexField(person)}
                   {role !== 'member' && !minor && <label className="FormLabel">Phone<input className="FormInput" type="tel" required maxLength={40} value={person.phone} onChange={field('phone')} /></label>}
                   {role !== 'member' && !minor && <label className="FormLabel">Membership email<input className="FormInput" type="email" required maxLength={254} value={person.email} onChange={field('email')} /></label>}
                   {role !== 'member' && !minor && <label className="FormLabel">Address<input className="FormInput" required maxLength={300} value={person.address} onChange={field('address')} /></label>}
                   {role !== 'member' && !minor && <label className="FormLabel">Postcode<input className="FormInput" required maxLength={12} value={person.postcode} onChange={field('postcode')} /></label>}
-                  {!role && <label className="FormLabel CheckoutWideField">Paddle Scotland / JustGo membership number (if you have one)<input className="FormInput" maxLength={40} value={person.affiliationNumber} onChange={field('affiliationNumber')} /></label>}
+                  {!role && <label className="FormLabel CheckoutWideField">Paddle Scotland Number (optional)<input className="FormInput" type="text" maxLength={40} value={person.affiliationNumber} onChange={field('affiliationNumber')} /></label>}
                   <label className="FormLabel">Swimming ability
                     <select className="FormInput" required value={person.swimming} onChange={field('swimming')}>
                       <option value="">Choose</option>
@@ -406,6 +414,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                         <input className="FormInput" type="date" required value={member.dob} onChange={memberField(member.id, 'dob')} />
                       </label>
                       {verificationButton(member)}
+                      {returningVerificationMatches(member, email) && sexField(member)}
                       <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(member.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>Not them / enter full details</button>
                     </> : <>
                     <fieldset className="CheckoutFieldset">
@@ -417,6 +426,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                       <label className="FormLabel">First name<input className="FormInput" required maxLength={80} autoComplete="off" value={member.firstName} onChange={memberField(member.id, 'firstName')} /></label>
                       <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} autoComplete="off" value={member.lastName} onChange={memberField(member.id, 'lastName')} /></label>
                       <label className="FormLabel">Date of birth<input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(member, lines, 'member'))} value={member.dob} onChange={memberField(member.id, 'dob')} />{ageProblem(member, lines, 'member') && <span className="StatusText StatusTextError">{ageProblem(member, lines, 'member')}</span>}</label>
+                      {sexField(member)}
                       <label className="FormLabel">Swimming ability
                         <select className="FormInput" required value={member.swimming} onChange={memberField(member.id, 'swimming')}>
                           <option value="">Choose</option>

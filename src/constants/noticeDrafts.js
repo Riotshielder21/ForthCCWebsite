@@ -19,7 +19,7 @@ Contact for anything about your information: ${SECRETARY}.
 ## What we collect
 
 - Member and household details: names, date of birth, email address, phone number, postal address and postcode, membership type and history, and your Paddle Scotland (JustGo) membership number.
-- Sex (planned): an optional question with the choices Male, Female, Other or Prefer not to say. We will use the answers only to produce anonymous club statistics (see [Data Analytics](/notices#data-analytics)).
+- Sex: an optional question when you join or renew, with the choices Male, Female, Other or Prefer not to say. We use the answers only to produce anonymous club statistics (see [Data Analytics](/notices#data-analytics)).
 - Emergency contacts: the name, phone number and relationship of someone to contact in an emergency.
 - Health and swimming: swimming ability, and any medical or other information you choose to tell us so that leaders can keep you safe.
 - Under-18s: a junior's details, and their parent or guardian's name, contact details, address and relationship to them.
@@ -99,7 +99,7 @@ The club year runs from 1 March to the end of February. "After membership ends" 
 
 ## How long we keep each type of information
 
-- Membership and household details (names, contact details, date of birth, membership history): while you are a member and for 2 club years after your membership ends, so that you can renew easily. Then deleted, apart from what is listed below.
+- Membership and household details (names, contact details, date of birth, optional sex answer, membership history): while you are a member and for 2 club years after your membership ends, so that you can renew easily. Then deleted, apart from what is listed below.
 - Medical information and swimming ability: while you are a member, and deleted with your membership details. You can ask us to remove medical information at any time.
 - Emergency contacts: while you are a member, and deleted with your membership details.
 - Parent or guardian details for under-18s: for as long as the junior's membership details are kept.
@@ -149,7 +149,7 @@ Most of these statistics use information we already hold for running the club. T
 - Breadth of attendance: the average number of different kinds of activity members take part in, such as club nights, trips, courses and events, worked out for the whole club or for broad groups, never reported for one person.
 - Disciplines and activities: which paddling disciplines and activities people take part in.
 - Age: the number of people in broad age ranges, such as under 12, 12 to 17, 18 to 25, 26 to 40, 41 to 60 and over 60.
-- Sex (planned): anonymous counts from an optional question with the choices Male, Female, Other or Prefer not to say.
+- Sex: anonymous counts from an optional membership question with the choices Male, Female, Other or Prefer not to say.
 - Area: the number of people from each area, using only the first half of the postcode (for example EH11).
 - Spending: totals and averages per person, and spending by category, such as membership, events and courses, kit hire and merchandise.
 - Volunteering: the number of volunteers, the roles they fill and the hours given.

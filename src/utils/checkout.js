@@ -12,6 +12,13 @@ export const SWIMMING_LEVELS = [
   ['basic', 'Can swim a short distance'],
   ['confident', 'Confident swimmer']
 ];
+export const SEX_OPTIONS = [
+  ['male', 'Male'],
+  ['female', 'Female'],
+  ['other', 'Other'],
+  ['prefer-not-to-say', 'Prefer not to say']
+];
+const isSexOption = (answer) => SEX_OPTIONS.some(([value]) => value === answer);
 export const FAMILY_MAX = 5;
 export const FAMILY_ADULT_MAX = 2;
 export const FAMILY_DEFAULT = 3;
@@ -22,7 +29,7 @@ export const isFamilyMembership = (item) => item.membershipTier === 'family';
 
 export const blankPerson = (id) => ({
   id, lineIds: [], returning: false, junior: false, firstName: '', lastName: '', dob: '', email: '', phone: '', address: '', postcode: '',
-  affiliationNumber: '', swimming: '', medical: '', photoConsent: false, disclaimerAccepted: false,
+  affiliationNumber: '', sex: '', swimming: '', medical: '', photoConsent: false, disclaimerAccepted: false,
   emergencyContact: { name: '', phone: '', relationship: '' },
   guardian: { name: '', phone: '', email: '', relationship: '', address: '', postcode: '' }
 });
@@ -108,7 +115,7 @@ export const returningVerificationMatches = (person, email) => !person.returning
 
 // Boxes ticked from the matched record go with the match, so they never carry over to someone else.
 export const invalidatePersonVerification = (person) => ({
-  ...person, verifiedDob: '', verifiedEmail: '', verifiedName: '', volunteerPreview: null, tripHeld: [],
+  ...person, verifiedDob: '', verifiedEmail: '', verifiedName: '', volunteerPreview: null, tripHeld: [], sex: '',
   ...(person.prefill ? { prefill: null, disclaimerAccepted: false, photoConsent: false } : {})
 });
 
@@ -163,6 +170,7 @@ export const sanitizePerson = (person) => ({
   address: text(person?.address, 300),
   postcode: sanitizePostcode(person?.postcode),
   affiliationNumber: text(person?.affiliationNumber, 40),
+  ...(isSexOption(person?.sex) ? { sex: person.sex } : {}),
   swimming: text(person?.swimming, 20),
   medical: text(person?.medical, 1000),
   photoConsent: person?.photoConsent === true,
@@ -190,7 +198,7 @@ const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 const PERSON_TEXT_FIELDS = {
   firstName: ['first name', 80], lastName: ['last name', 80], dob: ['date of birth', 10],
   email: ['email', 254], phone: ['phone number', 40], address: ['address', 300], postcode: ['postcode', 12],
-  affiliationNumber: ['Paddle Scotland / JustGo membership number', 40], swimming: ['swimming ability', 20], medical: ['medical notes', 1000]
+  affiliationNumber: ['Paddle Scotland number', 40], swimming: ['swimming ability', 20], medical: ['medical notes', 1000]
 };
 const CONTACT_TEXT_FIELDS = {
   name: ['name', 120], phone: ['phone number', 40], relationship: ['relationship', 60],
@@ -206,6 +214,9 @@ export const personInputErrors = (people) => {
     if (!person || typeof person !== 'object' || Array.isArray(person)) {
       errors.push(`${label}: invalid details.`);
       return;
+    }
+    if (person.sex !== undefined && person.sex !== '' && !isSexOption(person.sex)) {
+      errors.push(`${label}: choose a listed option for Sex or leave it blank.`);
     }
     for (const [field, [description, max]] of Object.entries(PERSON_TEXT_FIELDS)) {
       if (person[field] === undefined) continue;
@@ -268,15 +279,15 @@ export const withFamilyContacts = (people, lines) => people.map((person) => {
   };
 });
 
-// Detail problems for one person. Returning members only confirm name, date of birth and the disclaimer;
-// the server then checks those against their stored record. Family members share the primary's contact details.
+// Detail problems for one person. Returning members need not re-enter contact details. Family members share the
+// primary's contact details.
 export const personDetailErrors = (person, label, lines, now = new Date(), role = null) => {
   const errors = [];
   if (!person.firstName || !person.lastName) errors.push(`${label}: first and last name are required.`);
   else if (!person.returning && !isValidPersonName(person.firstName)) errors.push(`${label}: enter a valid first name using letters, spaces, apostrophes or hyphens.`);
   else if (!person.returning && !isValidPersonName(person.lastName)) errors.push(`${label}: enter a valid last name using letters, spaces, apostrophes or hyphens.`);
   if (person.affiliationNumber && normaliseAffiliationNumber(person.affiliationNumber) === null) {
-    errors.push(`${label}: Paddle Scotland / JustGo membership number must be a number from 1 to 999999.`);
+    errors.push(`${label}: Paddle Scotland number must be a number from 1 to 999999.`);
   }
   const age = ageOn(person.dob, now);
   if (age === null) errors.push(`${label}: enter a valid date of birth.`);
