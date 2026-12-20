@@ -11,7 +11,7 @@ const millis = (value) => value?.toMillis?.() ?? (value instanceof Date ? value.
 /** Why a code cannot be applied now, or null when it can. */
 export const discountFailure = (discount, now = Date.now()) => {
   if (!discount || discount.status !== 'active') return 'Invalid or already used code.';
-  if (discount.bundleGift) return 'Use this gift code in the basket gift redemption box.';
+  if (discount.bundleGift) return 'Enter this gift code in the Discount or bundle code field in the basket.';
   if (discount.expiresAt && millis(discount.expiresAt) <= now) return 'Code expired.';
   if (discount.singleUse && millis(discount.reservedUntil) > now) return 'Voucher is already in checkout. Try again later.';
   return null;

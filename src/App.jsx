@@ -15,7 +15,7 @@ import { eventScheduleLabel, normaliseProduct } from './utils/catalogue';
 import { itemLabel, productLimits } from './utils/inventory';
 import { eventShopState } from './utils/eventRoster';
 import { basketItem, bundleLines, bundleProducts, bundleTermLabel, bundleYearChoices, isBundle, MAX_CHECKOUT_ITEMS } from './utils/bundles';
-import { bundleGiftLine, redeemedBundleLines } from './utils/bundleGifts';
+import { bundleGiftCode, bundleGiftLine, redeemedBundleLines } from './utils/bundleGifts';
 import SiteNavigation from './components/SiteNavigation';
 import NotFoundPage from './pages/NotFoundPage';
 import { pageModules } from './pages/pageModules';
@@ -148,44 +148,18 @@ export default function App() {
   const annualBilling = isAnnual || !monthlyAvailable;
   const [activeCategory, setActiveCategory] = useState('ALL');
 
-  const [promoInput, setPromoInput] = useState('');
+  const [codeInput, setCodeInput] = useState('');
   const [activePromo, setActivePromo] = useState(null);
-  const [promoError, setPromoError] = useState(null);
-  const [giftInput, setGiftInput] = useState('');
-  const [giftError, setGiftError] = useState('');
-  const [giftBusy, setGiftBusy] = useState(false);
+  const [codeError, setCodeError] = useState('');
+  const [codeBusy, setCodeBusy] = useState(false);
+  const enteredCode = codeInput.trim();
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     if (!params.has('gift')) return;
-    setGiftInput(params.get('gift'));
+    setCodeInput(params.get('gift'));
     setIsCartOpen(true);
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   }, []);
-  const redeemGift = async () => {
-    setGiftBusy(true);
-    setGiftError('');
-    try {
-      const code = giftInput.trim().toUpperCase();
-      if (cart.some((line) => line.giftCode === code)) throw new Error('This gift is already in your basket.');
-      const response = await apiFetch(apiUrl('/api/bundle-gifts/offer'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code })
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not check your gift.');
-      const product = result.bundle;
-      const parts = bundleProducts(product, products);
-      if (checkoutLines.length + parts.length > MAX_CHECKOUT_ITEMS) throw new Error(`A basket can contain up to ${MAX_CHECKOUT_ITEMS} items.`);
-      const sizes = Object.fromEntries(parts.filter((part) => part.category === 'MERCHANDISE').map((part) =>
-        [part.id, Object.keys(productLimits(part) || {}).find((size) => stockLeft(part, size) > 0) || '']));
-      setCart((previous) => [...previous, { ...product, lineId: newId(), giftCode: code, giftBundle: product,
-        bundleSizes: sizes, clubYearChoice: bundleYearChoices(parts)[0] }]);
-      setGiftInput('');
-    } catch (error) {
-      setGiftError(error.message);
-    } finally {
-      setGiftBusy(false);
-    }
-  };
 
   const [checkoutEmail, setCheckoutEmail] = useState(initialDraft?.email || '');
   const [checkoutError, setCheckoutError] = useState('');
@@ -332,8 +306,8 @@ export default function App() {
     setIsAnnual(result.billingMode !== 'monthly');
     setResumeLink(link.resumes ? { [link.resumes]: value } : null);
     if (result.discountCode) {
-      setPromoInput(result.discountCode);
-      handleApplyPromo(result.discountCode);
+      setCodeInput(result.discountCode);
+      void applyBasketCode(result.discountCode);
     }
     setCheckoutError('');
     setIsCartOpen(true);
@@ -447,29 +421,49 @@ export default function App() {
     }
   };
 
-  const handleApplyPromo = async (value = promoInput) => {
-    const code = String(value).trim().toUpperCase();
+  const redeemGift = async (code) => {
+    if (cart.some((line) => line.giftCode === code)) throw new Error('This gift is already in your basket.');
+    const response = await apiFetch(apiUrl('/api/bundle-gifts/offer'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not check your gift.');
+    const product = result.bundle;
+    const parts = bundleProducts(product, products);
+    if (checkoutLines.length + parts.length > MAX_CHECKOUT_ITEMS) throw new Error(`A basket can contain up to ${MAX_CHECKOUT_ITEMS} items.`);
+    const sizes = Object.fromEntries(parts.filter((part) => part.category === 'MERCHANDISE').map((part) =>
+      [part.id, Object.keys(productLimits(part) || {}).find((size) => stockLeft(part, size) > 0) || '']));
+    setCart((previous) => [...previous, { ...product, lineId: newId(), giftCode: code, giftBundle: product,
+      bundleSizes: sizes, clubYearChoice: bundleYearChoices(parts)[0] }]);
+  };
 
+  const applyBasketCode = async (value) => {
+    const code = value.trim().toUpperCase();
+    const gift = bundleGiftCode(code);
+    setCodeBusy(true);
+    setCodeError('');
     try {
-      const validation = await validateDiscountCode(code);
-      if (validation.valid) {
-        setActivePromo({
-          label: validation.label,
-          type: validation.type,
-          discountValue: validation.discountValue,
-          allowsAnnualStacking: validation.allowsAnnualStacking === true,
-          productIds: validation.productIds || [],
-          categories: validation.categories || [],
-          code
-        });
-        setPromoError(null);
-      } else {
-        setActivePromo(null);
-        setPromoError(validation.message || 'Invalid code');
+      if (gift) {
+        await redeemGift(gift);
+        setCodeInput('');
+        return;
       }
+      const validation = await validateDiscountCode(code);
+      if (!validation.valid) throw new Error(validation.message || 'Invalid discount code.');
+      setActivePromo({
+        label: validation.label,
+        type: validation.type,
+        discountValue: validation.discountValue,
+        allowsAnnualStacking: validation.allowsAnnualStacking === true,
+        productIds: validation.productIds || [],
+        categories: validation.categories || [],
+        code
+      });
     } catch (error) {
-      setActivePromo(null);
-      setPromoError('Error validating code');
+      if (!gift) setActivePromo(null);
+      setCodeError(error.message);
+    } finally {
+      setCodeBusy(false);
     }
   };
 
@@ -527,7 +521,8 @@ export default function App() {
     }
     const parts = calculations.items.filter((pricedItem) => pricedItem.sourceLineId === item.lineId);
     const priced = parts.length ? parts : calculateCart(expandClubYearLines([item]), annualBilling).items;
-    return { displayPrice: priced.reduce((sum, part) => sum + part.displayPrice, 0), label: priced.map((part) => part.label).join(' + ') };
+    return { displayPrice: priced.reduce((sum, part) => sum + part.displayPrice, 0),
+      label: priced.map((part) => part.membershipAutoRenew ? 'Recurring 1st March annually' : part.label).join(' + ') };
   };
 
   const getItemDisplayPrice = (item) => {
@@ -700,12 +695,6 @@ export default function App() {
             </div>
 
             <div className="CartControls">
-              <label className="FormLabel">Redeem a bundle gift
-                <input className="FormInput" value={giftInput} onChange={(event) => setGiftInput(event.target.value)} placeholder="FCC-GIFT-..." />
-              </label>
-              <button type="button" className="PrimaryActionButtonCompact" disabled={giftBusy || !purchasable}
-                onClick={redeemGift}>{giftBusy ? 'Checking gift...' : 'Add gift to basket'}</button>
-              {giftError && <p className="StatusText StatusTextError" role="alert">{giftError}</p>}
               {monthlyAvailable && <div className="BillingToggle">
                 <button
                   onClick={() => setIsAnnual(false)}
@@ -799,67 +788,49 @@ export default function App() {
               </div>
             </div>
 
-            {cart.length > 0 && (
-              <div className="CartSummary">
-                  <div className="CartSummaryInner">
-                <div className="PromoSection">
-                  <div className="SpaceY2">
-                    <div className="PromoInputRow">
-                      <input
-                        type="text"
-                        value={promoInput}
-                        onChange={(e) => setPromoInput(e.target.value)}
-                        placeholder="DISCOUNT CODE"
-                        className={`FormCodeInput ${promoError ? 'FormCodeInputError' : activePromo ? 'FormCodeInputSuccess' : 'FormCodeInputIdle'}`}
-                      />
-                      <button
-                        onClick={() => handleApplyPromo()}
-                        className="PrimaryActionButtonCompact"
-                      >
-                        Apply
-                      </button>
-                    </div>
-                    {promoError && (
-                      <p className="StatusText StatusTextError" role="alert">
-                        <AlertCircle className="IconSm" /> {promoError}
-                      </p>
-                    )}
-                    {activePromo && (
-                      <p className="StatusText StatusTextSuccess">
-                        <CheckCircle2 className="IconSm" /> Promo Applied: {activePromo.label}
-                      </p>
-                    )}
-                  </div>
+            <div className="CartSummary">
+              <form className="PromoSection" onSubmit={(event) => { event.preventDefault(); void applyBasketCode(codeInput); }}>
+                <div className="PromoInputRow">
+                  <input
+                    type="text"
+                    value={codeInput}
+                    onChange={(event) => { setCodeInput(event.target.value); setCodeError(''); }}
+                    aria-label="Discount or bundle code"
+                    placeholder="Discount or bundle code"
+                    aria-invalid={Boolean(codeError)}
+                    disabled={codeBusy}
+                    className={`FormCodeInput ${codeError ? 'FormCodeInputError' : enteredCode.toUpperCase() === activePromo?.code ? 'FormCodeInputSuccess' : 'FormCodeInputIdle'}`}
+                  />
+                  <button type="submit" className="PrimaryActionButtonCompact" disabled={codeBusy || !purchasable || !enteredCode}>
+                    {codeBusy ? 'Applying...' : 'Apply'}
+                  </button>
                 </div>
-                  {/* Cost Breakdown Section */}
-                  {annualBilling ? (
-                    // Annual mode: the cost now, then any yearly subscription payments from 1 March
-                    <div className="CartBreakdown">
-                      <div className="CartBreakdownLabel">Your Cost</div>
-                      <div className="CartSummaryLine">
-                        Total: £{calculations.year1Total.toFixed(2)}
-                      </div>
-                      {calculations.recurringSchedule.map((payment) => (
-                        <div key={`${payment.interval}-${payment.firstCharge.getTime()}`} className="CartSummaryLine">
-                          Then {recurringText(payment)} until you cancel
-                        </div>
-                      ))}
+                {codeError && (
+                  <p className="StatusText StatusTextError" role="alert">
+                    <AlertCircle className="IconSm" /> {codeError}
+                  </p>
+                )}
+                {activePromo && (
+                  <p className="StatusText StatusTextSuccess" role="status">
+                    <CheckCircle2 className="IconSm" /> Promo Applied: {activePromo.label}
+                  </p>
+                )}
+              </form>
+
+              {cart.length > 0 && <>
+                <div className="CartSummaryInner">
+                  <div className="CartBreakdown">
+                    <div className="CartBreakdownLabel">{annualBilling ? 'Your Cost' : 'Cost Breakdown'}</div>
+                    <div className="CartSummaryLine">
+                      {annualBilling ? 'Total' : 'Due now'}: £{calculations.year1Total.toFixed(2)}
                     </div>
-                  ) : (
-                    // Monthly mode: what is taken now, then each subscription's payments (monthly on the 1st, yearly on 1 March) until cancelled.
-                    <div className="CartBreakdown">
-                      <div className="CartBreakdownLabel">Cost Breakdown</div>
-                      <div className="CartSummaryLine">
-                        Due now: £{calculations.year1Total.toFixed(2)}
+                    {calculations.recurringSchedule.map((payment) => (
+                      <div key={`${payment.interval}-${payment.firstCharge.getTime()}`} className="CartSummaryLine">
+                        Then {recurringText(payment)} until you cancel
                       </div>
-                      {calculations.recurringSchedule.map((payment) => (
-                        <div key={`${payment.interval}-${payment.firstCharge.getTime()}`} className="CartSummaryLine">
-                          Then {recurringText(payment)} until you cancel
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  
+                    ))}
+                  </div>
+
                   {annualBilling && calculations.annualSaving > 0 && (
                     <div className="CartSummaryLine">
                       Annual Saving: -£{calculations.annualSaving.toFixed(2)}
@@ -888,13 +859,13 @@ export default function App() {
                 <button
                   onClick={handleStartCheckout}
                   className="CheckoutButton"
-                  disabled={!purchasable || Boolean(bundleError)}
+                  disabled={!purchasable || codeBusy || Boolean(bundleError)}
                 >
                   <CreditCard className="IconMd" />
                   Checkout
                 </button>
-              </div>
-            )}
+              </>}
+            </div>
           </div>
         </div>
       )}

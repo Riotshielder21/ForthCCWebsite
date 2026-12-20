@@ -61,7 +61,7 @@ function SexChoices({ household, onSaved }) {
     } catch (saveError) { setError(saveError.message); } finally { setBusy(false); }
   };
   return <fieldset className="CheckoutFieldset SpaceT4">
-    <legend>Sex (optional)</legend>
+    <legend>Sex</legend>
     {household.people.map((person) => <label key={person.memberId} className="FormLabel">
       Sex for {person.firstName} {person.lastName}{person.junior ? ' (under 18)' : ''}
       <select className="FormInput" value={person.sex} disabled={busy} onChange={change(person)}>

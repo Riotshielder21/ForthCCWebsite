@@ -48,7 +48,7 @@ Photos and videos taken at club activities (club nights, coached sessions, cours
 - In newsletters and emails to members.
 - On posters, leaflets and displays that promote the club and paddlesport.
 - In reports and applications to funders, Paddle Scotland and other partners that support the club.
-- For coaching feedback, such as video of a paddling technique. If requested by the participant, coaching video is shared only with the paddler (or their parent or guardian) and their coaches.
+- For coaching feedback, such as video of a paddling technique. If requested by the participant, coaching video is recorded and/or shared only with the paddler (or their parent or guardian) and their coaches.
 
 ## How we look after them
 

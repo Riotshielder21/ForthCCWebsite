@@ -421,8 +421,12 @@ test('a bundle gift can be bought and redeemed in the mobile basket without recu
   const mug = { ...tee, id: 'gift-mug', name: 'Gift mug', basePrice: 10, variants: [{ size: 'Standard', stock: 2 }] };
   const bundle = { id: 'gift-pack', name: 'Gift pack', category: 'BUNDLES', type: 'bundle', basePrice: 5,
     description: 'Two gifts together', bundleTerm: 'annual', bundleItems: [tee.id, mug.id], bundleGiftEnabled: true };
+  const giftCode = `FCC-GIFT-${'A'.repeat(32)}`;
   await page.route('**/api/availability', (route) => route.fulfill({ json: { products: [tee, mug, bundle], availability: {} } }));
-  await page.route('**/api/bundle-gifts/offer', (route) => route.fulfill({ json: { bundle: { ...bundle, bundleRecurring: false } } }));
+  await page.route('**/api/bundle-gifts/offer', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ code: giftCode });
+    return route.fulfill({ json: { bundle: { ...bundle, bundleRecurring: false } } });
+  });
   await page.goto('/membership');
   await page.getByRole('button', { name: 'BUNDLES', exact: true }).click();
   await page.getByRole('button', { name: 'Buy Gift pack as a gift', exact: true }).click();
@@ -437,13 +441,53 @@ test('a bundle gift can be bought and redeemed in the mobile basket without recu
   await page.getByRole('button', { name: 'Clear basket', exact: true }).click({ trial: true });
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Clear basket', exact: true }).click();
-  await page.getByLabel('Redeem a bundle gift').fill(`FCC-GIFT-${'A'.repeat(32)}`);
-  await page.getByRole('button', { name: 'Add gift to basket', exact: true }).click();
+  await page.goto('/about');
+  await page.goto(`/membership#gift=${giftCode}`);
+
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  const code = basket.getByRole('textbox', { name: 'Discount or bundle code' });
+  await expect(basket.getByText('Basket is empty')).toBeVisible();
+  await expect(code).toHaveValue(giftCode);
+  await code.fill(` ${giftCode.toLowerCase()} `);
+  await basket.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
   await expect(page.getByText(/gift redemption, no renewal/)).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
   await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
+});
+
+test('the mobile basket uses one code field and keeps annual renewal wording short', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.install({ time: new Date('2026-12-20T12:00:00Z') });
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.route('**/api/discount-codes/validate', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ code: 'WINTER20' });
+    return route.fulfill({ json: { valid: true, label: 'Winter offer', type: 'multiplier', discountValue: 0.2, productIds: [membership.id] } });
+  });
+  await page.route('**/api/bundle-gifts/offer', (route) => route.fulfill({ status: 409, json: { error: 'This gift code has expired.' } }));
+  await page.goto('/membership');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  const code = basket.getByRole('textbox', { name: 'Discount or bundle code' });
+  const apply = basket.getByRole('button', { name: 'Apply', exact: true });
+  await expect(basket.getByRole('textbox')).toHaveCount(1);
+  await expect(code).toBeInViewport({ ratio: 1 });
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  await expect(basket.getByText('Recurring 1st March annually', { exact: true })).toBeVisible();
+  await expect(basket.getByText('Then £30.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
+
+  await code.fill(' winter20 ');
+  await code.press('Enter');
+  const total = basket.getByText('Total: £24.00', { exact: true });
+  await expect(total).toBeVisible();
+
+  await code.fill(`FCC-GIFT-${'B'.repeat(32)}`);
+  await apply.click();
+  await expect(basket.getByRole('alert')).toHaveText('This gift code has expired.');
+  await expect(total).toBeVisible();
 });
 
 test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
@@ -472,7 +516,7 @@ test('basket billing details appear below the club-year selector at narrow and w
   }
 });
 
-test('new members get optional Sex and Paddle Scotland Number fields', async ({ page }) => {
+test('new members get Sex and Paddle Scotland Number fields without required markers', async ({ page }) => {
   await page.goto('/membership');
   const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
   await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
@@ -481,11 +525,12 @@ test('new members get optional Sex and Paddle Scotland Number fields', async ({ 
   await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('member@example.test');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
 
-  const number = page.getByRole('textbox', { name: 'Paddle Scotland Number (optional)', exact: true });
+  const number = page.getByRole('textbox', { name: 'Paddle Scotland Number', exact: true });
   await expect(number).toHaveAttribute('type', 'text');
   await expect(number).not.toHaveAttribute('required', '');
-  await expect(number.locator('..')).toHaveText('Paddle Scotland Number (optional)');
-  const sex = page.getByRole('combobox', { name: 'Sex (optional)', exact: true });
+  await expect(number.locator('..')).toHaveText('Paddle Scotland Number');
+  await expect(page.getByRole('textbox', { name: 'First name', exact: true }).locator('..')).toHaveText('First name *');
+  const sex = page.getByRole('combobox', { name: 'Sex', exact: true });
   await expect(sex).not.toHaveAttribute('required', '');
   await expect(sex.getByRole('option')).toHaveText(['Choose', 'Male', 'Female', 'Other', 'Prefer not to say']);
   await expect(sex).toHaveValue('');
@@ -512,8 +557,8 @@ test('verified returning members are not asked to re-enter Sex or their Paddle S
   await page.getByRole('button', { name: 'Check', exact: true }).click();
   await page.getByRole('button', { name: 'Alex Member', exact: true }).click();
 
-  await expect(page.getByRole('combobox', { name: 'Sex (optional)', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Paddle Scotland Number (optional)', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Sex', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: /Paddle Scotland.*Number/i })).toHaveCount(0);
 });
 
 test('members can change or clear their Sex answer in My details, including JustGo records', async ({ page }) => {
