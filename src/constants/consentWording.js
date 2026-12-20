@@ -1,7 +1,8 @@
 /**
  * Wording ticked for each person at checkout and check-in. `label` sits beside the tick box and `body` is the full text
- * the person can open from it; both are versioned together (see DISCLAIMER_TEXT and PHOTO_CONSENT_TEXT in checkout.js),
- * so any change here is recorded as a new policy version on release and asks people to tick again.
+ * the person can open from it. These defaults can be overridden in the Notices editor. Once live, changes to the
+ * effective label and body are versioned together (see DISCLAIMER_TEXT and PHOTO_CONSENT_TEXT in checkout.js),
+ * and people are asked to tick again.
  * The body uses the Notices markup: blank lines between paragraphs, `## ` headings, `- ` and `1. ` lists, `[text](link)`.
  */
 
@@ -47,7 +48,7 @@ Photos and videos taken at club activities (club nights, coached sessions, cours
 - In newsletters and emails to members.
 - On posters, leaflets and displays that promote the club and paddlesport.
 - In reports and applications to funders, Paddle Scotland and other partners that support the club.
-- For coaching feedback, such as video of a paddling technique. Coaching video is shared only with the paddler (or their parent or guardian) and their coaches.
+- For coaching feedback, such as video of a paddling technique. If requested by the participant, coaching video is recorded and/or shared only with the paddler (or their parent or guardian) and their coaches.
 
 ## How we look after them
 

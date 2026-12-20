@@ -27,7 +27,7 @@ export const loadEntitlements = async (db, membershipIds, reader = null, { membe
   const [terms, loaded] = await Promise.all([loadTerms(db, ids, reader),
     references.length ? (reader ? reader.getAll(...references) : db.getAll(...references)) : []]);
   const fields = new Map([...(members || []), ...loaded.filter((document) => document.exists).map((document) => [document.id, document.data()])]);
-  return new Map([...terms].map(([id, documents]) => [id, [...termEntitlements(documents.map((document) => document.data())),
+  return new Map([...terms].map(([id, documents]) => [id, [...termEntitlements(documents.map((document) => document.data()), now),
     ...continuingEntitlements(fields.get(id)?.subscriptionItems, now)]]));
 };
 
@@ -76,7 +76,7 @@ export const writePurchaseTerms = (transaction, db, { membershipId, orderRef, pa
   for (const [clubYear, { line, included }] of memberships) {
     transaction.set(terms.doc(termId(membershipId, clubYear)), {
       ...base(clubYear), tier: included ? tier : line.membershipTier || tier, source: included ? 'included' : 'website',
-      start: Timestamp.fromDate(termStart(clubYear, paidAt)), end: Timestamp.fromDate(clubYearDates(clubYear).end), orderRef,
+      start: Timestamp.fromDate(termStart(clubYear, paidAt)), end: line.accessEndsAt || Timestamp.fromDate(clubYearDates(clubYear).end), orderRef,
       includedWith: included ? { productId: line.id, name: line.name || '' } : FieldValue.delete(),
       revokedAt: FieldValue.delete(), revokeReason: FieldValue.delete(), revokedBy: FieldValue.delete()
     }, { merge: true });

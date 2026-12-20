@@ -51,3 +51,12 @@ test('website analytics notice explains the opt-in separately from club statisti
   assert.match(dataAnalytics.body, /separate from the anonymous club statistics/);
   assert.doesNotMatch(notice.body, /does not identify you|kept for no more than 14 months/);
 });
+
+test('the Sex question is for new members, and its answer can be changed in My details', () => {
+  const privacy = NOTICE_DRAFTS.find(({ id }) => id === 'privacy-notice').body;
+  const retention = NOTICE_DRAFTS.find(({ id }) => id === 'data-retention').body;
+  assert.match(privacy, /optional question when you join/);
+  assert.match(privacy, /change your answer in \[My details\]\(\/my-details\)/);
+  assert.doesNotMatch(privacy, /when you join or renew|when you join,.*or renew/);
+  assert.match(retention, /You can remove your sex answer/);
+});

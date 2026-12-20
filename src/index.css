@@ -600,13 +600,15 @@
   }
 
   .FormCodeInput {
-    @apply flex-grow border rounded-xl px-4 py-3 focus:outline-none transition-colors;
+    @apply flex-grow min-w-0 border rounded-xl px-3 py-3 focus:outline-none transition-colors;
     background: var(--fcc-color-surface-subtle);
     font-size: 10px;
     font-weight: 900;
     letter-spacing: 0.18em;
     text-transform: uppercase;
   }
+
+  .FormCodeInput::placeholder { letter-spacing: normal; }
 
   .FormCodeInputIdle {
     @apply border-slate-200 focus:border-slate-900;
@@ -694,12 +696,75 @@
   }
 
   .PageActions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .HomeBookingActions {
+  .ContactAddressLayout { display: grid; gap: 1.5rem; align-items: start; }
+  .ContactMap {
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border: 1px solid var(--fcc-color-border);
+    border-radius: 0.75rem;
+    background: var(--fcc-color-surface-subtle);
+  }
+  .ContactMap iframe { display: block; width: 100%; height: 100%; border: 0; }
+  @media (min-width: 768px) {
+    .ContactAddressLayout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+    .ContactMap { aspect-ratio: 16 / 10; }
+  }
+  .ContactMapPlaceholder {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: var(--fcc-color-surface-subtle);
+  }
+  .ContactMapPreview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: grayscale(35%);
+    opacity: 0.88;
+  }
+  .ContactMapConsent {
+    position: absolute;
+    left: 1rem;
+    bottom: 1rem;
+    z-index: 1;
+    display: grid;
+    justify-items: start;
+    gap: 0.75rem;
+    width: min(22rem, calc(100% - 2rem));
+    padding: 1rem;
+    border: 1px solid var(--fcc-color-border);
+    border-radius: 0.75rem;
+    background: rgb(255 255 255 / 96%);
+    box-shadow: 0 4px 16px rgb(15 23 42 / 16%);
+    color: var(--fcc-color-copy);
+    font-size: 0.875rem;
+  }
+  .SocialLinks { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .SocialLinks a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.125rem;
+    border: 1px solid #94a3b8;
+    border-radius: 9999px;
+    background: var(--fcc-color-surface);
+    color: var(--fcc-color-ink);
+    font-size: 0.875rem;
+    font-weight: 800;
+  }
+  .SocialLinks a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
+  .SocialLinks a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+  .HomeChoiceActions {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
     gap: 0.5rem;
   }
-  .HomeBookingActions a {
+  .HomeChoiceActions a {
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -716,10 +781,12 @@
     line-height: 1.2;
     overflow-wrap: anywhere;
   }
-  .HomeBookingActions .HomeClubBooking { background: var(--fcc-color-accent-soft); }
-  .HomeBookingActions .tile_eyebrow { letter-spacing: 0.04em; text-transform: none; }
-  .HomeBookingActions a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
-  .HomeBookingActions a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+  /* The mobile homepage shortcut bubbles already cover these destinations. */
+  .HomeQuickNav + .SiteMain .HomeBookingActions { display: none; }
+  .HomeChoiceActions .HomeChoiceAccent { background: var(--fcc-color-accent-soft); }
+  .HomeChoiceActions .tile_eyebrow { letter-spacing: 0.04em; text-transform: none; }
+  .HomeChoiceActions a:hover { border-color: var(--fcc-color-ink); text-decoration: underline; }
+  .HomeChoiceActions a:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
   .PageActions .HomeDonateAction {
     @apply border px-7;
     justify-content: center;
@@ -2110,7 +2177,8 @@
 
 .CheckoutCheck:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
 
-.CartSummary .PromoSection { margin-top: 0; margin-bottom: 1rem; }
+.CartSummary .PromoSection { margin-top: 0; }
+.CartSummary .PromoSection:not(:last-child) { margin-bottom: 1rem; }
 .CartSummary .StatusText {
   text-transform: none;
   letter-spacing: normal;
@@ -2134,7 +2202,7 @@
   .CartControls .BillingToggle { margin-bottom: 0.25rem; }
   .CartControls .BillingToggleButton { padding-top: 0.5rem; padding-bottom: 0.5rem; }
   .CartSummary { padding-top: 0.5rem; padding-bottom: 0.5rem; }
-  .CartSummary .PromoSection { margin-bottom: 0.25rem; }
+  .CartSummary .PromoSection:not(:last-child) { margin-bottom: 0.25rem; }
   .CartSummary .CartSummaryTotal { font-size: 1.75rem; }
   .CartSummary .CartBreakdownLabel { margin-bottom: 0; }
   .CartSummary .CartBreakdown { margin-bottom: 0.25rem; padding-bottom: 0.25rem; }

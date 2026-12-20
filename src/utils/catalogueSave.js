@@ -3,7 +3,7 @@ import { isLockedProduct } from './tripDiscount.js';
 
 const COPY_FIELDS = ['name', 'category', 'basePrice', 'description', 'type', 'pricingMode', 'allowMonthly',
   'hasAnnualDiscount', 'allowsAnnualStacking', 'membershipRule', 'voucherScope', 'imageUrl', 'imageSources', 'imagePlaceholder', 'capacity', 'variants',
-  'eventSchedule', 'leaderName', 'leaderEmail', 'closeDate'];
+  'eventSchedule', 'leaderName', 'leaderEmail', 'closeDate', 'bundleItems', 'bundleTerm', 'bundleRecurring', 'bundleGiftEnabled'];
 
 export const copyCatalogueItem = (product, id, sortOrder, tripDiscounts) => {
   if (!product || product.category === 'MEMBERSHIP' || isLockedProduct(product.id, tripDiscounts)) {

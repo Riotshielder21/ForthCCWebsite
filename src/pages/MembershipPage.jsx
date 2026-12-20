@@ -6,6 +6,7 @@ import { eventScheduleLabel } from '../utils/catalogue';
 import { isTripEvent, tripDiscountSummary } from '../utils/tripDiscount';
 import { eventShopState, formatDate, sessionsLeft } from '../utils/eventRoster';
 import { productLimits } from '../utils/inventory';
+import { bundleProducts, bundleTermLabel, isBundle } from '../utils/bundles';
 import { scopeLabel, voucherScope } from '../utils/vouchers';
 import fccBurgee from '../assets/fcc-burgee.png';
 import { safeTileUrl } from '../utils/contentLinks';
@@ -64,9 +65,14 @@ export default function MembershipPage({ activeCategory, setActiveCategory, cart
   };
 
   // Sold-out events and merchandise leave the shop until an admin frees a place; events also leave once they are over.
+  const bundleContents = new Map(nonMembershipProducts.filter(isBundle).flatMap((bundle) => {
+    try { return [[bundle.id, bundleProducts(bundle, products)]]; }
+    catch { return []; }
+  }));
   const displayProducts = nonMembershipProducts.filter(
     (p) => (activeCategory === 'ALL' || p.category === activeCategory) && !availability[p.id]?.soldOut
       && !(p.category === 'EVENTS' && eventShopState(p) === 'hidden')
+      && (!isBundle(p) || bundleContents.has(p.id))
   );
   // A card without a picture gets a placeholder only when another card in its grid row has one, so that row lines up.
   const showMembershipTile = Boolean(selectedMembership) && (activeCategory === 'ALL' || activeCategory === 'MEMBERSHIP');
@@ -178,6 +184,42 @@ export default function MembershipPage({ activeCategory, setActiveCategory, cart
 
           {/* All other products */}
           {displayProducts.map((product, productIndex) => {
+            const bundle = bundleContents.get(product.id);
+            if (bundle) {
+              const sized = bundle.filter((item) => item.category === 'MERCHANDISE').map((item) => {
+                const sizes = Object.keys(productLimits(item) || {}).filter((size) => stockLeft(item, size) > 0);
+                const key = JSON.stringify([product.id, item.id]);
+                return { item, sizes, key, size: sizes.includes(sizeChoice[key]) ? sizeChoice[key] : sizes[0] || '' };
+              });
+              const soldOut = sized.some(({ size }) => !size) || bundle.some((item) => item.category === 'EVENTS'
+                && (eventShopState(item) !== 'open' || stockLeft(item) <= 0));
+              return <div key={product.id} className="shop_product_tile">
+                {productImage(product, productIndex + (showMembershipTile ? 1 : 0))}
+                <div className="shop_product_header">
+                  <span className="tile_eyebrow">{bundleTermLabel(product.bundleTerm)}</span>
+                  <h3 className="product_heading_bold">{product.name}</h3>
+                </div>
+                <p className="shop_product_description">{product.description}</p>
+                <p className="text_container SpaceB4">Includes: {bundle.map((item) => item.name).join(', ')}</p>
+                {product.bundleRecurring === false && <p className="text_container_note">One-off payment; no automatic renewal.</p>}
+                {product.bundleGiftEnabled === true && <button type="button" className="PrimaryActionButtonCompact" disabled={Boolean(shopNotice)}
+                  onClick={() => addToCart(product, '', undefined, {}, true)}>Buy {product.name} as a gift</button>}
+                {sized.map(({ item, sizes, key, size }) => <label key={key} className="FormLabel SpaceB4">{item.name} size
+                  <select className="FormInput" value={size} disabled={!sizes.length}
+                    onChange={(event) => setSizeChoice((current) => ({ ...current, [key]: event.target.value }))}>
+                    {sizes.length ? sizes.map((option) => <option key={option} value={option}>{option}</option>) : <option value="">Sold out</option>}
+                  </select>
+                </label>)}
+                <div className="shop_product_footer">
+                  <div className="shop_product_meta">Up to £{product.basePrice.toFixed(2)} off your first payment</div>
+                  {soldOut ? <span className="shop_product_meta">Unavailable</span> : <button type="button" className="IconActionButton"
+                    aria-label={`Add ${product.name} to basket`} title="Add bundle to basket"
+                    onClick={() => addToCart(product, '', undefined, Object.fromEntries(sized.map(({ item, size }) => [item.id, size])))}>
+                    <ShoppingCart className="IconXl" />
+                  </button>}
+                </div>
+              </div>;
+            }
             const externalLink = safeTileUrl(product.externalLink);
             const merchandise = product.category === 'MERCHANDISE';
             const remaining = availability[product.id]?.remaining;

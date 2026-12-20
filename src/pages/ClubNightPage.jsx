@@ -19,7 +19,8 @@ const membershipLabel = (checkin) => checkin.memberStatus || 'No';
 const boatHireLabel = (checkin) => checkin.hasBoatHire ? 'Yes' : 'No';
 
 function Field({ label, children }) {
-  return <label className="FormLabel">{label}{children}</label>;
+  const required = Boolean(children?.props?.required);
+  return <label className="FormLabel">{label}{required && <span aria-hidden="true"> *</span>}{children}</label>;
 }
 
 /** Admins signed in with Google use their ID token, so they skip the volunteer email code. */
@@ -358,7 +359,7 @@ export default function ClubNightPage() {
               {SWIMMING_LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </Field>
-          <Field label="Medical or other information we should know (optional)"><textarea className="FormInput" maxLength="1000" value={details.medical} onChange={setDetail('medical')} /></Field>
+          <Field label="Medical or other information we should know"><textarea className="FormInput" maxLength="1000" value={details.medical} onChange={setDetail('medical')} /></Field>
           <PolicyTick wording={DISCLAIMER} required checked={details.disclaimerAccepted} onChange={setDetail('disclaimerAccepted')} />
           <PolicyTick wording={PHOTO_CONSENT} checked={details.photoConsent} onChange={setDetail('photoConsent')} />
         </fieldset>}

@@ -25,14 +25,16 @@ Never commit secrets. Locally, copy [.env.example](.env.example) to the ignored 
 | --- | --- | --- |
 | `github-content-token` | `GITHUB_CONTENT_TOKEN` | Fine-grained token with read/write contents on this repository, for admin page edits |
 | `firebase-service-account-json` | `FIREBASE_SERVICE_ACCOUNT_JSON` | Needs domain-wide delegation for Gmail send, Drive and Sheets (see [.env.example](.env.example)) |
-| `stripe-test-secret-key` | `STRIPE_SECRET_KEY` | Only test keys are accepted for now |
-| `stripe-test-webhook-secret` | `STRIPE_WEBHOOK_SECRET` | Signing secret of the Dashboard webhook endpoint (below) |
-| `stripe-subscription-admin-key` | `STRIPE_SUBSCRIPTION_ADMIN_KEY` | Restricted key, same mode: subscription, item, schedule and customer read/write (including deletion), plus invoice, payment-intent and charge read. Refunds also need refund write and refund read. |
+| `stripe-test-secret-key` / `stripe-live-secret-key` | `STRIPE_SECRET_KEY` | Website API key (`rk_` restricted preferred) |
+| `stripe-test-webhook-secret` / `stripe-live-webhook-secret` | `STRIPE_WEBHOOK_SECRET` | Signing secret of that mode's Dashboard webhook endpoint (below) |
+| `stripe-subscription-admin-key` / `stripe-live-subscription-admin-key` | `STRIPE_SUBSCRIPTION_ADMIN_KEY` | Restricted key, same mode: subscription, item, schedule and customer read/write (including deletion), plus invoice, payment-intent and charge read. Refunds also need refund write and refund read. |
 | `audit-lookup-secret` | `AUDIT_LOOKUP_SECRET` | `openssl rand -hex 32`. Never rotate it: GDPR erasure uses it to find already-deleted records. |
 | `renewal-job-token` | `RENEWAL_JOB_TOKEN` | Created by `scheduled-jobs.sh setup` |
 | `justgo-api-secret` | `JUSTGO_API_SECRET` (API and JustGo jobs) | Created as a placeholder by `scheduled-jobs.sh setup`; API service account also needs Secret Manager access |
 
-`STRIPE_REPORT_SECRET_KEY` (optional, server only) gives reports their own key; without it they use `STRIPE_SECRET_KEY`.
+The deploy maps the `stripe-live-*` secrets when `WEBSITE_ISLIVE` is true and the test ones otherwise. The API accepts only keys of that mode (`sk_`/`rk_test_` or `sk_`/`rk_live_`); a key of the other mode is treated as not set, and the start-up log lists it under "Not ready for live". Webhook events from the other mode are acknowledged and ignored. Local emulators always use test mode.
+
+`STRIPE_REPORT_SECRET_KEY` (optional, server only) gives reports their own key; without it they use `STRIPE_SECRET_KEY`. It is not mapped in the workflow.
 
 **GitHub Actions secrets:** `FIREBASE_SERVICE_ACCOUNT` (the deploy account), the `VITE_FIREBASE_*` web config, `VITE_APPCHECK_SITE_KEY`, and optionally `WEBSITE_ISLIVE`.
 
@@ -45,7 +47,7 @@ enter its number. Each successful run posts a new comment. Old failed runs use t
 trigger instead of rerunning them. New issues are summarized automatically. Copilot usage is charged against the token
 owner's allowance; repository code is not checked out or needed for summarization.
 
-**GitHub Actions variables** (Settings → Secrets and variables → Actions → Variables, applied on the next deploy): `APP_CHECK_MODE`, `VITE_FIREBASE_AUTH_DOMAIN` and the `JUSTGO_*` settings ([JustGo](#justgo)). Monitoring/budget recipients are `API_ALERT_EMAILS` in the workflow file; `STAFF_ALERT_EMAIL` sets Needs attention emails. Both currently use `jack.watt@forthcanoeclub.co.uk`.
+**GitHub Actions variables** (Settings → Secrets and variables → Actions → Variables, applied on the next deploy): `PUBLIC_SITE_URL` (canonical address used in emails and Stripe returns; default `https://new.forthcanoeclub.co.uk`), `APP_CHECK_MODE`, `VITE_FIREBASE_AUTH_DOMAIN` and the `JUSTGO_*` settings ([JustGo](#justgo)). Monitoring/budget recipients are `API_ALERT_EMAILS` in the workflow file; `STAFF_ALERT_EMAIL` sets Needs attention emails. Both currently use `jack.watt@forthcanoeclub.co.uk`.
 
 ## Email-code expiry cleanup
 
@@ -108,13 +110,19 @@ Subscriptions carry on until cancelled: the website never sets an end date when 
 
 Subscription receipts are sent once per Stripe invoice even though Stripe can deliver an event more than once: website subscriptions record it in `subscriptions/{id}.receiptedInvoices`, and subscriptions set up outside the site (such as the old Bookwhen ones) in `invoiceReceipts/{invoiceId}`. Do not delete these records, or receipts may be sent again.
 
-### Website replacement subscriptions (sandbox)
+### Website replacement subscriptions (sandbox and controlled live pilot)
 
-**Status:** preview email, and monthly and yearly sandbox checkout with the replacement credit and invitation-only
-volunteer rates. The full sandbox rehearsal is still to be run.
-There is no live cutover command: the website rejects live Stripe checkout keys, and the cancellation
-Source key must also be a test key. The local preview below can read live product labels with a restricted
-key, but cannot change a live subscription. Do not email the live Bookwhen cohort or cancel their subscriptions yet.
+**Status:** replacement processing is disabled unless `STRIPE_REPLACEMENT_ENABLED=true`. Test invitations
+remain sandbox-only. The live CLI accepts one explicit Source subscription ID at a time and requires an
+additional confirmation flag; it cannot send to the full live cohort. It uses live Stripe accounts only
+when `WEBSITE_ISLIVE=true`, checks that the Source and Destination accounts match the invitation, and
+stops the old subscription only after the paid replacement is verified. The full sandbox rehearsal has
+not been run; the first live members are a supervised pilot, not a bulk migration. A live payment is not
+automatically refunded if a problem is found; staff must review and refund it in Stripe as appropriate.
+
+An annual replacement with more than 300 days left uses Stripe Setup Checkout: it saves the card without
+taking a payment now, then schedules the first annual payment for 1 March after the old paid-through club
+year. No £0.01 charge is made.
 
 #### 1. Send yourself a preview
 
@@ -241,11 +249,52 @@ If an earlier replacement checkout fails, the invitation can be reused only afte
 same checkout session expired without payment. A missing or uncertain session requires staff review; do not
 delete the invitation or ask the subscriber to pay again until its outcome is known.
 
-#### Before a live cutover
+#### Controlled live pilot (one member at a time)
 
-Enable and rehearse live-ready checkout separately, verify Source cancellation permissions, and approve
-the cohort and product mapping. Do not bulk-cancel the old subscriptions in advance; non-responders
-keep their old subscriptions.
+Before sending any live invitation:
+
+1. Publish the approved privacy and data-retention notices. Version 1 covers the data collected and its
+   storage terms. The invitation and any checkout must use the exact billing email already on the Source
+   subscription.
+2. Verify the approved old-price-to-website-product mapping and both Stripe account IDs. The live Source
+   key must be restricted to the required account/subscription/invoice reads and subscription cancellation.
+   The production Destination API must use its normal live Stripe key and webhook.
+3. Keep `STRIPE_REPLACEMENT_ENABLED=false` until the API build is deployed. To enable the feature, set the
+   GitHub Actions variable `STRIPE_REPLACEMENT_ENABLED=true` and create the Secret Manager secret
+   `stripe-replacement-source-key` with the live Source key. Deploy and confirm Cloud Run reports no
+   `STRIPE_REPLACEMENT_SOURCE_KEY` readiness warning and that the live Destination account is correct.
+4. With production Firestore Application Default Credentials, set `WEBSITE_ISLIVE=true`,
+   `STRIPE_REPLACEMENT_ENABLED=true`, `STRIPE_REPLACEMENT_LIVE_PROJECT`, `STRIPE_REPLACEMENT_LIVE_URL`
+   (exactly the `PUBLIC_SITE_URL` origin), `STRIPE_SOURCE_ACCOUNT_ID`, `STRIPE_DEST_ACCOUNT_ID`,
+   `STRIPE_REPLACEMENT_SOURCE_KEY`, and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
+   base64url). Keep the token secret private.
+5. Preview exactly one member without sending email. This makes read-only Stripe requests and prints the
+   proposed plain-text and HTML email with a non-working placeholder link; it does not print the member's
+   email address or store an invitation:
+
+   ```bash
+   node --env-file=.env scripts/invite-subscription-replacements.mjs --preview-live sub_SOURCE_ID scripts/subscription-replacement-map.json
+   ```
+
+   Review the preview and the reported credit with the member's expected annual/monthly case. Then send
+   only after the member has explicitly agreed and the copy is approved:
+
+   ```bash
+   node --env-file=.env scripts/invite-subscription-replacements.mjs --send-live sub_SOURCE_ID scripts/subscription-replacement-map.json --confirm-live-send
+   ```
+
+   This sends to the billing email on that single Stripe subscription. It does not print the address or
+   enumerate other Source subscriptions. Repeat the preview/send sequence for the next person only after
+   reconciling the first result.
+6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
+   and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe
+   outcome is uncertain, use **Needs attention** and inspect both dashboards; never ask for another payment
+   or clear the invitation until the result is known. Refund incorrect payments manually through Stripe.
+
+#### Before any broader live migration
+
+Review the two-member pilot results, email wording, source mapping, and outstanding reconciliation/privacy
+issues first. Do not bulk-cancel the old subscriptions in advance; non-responders keep their old subscriptions.
 
 To identify the Source price IDs before deciding the mapping, use a **restricted read-only** Source live
 key with account, subscription and product read permissions. Set `STRIPE_REPLACEMENT_PREVIEW_SOURCE_KEY`
@@ -304,15 +353,15 @@ recipient configuration and rerunning setup; do not delete an email channel stil
 | Alert | Meaning and action |
 | --- | --- |
 | FCC API outage | Checks from at least two of Google's six regions got no healthy `/health` response within 30 seconds; `/health` also reads Firestore. The website maintainer checks Cloud Run logs, credentials and the latest revision, and rolls back a bad release if needed. Logs Explorer → `resource.type="uptime_url" "UptimeCheckResult"` shows why each check failed. If only distant regions timed out and Cloud Run logged successful requests, it was a network delay: no action is needed and the alert clears itself, as on 21 November 2026. |
-| FCC browser errors | The browser reported a fixed error category/page, including caught API/sign-in network failures. Google Analytics or reCAPTCHA scripts blocked by privacy tools are not reported. The maintainer filters Cloud Run logs by `jsonPayload.event="fcc-client-error"` and reproduces the problem. Notifications are limited to once an hour per open incident. |
+| FCC browser errors | The browser reported a fixed error category/page, including caught API/sign-in network failures. Alerts group by `kind` across pages so a multi-page burst does not open a separate incident for each page. The maintainer filters Cloud Run logs by `jsonPayload.event="fcc-client-error"` and the alert's `kind`, then uses each entry's `page` field to reproduce the problem. Not reported: Google Analytics or reCAPTCHA scripts blocked by privacy tools, other sites' or extensions' errors, bare promise rejections such as reCAPTCHA's `Timeout`, failures while the page is being left or reloaded (reports wait three seconds), network failures while offline or in a background tab, and old-deploy errors fixed by the automatic reload. Notifications are limited to once an hour per open incident. |
 | FCC scheduled job failures | Scheduler dispatch, JustGo execution or partial renewal/upload work failed. Check Scheduler and execution/API logs; reconcile uncertain JustGo writes before retrying. |
 | FCC scheduled job missed or unhealthy | `/health/jobs` found a missed/failed run or could not inspect jobs. Check **Reports & records → Needs attention**, then Scheduler/Run and monitoring permissions. Paused JustGo schedules are intentionally ignored. |
 | FCC website monthly budget | Project-only **GBP 5/month**, including credits: actual spend 50% (GBP 2.50), 90% (GBP 4.50), 100% (GBP 5), plus forecast 100%. The budget contact/treasurer checks Billing cost reports for unexpected usage. **This is an alert, not a spending cap**; forecasts and emails can be delayed. |
 
 The job health endpoint checks the four schedules in [scheduled-jobs.sh](scripts/scheduled-jobs.sh), using London time
-and a two-hour completion grace. It inspects Cloud Run's latest execution for the JustGo jobs. Checks are cached for
+and a two-hour completion grace. It inspects Cloud Run's latest execution for the JustGo jobs. Google API calls are retried twice (after 2 and 5 seconds), and a failed Needs attention write is logged rather than failing the check. Checks are cached for
 five minutes per API instance, including failed checks. A newly created/reconfigured schedule is checked after its
-next due run; an older missed run is not inferred from before that configuration. Renewals are due on 1/15 February,
+next due run; an older missed run is not inferred from before that configuration. Renewals are due on 1, 15 and 27 February,
 not every day. Update [jobMonitoring.js](src/utils/jobMonitoring.js) if those schedules change.
 The missed-run policy stays disabled until the setup script recognises the deployed `/health/jobs` endpoint.
 
@@ -358,7 +407,7 @@ notification channel's test feature and synthetic local error/job tests.
 
 ## Configuration Notes
 
-- **Origins.** `PUBLIC_SITE_URL` is the canonical site; `PUBLIC_SITE_URLS` adds origins allowed for Stripe returns and receipts; `CORS_ORIGINS` adds other browser origins. Keep all three frontends (`new.forthcanoeclub.co.uk`, `fccwebsite-23cfc.web.app`, `fccwebsite-23cfc.firebaseapp.com`) allowed. In the workflow's Cloud Run `env_vars`, escape commas as `\,`.
+- **Origins.** `PUBLIC_SITE_URL` is the canonical site; `PUBLIC_SITE_URLS` adds origins allowed for Stripe returns and receipts; `CORS_ORIGINS` adds other browser origins. The workflow allows every club address (`SITE_ORIGINS`: the bare, `www.` and `new.` domains and both Firebase domains) and checks each with a CORS preflight. In the workflow's Cloud Run `env_vars`, escape commas as `\,`.
 - **Hosting cache.** Page HTML (every path without a file extension, plus `404.html`) is served `no-cache` because it names hashed `/assets/` files that the next release deletes; the assets themselves are immutable. In [firebase.json](firebase.json), keep the `no-store` rules for `/order/**` and the payment pages after that rule: when rules set the same header, the later one wins.
 - **Proxy and rate limits.** Cloud Run is one trusted proxy hop (`TRUST_PROXY_HOPS`). Every route is rate limited ([rateLimit.js](src/server/rateLimit.js)); the baseline is 300 requests a minute (`BASELINE_RATE_LIMIT`).
 - **Request bodies.** The body parsers (JSON and the raw webhook body) use `inflate: false` and reject compressed bodies. This, and not serialising untrusted query strings with commas, is what keeps the open body-parser and qs advisories from applying. Keep both until patched versions exist.
@@ -378,7 +427,37 @@ notification channel's test feature and synthetic local error/job tests.
 
 - publish the `privacy-notice` and `data-retention` notices;
 - settle retention and analytics consent and any open security issues;
-- add live-mode Stripe support (checkout accepts test keys only), with its own webhook endpoint, signing secret and restricted keys as above.
+- create the live Stripe keys, webhook endpoint and signing secret as above.
+
+### Go-live runbook
+
+In this order. Steps 1–4 can be done in advance; nothing changes for visitors until step 5.
+
+1. **Sandbox records.** `node scripts/check-sandbox-records.js` lists sandbox subscriptions and paid orders still current in Firestore (IDs only). Live keys cannot cancel or refund them, so clear them first. On 17 December 2026 there were none.
+2. **Live Stripe** (Dashboard, live mode): restricted keys **FCC Website API (live)** and **FCC Subscription Admin (live)** with the permissions in the table above; the webhook endpoint with the eight events in [Stripe Dashboard](#stripe-dashboard); Bacs Direct Debit on; retries, customer emails, statement descriptor and branding as for test; trial-ending reminders off. Store them (each command reads the value without echoing it):
+
+   ```bash
+   for name in stripe-live-secret-key stripe-live-subscription-admin-key stripe-live-webhook-secret; do
+     read -rsp "$name: " value; echo; printf %s "$value" | NETRC=/dev/null gcloud secrets create "$name" --data-file=- --project fccwebsite-23cfc
+     gcloud secrets add-iam-policy-binding "$name" --project fccwebsite-23cfc \
+       --member "serviceAccount:$(gcloud run services describe fcc-website-api --region europe-west2 --project fccwebsite-23cfc --format 'value(spec.template.spec.serviceAccountName)')" \
+       --role roles/secretmanager.secretAccessor
+   done; unset value
+   ```
+
+   If a secret already exists, use `gcloud secrets versions add` instead of `create`.
+3. **Domain.** Firebase console → Hosting → Add custom domain `forthcanoeclub.co.uk` and update the DNS records it gives (this takes the bare domain from the old site). Add `www.forthcanoeclub.co.uk` and change `new.forthcanoeclub.co.uk` to **Redirect to** `forthcanoeclub.co.uk`. Wait for the certificate to show **Connected**.
+4. **Sign-in on the new domain.** Firebase console → Authentication → Settings → Authorised domains: add `forthcanoeclub.co.uk`. Google Cloud → APIs & Services → Credentials → the web OAuth client: add `https://forthcanoeclub.co.uk/__/auth/handler` to the redirect URIs. If App Check uses reCAPTCHA Enterprise, add the domain to its key.
+5. **Switch.** Publish the approved notices (`privacy-notice`, `data-retention`, `first-aid-and-safety`, `terms-of-sale`, `participation-disclaimer`). Then in GitHub → Settings → Secrets and variables → Actions set the secret `WEBSITE_ISLIVE` to `true` and the variables `PUBLIC_SITE_URL` to `https://forthcanoeclub.co.uk` and `VITE_FIREBASE_AUTH_DOMAIN` to `forthcanoeclub.co.uk`. Run **Actions → Deploy Firebase Hosting → Run workflow** and wait for it to pass.
+6. **Check.**
+   - Cloud Run logs for the new revision: no `Not ready for live` lines; `Recorded initial live versions` on the first start.
+   - `curl -sI https://new.forthcanoeclub.co.uk/membership` and the `www.` address redirect (301) to `https://forthcanoeclub.co.uk/membership`; `https://forthcanoeclub.co.uk/robots.txt` allows crawling and points at the sitemap.
+   - Admin sign-in with Google works on `forthcanoeclub.co.uk`.
+   - Stripe live webhook endpoint shows recent deliveries succeeding.
+7. **Live test payment** (agreed in #157): buy a membership, an event ticket and a monthly item; check the receipt email, member register, Needs attention and JustGo queue; refund and cancel.
+8. **Afterwards.** Regenerate the check-in poster for the new address (`node scripts/export-checkin-poster.js https://forthcanoeclub.co.uk /tmp/check-in-poster.pdf`), point Google Search Console and Ad Grants at `forthcanoeclub.co.uk`, update links to the old site, Bookwhen, Eventbrite and Humanitix pages, and announce to members.
+
+**Rolling back:** set `WEBSITE_ISLIVE` back to `false` and redeploy. The site returns to the sandbox keys; live payments already taken stay in Stripe and Firestore and must be handled there. Policy versions recorded while live are kept.
 
 GDPR erasure cannot be undone; admin deletion keeps a recovery snapshot. Stripe history and mandates, Google Sheets and JustGo need checking by hand after an erasure.
 

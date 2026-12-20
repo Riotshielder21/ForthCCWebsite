@@ -167,12 +167,12 @@ export default function DiscountCodesPanel({ adminUser, products }) {
   return (
     <section className="main_tile SpaceT6">
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Shop</span><h3 className="tile_heading_bold_2">Discount codes</h3></div></div>
-      <p className="text_container SpaceB4">Choose products to limit a code to them. With none selected a code covers everything except membership. Each voucher shop item is listed once below; Individual voucher codes are shown on the buyer's record in Reports.</p>
+      <p className="text_container SpaceB4">Select products to limit a code. Leave blank for everything except membership. Find issued voucher codes on the buyer's record in Reports.</p>
       <form ref={formRef} tabIndex={-1} aria-label="Discount and voucher configuration" className="CheckoutDetails" onSubmit={scopeDraft ? saveScope : handleSave}>
         <fieldset disabled={saving} className="DiscountCodeFields">
         {scopeDraft ? <>
           <h4 className="CartItemTitle">What {nameFor(scopeDraft.productId)} codes can be spent on</h4>
-          <p className="text_container">Tick categories, products or both. With nothing ticked, the credit covers everything except membership. Changes apply to vouchers bought from now on; codes already issued keep their rules.</p>
+          <p className="text_container">Select categories or products, or leave blank for everything except membership. Changes only affect new vouchers.</p>
           <fieldset className="CheckoutFieldset">
             <legend>Categories</legend>
             {VOUCHER_CATEGORIES.map((category) => (

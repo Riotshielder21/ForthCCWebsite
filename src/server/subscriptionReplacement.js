@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { emailBlockId, normalEmailBlocked } from './emailSuppression.js';
 import { replacementCredit } from './replacementCredit.js';
 import { isRecurringLine } from '../utils/subscriptions.js';
+import { stripeMode } from '../utils/live.js';
 
 export const replacementInvites = 'subscriptionReplacementInvites';
 export const replacementTokenId = (token) => typeof token === 'string' && /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(token) ? token.slice(0, 64) : '';
@@ -42,7 +43,7 @@ export function replacementItems(invite, order) {
 
 export async function replacementSource(path, method = 'GET', params) {
   const key = process.env.STRIPE_REPLACEMENT_SOURCE_KEY || '';
-  if (!/^(rk|sk)_test_/.test(key)) throw new Error('Replacement Source must use a Stripe sandbox key.');
+  if (!new RegExp(`^(rk|sk)_${stripeMode()}_`).test(key)) throw new Error(`Replacement Source must use a Stripe ${stripeMode()} key.`);
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded', 'Stripe-Version': '2025-02-24.acacia' },
     ...(params ? { body: new URLSearchParams(params) } : {}), signal: AbortSignal.timeout(15_000)
@@ -64,17 +65,19 @@ export async function verifyReplacementAccounts(invite, source, destination) {
   }
 }
 
-const retryableOrder = (order, inviteId, email) => order?.replacementInvite === inviteId
+const replacementMode = invite => invite?.livemode === true ? 'live' : 'test';
+const retryableOrder = (order, inviteId, email, mode) => order?.replacementInvite === inviteId
   && emailBlockId(order.email) === emailBlockId(email)
   && ['expired', 'payment_failed', 'cancelled', 'failed'].includes(order.status)
-  && order.stripe?.mode === 'test' && /^cs_test_[A-Za-z0-9]+$/.test(order.stripe?.sessionId || '');
+  && order.stripe?.mode === mode && new RegExp(`^cs_${mode}_[A-Za-z0-9]+$`).test(order.stripe?.sessionId || '');
 
-async function verifiedExpiredCheckout(db, inviteId, orderRef, email, destination) {
+async function verifiedExpiredCheckout(db, inviteId, orderRef, email, invite, destination) {
   const order = (await db.collection('orders').doc(orderRef).get()).data();
-  if (!retryableOrder(order, inviteId, email)) throw refused('A previous checkout needs staff review before this link can be used again.');
+  const mode = replacementMode(invite);
+  if (!retryableOrder(order, inviteId, email, mode)) throw refused('A previous checkout needs staff review before this link can be used again.');
   const sessionId = order.stripe.sessionId;
   const session = await destination(`checkout/sessions/${encodeURIComponent(sessionId)}`, null, 'GET');
-  if (session.id !== sessionId || session.livemode !== false || session.metadata?.order_ref !== orderRef
+  if (session.id !== sessionId || session.livemode !== (mode === 'live') || session.metadata?.order_ref !== orderRef
     || session.status !== 'expired' || !(session.payment_status === 'unpaid'
       || (session.mode === 'setup' && session.payment_status === 'no_payment_required'))) {
     throw refused('A previous checkout has not been confirmed expired. Contact the club before trying again.');
@@ -87,10 +90,11 @@ export async function replacementOffer(db, { token, email }) {
   if (!id) throw refused('This replacement link is unavailable.');
   const ref = db.collection(replacementInvites).doc(id);
   const invite = (await ref.get()).data();
-  if (!invite || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true')) {
+  if (!invite || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true' ||
+    replacementMode(invite) !== stripeMode())) {
     throw refused('This replacement link is unavailable.');
   }
-  if (invite.tokenHash !== replacementTokenHash(token) || invite.emailHash !== emailBlockId(email) ||
+  if (invite.erasurePending || invite.tokenHash !== replacementTokenHash(token) || invite.emailHash !== emailBlockId(email) ||
     typeof invite.expiresAt?.toMillis !== 'function' || invite.expiresAt.toMillis() <= Date.now() || invite.stopped ||
     !subId(invite.sourceId) || await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
     throw refused('Use the billing email that received your replacement invitation, or contact the club.');
@@ -120,7 +124,8 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
   if (!invite.previewOnly) {
     const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=latest_invoice.charge`);
     const quotedAt = Math.floor(Date.now() / 1000);
-    plan = original?.id === invite.sourceId && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
+    plan = original?.id === invite.sourceId && original.livemode === (replacementMode(invite) === 'live')
+      && ['active', 'trialing'].includes(original.status) && sameSourceTerms(original, invite)
       ? replacementCredit(original, original.latest_invoice, quotedAt) : null;
     if (!plan || plan.interval !== replacementInterval(invite) || !/^in_[A-Za-z0-9]+$/.test(original.latest_invoice?.id || '')) {
       throw refused('We could not check the last payment on your current subscription, so nothing has been charged. Please contact the club.');
@@ -128,7 +133,7 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
     plan = { ...plan, sourceInvoiceId: original.latest_invoice.id, quotedAt };
   }
   const previousRef = invite.orderRef && invite.orderRef !== orderRef ? invite.orderRef : '';
-  const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, destination) : '';
+  const expiredSessionId = previousRef ? await verifiedExpiredCheckout(db, id, previousRef, email, invite, destination) : '';
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
     if (!current || current.tokenHash !== invite.tokenHash || current.stopped ||
@@ -142,7 +147,7 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
     if (current.orderRef && current.orderRef !== orderRef) {
       if (current.orderRef !== previousRef) throw refused('A checkout has already started for this link. Check its status before paying again.');
       const previous = (await tx.get(db.collection('orders').doc(current.orderRef))).data();
-      if (!retryableOrder(previous, id, email) || previous.stripe.sessionId !== expiredSessionId) {
+      if (!retryableOrder(previous, id, email, replacementMode(invite)) || previous.stripe.sessionId !== expiredSessionId) {
         throw refused('A checkout has already started for this link. Check its status before paying again.');
       }
     }
@@ -159,8 +164,50 @@ export async function releaseReplacement(db, id, orderRef) {
   });
 }
 
+export async function releaseUncertainReplacementCheckout(db, orderRef, releasedBy) {
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(orderRef || '')) throw refused('This replacement checkout is not eligible for recovery.');
+  const orderRefDoc = db.collection('orders').doc(orderRef);
+  return db.runTransaction(async tx => {
+    const order = (await tx.get(orderRefDoc)).data();
+    if (!order || order.status !== 'failed' || order.replacementStatus !== 'needs-review' ||
+      order.stripe?.sessionId || order.stripe?.mode !== stripeMode() || !order.replacementInvite) {
+      throw refused('This replacement checkout is not eligible for recovery.');
+    }
+    const inviteRef = db.collection(replacementInvites).doc(order.replacementInvite);
+    const invite = (await tx.get(inviteRef)).data();
+    if (!invite || invite.orderRef !== orderRef || invite.erasurePending) {
+      throw refused('The invitation changed or requires separate reconciliation.');
+    }
+    const at = Timestamp.now();
+    tx.update(inviteRef, { orderRef: '', lastRecoveredOrderRef: orderRef, lastRecoveredAt: at });
+    tx.update(orderRefDoc, { replacementStatus: 'retryable',
+      replacementRecovery: { confirmedNoCheckoutAt: at, confirmedNoCheckoutBy: releasedBy } });
+  });
+}
+
+export async function resolveErasedReplacement(db, orderRef, resolvedBy) {
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(orderRef || '')) throw refused('This replacement needs staff reconciliation.');
+  const orderRefDoc = db.collection('orders').doc(orderRef);
+  return db.runTransaction(async tx => {
+    const order = (await tx.get(orderRefDoc)).data();
+    if (!order || order.replacementStatus !== 'needs-review' || order.replacementErasurePending !== true ||
+      !order.replacementInvite) throw refused('This replacement is not awaiting erasure reconciliation.');
+    const inviteRef = db.collection(replacementInvites).doc(order.replacementInvite);
+    const invite = (await tx.get(inviteRef)).data();
+    if (!invite?.erasurePending || invite.orderRef !== orderRef) {
+      throw refused('The erased invitation changed or is no longer available.');
+    }
+    const at = Timestamp.now();
+    tx.delete(inviteRef);
+    tx.update(orderRefDoc, { replacementStatus: 'erasure-reconciled', replacementErasurePending: false,
+      replacementErasureResolvedAt: at, replacementErasureResolvedBy: resolvedBy });
+  });
+}
+
 async function verifyNewSubscription({ order, orderRef, invite, source, destination }) {
-  if (invite.orderRef !== orderRef || order.status !== 'paid' || order.stripe?.mode !== 'test' ||
+  const mode = replacementMode(invite);
+  if (invite.erasurePending) throw new Error('The invitation was erased and needs staff reconciliation.');
+  if (invite.orderRef !== orderRef || order.status !== 'paid' || order.stripe?.mode !== mode ||
     invite.emailHash !== emailBlockId(order.email) || !subId(invite.sourceId) ||
     order.subscriptionPlan?.status !== 'active' || !replacementItems(invite, order)) {
     throw new Error('The paid replacement subscription has not been verified.');
@@ -177,7 +224,7 @@ async function verifyNewSubscription({ order, orderRef, invite, source, destinat
     }
     if (!targets.has(id)) targets.set(id, await destination(`subscriptions/${id}`, null, 'GET'));
     const subscription = targets.get(id);
-    if (subscription.livemode !== false || !['active', 'trialing'].includes(subscription.status) ||
+    if (subscription.livemode !== (mode === 'live') || !['active', 'trialing'].includes(subscription.status) ||
       subscription.cancel_at_period_end || subscription.pause_collection || subscription.items?.has_more ||
       !subscription.items?.data?.some(item => item.id === line.stripeSubscriptionItemId &&
         item.metadata?.line_id === line.lineId && item.metadata?.order_ref === orderRef)) {
@@ -190,10 +237,11 @@ async function verifyNewSubscription({ order, orderRef, invite, source, destinat
 export async function stopReplacedSubscription(params) {
   const { invite, source } = params;
   if (invite.previewOnly) throw new Error('Local previews must never cancel Source subscriptions.');
+  if (invite.erasurePending) throw new Error('The invitation was erased and needs staff reconciliation.');
   const targets = await verifyNewSubscription(params);
   const path = `subscriptions/${invite.sourceId}`;
   const original = await source(`${path}?expand%5B%5D=customer&expand%5B%5D=latest_invoice.charge`);
-  if (original.id !== invite.sourceId || original.livemode !== false || !original.customer?.email ||
+  if (original.id !== invite.sourceId || original.livemode !== (replacementMode(invite) === 'live') || !original.customer?.email ||
     emailBlockId(original.customer.email) !== invite.emailHash) throw new Error('Source subscription or billing address changed.');
   const quoted = params.order.replacementCredit;
   const invoice = original.latest_invoice;
@@ -235,6 +283,7 @@ async function carryForwardCredit(db, orderRefDoc, orderRef, order, destination)
 export async function completeReplacement(db, orderRef, { destination, attention }) {
   const orderRefDoc = db.collection('orders').doc(orderRef);
   const order = (await orderRefDoc.get()).data();
+  if (order?.replacementStatus === 'erasure-reconciled') return attention.settle('subscription-replacement', orderRef);
   if (!order?.replacementInvite || order.replacementStatus === 'preview-complete') return;
   if (order.replacementStatus === 'stopped') {
     await carryForwardCredit(db, orderRefDoc, orderRef, order, destination);
@@ -244,7 +293,8 @@ export async function completeReplacement(db, orderRef, { destination, attention
   const ref = db.collection(replacementInvites).doc(order.replacementInvite);
   const invite = (await ref.get()).data();
   try {
-    if (!invite || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true') ||
+    if (!invite || invite.erasurePending || (invite.previewOnly ? !localPreview(invite) : process.env.STRIPE_REPLACEMENT_ENABLED !== 'true' ||
+      replacementMode(invite) !== stripeMode()) ||
       await normalEmailBlocked(db, order.email, { subscriptionId: invite.sourceId, orderRef })) {
       throw new Error('Replacement is disabled, missing or suppressed.');
     }

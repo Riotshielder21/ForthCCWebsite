@@ -132,14 +132,36 @@ async function* subscriptions(status) {
   } while (cursor);
 }
 
+async function* selectedSubscriptions(status, sourceSubscriptionId) {
+  if (!sourceSubscriptionId) {
+    yield* subscriptions(status);
+    return;
+  }
+  if (status !== 'active') return;
+  const query = new URLSearchParams();
+  query.append('expand[]', 'customer');
+  query.append('expand[]', 'latest_invoice');
+  const subscription = await replacementSource(`subscriptions/${encodeURIComponent(sourceSubscriptionId)}?${query}`);
+  if (['active', 'trialing'].includes(subscription.status)) yield subscription;
+}
+
 async function main() {
-  const [mode, mappingFile, ...extra] = process.argv.slice(2);
+  const [mode, firstArg, secondArg, ...extra] = process.argv.slice(2);
+  const liveMode = ['--preview-live', '--send-live'].includes(mode);
+  const sourceSubscriptionId = liveMode ? firstArg : '';
+  const mappingFile = liveMode ? secondArg : firstArg;
   if (mode === '--dry-run' && mappingFile === '--local-link' && !extra.length) {
     await sendLocalPreview();
     return;
   }
-  if (!['--dry-run', '--send-test'].includes(mode) || (mode === '--send-test' && !mappingFile) || extra.length) {
-    fail('Use: node scripts/invite-subscription-replacements.mjs --dry-run [--local-link | mapping.json] | --send-test mapping.json');
+  if (!['--dry-run', '--send-test', '--preview-live', '--send-live'].includes(mode) ||
+    (['--send-test', '--preview-live', '--send-live'].includes(mode) && !mappingFile) ||
+    (liveMode && !/^sub_[A-Za-z0-9]+$/.test(sourceSubscriptionId || '')) ||
+    (mode === '--send-live' ? extra.length !== 1 || extra[0] !== '--confirm-live-send' : extra.length > 0)) {
+    fail('Use: --dry-run [--local-link | mapping.json], --send-test mapping.json, --preview-live <source-subscription-id> mapping.json, or --send-live <source-subscription-id> mapping.json --confirm-live-send');
+  }
+  if (liveMode && (process.env.WEBSITE_ISLIVE !== 'true' || process.env.STRIPE_REPLACEMENT_ENABLED !== 'true')) {
+    fail('Live invitation preview or sending requires WEBSITE_ISLIVE=true and STRIPE_REPLACEMENT_ENABLED=true.');
   }
   if (!mappingFile) {
     await sendDryRunPreview();
@@ -159,27 +181,31 @@ async function main() {
       typeof target.name !== 'string' || !target.name.trim() || /[\r\n]/.test(target.name) ||
       (target.volunteerHours !== undefined && (![20, 40].includes(target.volunteerHours) ||
         !['blue-sub', 'gold-sub'].includes(target.id))))) fail('Invalid legacy-price to website-product mapping.');
-  const sending = mode === '--send-test';
+  const sending = mode === '--send-test' || mode === '--send-live';
   const report = { dryRun: !sending, checked: 0, mapped: 0, needsReview: 0, notTestInbox: 0, suppressed: 0, alreadySent: 0, sent: 0 };
   const credit = { monthly: 0, yearly: 0, cardOnly: 0, needsReview: 0, estimatedPence: 0 };
   const asOf = Math.floor(Date.now() / 1000);
-  let db, sendSettings;
+  let db, sendSettings, preview;
   if (sending) {
-    const projectId = get('STRIPE_REPLACEMENT_TEST_PROJECT');
+    const projectId = get(liveMode ? 'STRIPE_REPLACEMENT_LIVE_PROJECT' : 'STRIPE_REPLACEMENT_TEST_PROJECT');
     db = getFirestore(initializeApp({ projectId, credential: applicationDefault() }));
-    const site = new URL(get('STRIPE_REPLACEMENT_TEST_URL'));
-    if (site.protocol !== 'https:' || site.username || site.password) fail('Use an HTTPS staging URL.');
+    const site = new URL(get(liveMode ? 'STRIPE_REPLACEMENT_LIVE_URL' : 'STRIPE_REPLACEMENT_TEST_URL'));
+    const publicSite = liveMode ? new URL(get('PUBLIC_SITE_URL')) : null;
+    if (site.protocol !== 'https:' || site.username || site.password ||
+      (liveMode && site.origin !== publicSite.origin)) {
+      fail(liveMode ? 'Use the configured HTTPS production website URL.' : 'Use an HTTPS staging URL.');
+    }
     const tokenSecret = Buffer.from(get('STRIPE_REPLACEMENT_TOKEN_SECRET'), 'base64url');
     if (tokenSecret.length < 32) fail('Use a base64url token secret of at least 32 bytes.');
-    sendSettings = { site, tokenSecret, testInbox: testInbox(), mailer: await workspaceMailer() };
+    sendSettings = { site, tokenSecret, ...(mode === '--send-test' ? { testInbox: testInbox() } : {}), mailer: await workspaceMailer() };
   }
   for (const status of ['active', 'trialing']) {
-    for await (const original of subscriptions(status)) {
+    for await (const original of selectedSubscriptions(status, sourceSubscriptionId)) {
       report.checked++;
       const email = normalize(original.customer?.email);
       const prices = original.items?.data?.map(item => item.price?.id).sort() || [];
       const sourceTerms = replacementSourceTerms(original);
-      if (!/^sub_[A-Za-z0-9]+$/.test(original.id) || original.livemode !== false || original.schedule || !sourceTerms ||
+      if (!/^sub_[A-Za-z0-9]+$/.test(original.id) || original.livemode !== liveMode || original.schedule || !sourceTerms ||
         prices.some(id => !Object.hasOwn(mapping, id)) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         report.needsReview++;
         continue;
@@ -194,9 +220,22 @@ async function main() {
       credit[plan.interval === 'year' ? 'yearly' : 'monthly']++;
       if (plan.cardOnly) credit.cardOnly++;
       credit.estimatedPence += plan.creditPence;
-      if (!sending) continue;
-      if (email !== sendSettings.testInbox) { report.notTestInbox++; continue; }
       const targets = [...new Map(prices.map(id => [mapping[id].id, mapping[id]])).values()];
+      const creditText = plan.cardOnly
+        ? 'No payment is taken now to save your card. Your first yearly payment is due on 1 March after your current paid period ends.'
+        : plan.creditPence > 0
+          ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.`
+          : '';
+      if (mode === '--preview-live') {
+        preview = subscriptionReplacementEmail({ names: targets.map(target => target.name),
+          link: 'https://example.invalid/membership#replace=PREVIEW-ONLY', testOnly: false, yearly: plan.interval === 'year',
+          creditText, volunteerHours: targets[0].volunteerHours,
+          volunteerYear: targets[0].volunteerHours ? clubYearOf(new Date()) : null,
+          volunteeringUrl: 'https://example.invalid/volunteering' });
+        continue;
+      }
+      if (!sending) continue;
+      if (mode === '--send-test' && email !== sendSettings.testInbox) { report.notTestInbox++; continue; }
       if (await normalEmailBlocked(db, email, { subscriptionId: original.id })) { report.suppressed++; continue; }
       const id = replacementTokenHash(`${sourceAccount}:${original.id}`);
       const token = `${id}.${createHmac('sha256', sendSettings.tokenSecret).update(`${id}:${destinationAccount}`).digest('hex')}`;
@@ -204,7 +243,7 @@ async function main() {
       const productIds = targets.map(target => target.id).sort();
       const volunteerHours = targets[0].volunteerHours;
       const volunteerYear = volunteerHours ? clubYearOf(new Date()) : null;
-      const invite = { sourceId: original.id, sourceAccount, destinationAccount, sourceTerms, interval: plan.interval,
+      const invite = { sourceId: original.id, sourceAccount, destinationAccount, sourceTerms, interval: plan.interval, livemode: liveMode,
         productIds, emailHash: emailBlockId(email), tokenHash: replacementTokenHash(token),
         ...(volunteerHours ? { volunteerHours, volunteerYear } : {}) };
       const send = await db.runTransaction(async tx => {
@@ -219,16 +258,20 @@ async function main() {
       if (await normalEmailBlocked(db, email, { subscriptionId: original.id })) { report.suppressed++; continue; }
       const link = new URL('/membership', sendSettings.site);
       link.hash = new URLSearchParams({ replace: token, ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
-      const creditText = plan.cardOnly ? 'Your current subscription is paid up for most of a year, so nothing is taken at checkout: the first yearly payment is on 1 March after it ends.'
-        : plan.creditPence > 0 ? `About £${(plan.creditPence / 100).toFixed(2)} of credit for the unused part of your last payment comes off your first payment, and anything left over comes off the next ones. Checkout shows the exact amount.` : '';
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
-        yearly: plan.interval === 'year', creditText, volunteerHours, volunteerYear, volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
+        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', creditText, volunteerHours, volunteerYear,
+        volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
       await ref.update({ sent: true });
       report.sent++;
     }
   }
-  if (!sending) await sendDryRunPreview();
-  console.log(JSON.stringify({ ...report, credit, ...(!sending ? { previewSent: true } : {}) }, null, 2));
+  if (mode === '--preview-live') {
+    if (!preview) fail('The subscription could not be verified for an invitation preview.');
+    console.log(JSON.stringify({ previewOnly: true, subject: preview.subject, body: preview.body, html: preview.html }, null, 2));
+    return;
+  }
+  if (mode === '--dry-run' && mappingFile) await sendDryRunPreview();
+  console.log(JSON.stringify({ ...report, credit, ...(mode === '--dry-run' && mappingFile ? { previewSent: true } : {}) }, null, 2));
 }
 
 main().catch(error => {

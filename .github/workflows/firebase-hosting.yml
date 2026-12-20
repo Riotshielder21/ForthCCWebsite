@@ -15,6 +15,11 @@ permissions:
   id-token: write
 
 env:
+  # The live switch also picks the live Stripe secrets below. Set PUBLIC_SITE_URL only once that domain serves this site.
+  WEBSITE_ISLIVE: ${{ secrets.WEBSITE_ISLIVE == 'true' && 'true' || 'false' }}
+  PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL || 'https://new.forthcanoeclub.co.uk' }}
+  # Every address the site can be reached at: allowed for API calls, Stripe returns and receipts.
+  SITE_ORIGINS: https://forthcanoeclub.co.uk,https://www.forthcanoeclub.co.uk,https://new.forthcanoeclub.co.uk,https://fccwebsite-23cfc.web.app,https://fccwebsite-23cfc.firebaseapp.com
   # Monitoring and budget email recipients (comma separated), applied on every deploy.
   API_ALERT_EMAILS: jack.watt@forthcanoeclub.co.uk
   MONTHLY_BUDGET_GBP: '5'
@@ -66,19 +71,21 @@ jobs:
             GOOGLE_CLOUD_PROJECT=fccwebsite-23cfc
             GOOGLE_SHARED_DRIVE_ID=0APxBZiGs6yEGUk9PVA
             GOOGLE_FORMS_ROOT_FOLDER_ID=1_ptxNQkgpJdogsjDZ4Wbqb310LCEJI4Z
-            PUBLIC_SITE_URL=https://new.forthcanoeclub.co.uk
-            PUBLIC_SITE_URLS=https://new.forthcanoeclub.co.uk\,https://fccwebsite-23cfc.web.app\,https://fccwebsite-23cfc.firebaseapp.com
-            WEBSITE_ISLIVE=${{ secrets.WEBSITE_ISLIVE || 'false' }}
+            PUBLIC_SITE_URL=${{ env.PUBLIC_SITE_URL }}
+            PUBLIC_SITE_URLS=https://forthcanoeclub.co.uk\,https://www.forthcanoeclub.co.uk\,https://new.forthcanoeclub.co.uk\,https://fccwebsite-23cfc.web.app\,https://fccwebsite-23cfc.firebaseapp.com
+            WEBSITE_ISLIVE=${{ env.WEBSITE_ISLIVE }}
+            STRIPE_REPLACEMENT_ENABLED=${{ vars.STRIPE_REPLACEMENT_ENABLED || 'false' }}
             JUSTGO_API_ENABLED=${{ vars.JUSTGO_API_ENABLED || 'false' }}
             JUSTGO_API_WRITES_ENABLED=${{ vars.JUSTGO_API_WRITES_ENABLED || 'false' }}
             JUSTGO_ORGANISATION_ID=${{ vars.JUSTGO_ORGANISATION_ID }}
           secrets: |-
             GITHUB_CONTENT_TOKEN=github-content-token:latest
             FIREBASE_SERVICE_ACCOUNT_JSON=firebase-service-account-json:latest
-            STRIPE_SECRET_KEY=stripe-test-secret-key:latest
-            STRIPE_WEBHOOK_SECRET=stripe-test-webhook-secret:latest
+            STRIPE_SECRET_KEY=${{ env.WEBSITE_ISLIVE == 'true' && 'stripe-live-secret-key' || 'stripe-test-secret-key' }}:latest
+            STRIPE_WEBHOOK_SECRET=${{ env.WEBSITE_ISLIVE == 'true' && 'stripe-live-webhook-secret' || 'stripe-test-webhook-secret' }}:latest
             AUDIT_LOOKUP_SECRET=audit-lookup-secret:latest
-            STRIPE_SUBSCRIPTION_ADMIN_KEY=stripe-subscription-admin-key:latest
+            STRIPE_SUBSCRIPTION_ADMIN_KEY=${{ env.WEBSITE_ISLIVE == 'true' && 'stripe-live-subscription-admin-key' || 'stripe-subscription-admin-key' }}:latest
+            ${{ vars.STRIPE_REPLACEMENT_ENABLED == 'true' && 'STRIPE_REPLACEMENT_SOURCE_KEY=stripe-replacement-source-key:latest' || '' }}
             RENEWAL_JOB_TOKEN=renewal-job-token:latest
             ${{ vars.JUSTGO_API_ENABLED == 'true' && vars.JUSTGO_API_WRITES_ENABLED == 'true' && 'JUSTGO_API_SECRET=justgo-api-secret:latest' || '' }}
 
@@ -88,11 +95,8 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          const origins = [
-            'https://new.forthcanoeclub.co.uk',
-            'https://fccwebsite-23cfc.web.app',
-            'https://fccwebsite-23cfc.firebaseapp.com'
-          ];
+          const origins = process.env.SITE_ORIGINS.split(',');
+          assert.ok(origins.includes(new URL(process.env.PUBLIC_SITE_URL).origin), 'PUBLIC_SITE_URL must be one of SITE_ORIGINS');
           for (const origin of origins) {
             const response = await fetch(new URL('/api/admin/memberships', process.env.API_URL), {
               method: 'OPTIONS',

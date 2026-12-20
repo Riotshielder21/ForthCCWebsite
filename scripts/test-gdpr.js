@@ -4,6 +4,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { assertLocalFirebase } from '../src/utils/localFirebase.js';
 import { registerGdprRoutes } from '../src/server/gdpr.js';
+import { resolveErasedReplacement } from '../src/server/subscriptionReplacement.js';
 import { emailBlockId, normalEmailBlocked } from '../src/server/emailSuppression.js';
 
 const projectId = 'demo-fcc-gdpr-tests';
@@ -17,6 +18,7 @@ const subscriptions = new Map();
 const customers = new Map();
 const calls = [];
 const emails = [];
+const replacementAlerts = [];
 let failCustomer = false;
 let failDelete = false;
 let failJustgo = false;
@@ -82,6 +84,7 @@ registerGdprRoutes(app, {
     emails.push(message);
     return true;
   },
+  raiseAttention: async (...args) => replacementAlerts.push(args),
   stopSubscriptionItems: async (id, items, admin, stripeRequest, reason) => {
     assert.equal(stripeRequest, request);
     assert.equal(reason, 'Requested by the member');
@@ -187,6 +190,43 @@ try {
   assert.equal(alert.email, '');
   assert.equal(alert.resolutionNote, '');
   assert.deepEqual(alert.data, {});
+
+  const replacement = await make('replacementpending');
+  const replacementOrder = `O_${replacement.id}`;
+  const inviteId = `invite_${replacement.id}`;
+  await put(`orders/${replacementOrder}`, {
+    status: 'paid', email: replacement.email, membershipIds: [replacement.id], people: [{ membershipId: replacement.id }],
+    items: [], replacementInvite: inviteId, replacementStatus: 'pending', stripe: { mode: 'test' },
+    subscriptionPlan: { status: 'active', groups: [] }
+  });
+  const invitePath = `subscriptionReplacementInvites/${inviteId}`;
+  await put(invitePath, {
+    sourceId: `sub_source_${replacement.id}`, sourceAccount: 'acct_source', destinationAccount: 'acct_destination',
+    sourceTerms: { itemId: 'si_source', priceId: 'price_source', quantity: 1 }, productIds: ['blue-sub'], interval: 'month',
+    orderRef: replacementOrder, emailHash: emailBlockId(replacement.email), tokenHash: 'secret-token-hash',
+    mailNames: ['Monthly membership'], mailFrom: 'private@example.test', livemode: false
+  });
+  const replacementErasure = await call('erase', {
+    membershipId: replacement.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member'
+  });
+  assert.equal(replacementErasure.status, 200, JSON.stringify(replacementErasure.data));
+  const retainedInvite = (await db.doc(invitePath).get()).data();
+  assert.equal(retainedInvite.erasurePending, true);
+  assert.equal(retainedInvite.orderRef, replacementOrder);
+  assert.equal(retainedInvite.sourceId, `sub_source_${replacement.id}`);
+  assert.equal(retainedInvite.emailHash, undefined);
+  assert.equal(retainedInvite.tokenHash, undefined);
+  assert.equal(retainedInvite.mailFrom, undefined);
+  const retainedOrder = (await db.doc(`orders/${replacementOrder}`).get()).data();
+  assert.equal(retainedOrder.replacementStatus, 'needs-review');
+  assert.equal(retainedOrder.replacementErasurePending, true);
+  assert.equal(retainedOrder.suppressNormalEmails, true);
+  assert.ok(replacementAlerts.some(([kind, key]) => kind === 'subscription-replacement' && key === replacementOrder));
+  assert.ok(replacementErasure.data.manual.some((step) => /replacement was awaiting completion/.test(step)));
+  assert.equal(await normalEmailBlocked(db, replacement.email, { kind: 'subscription-replacement' }), true);
+  await resolveErasedReplacement(db, replacementOrder, 'gdpr-admin');
+  assert.equal((await db.doc(invitePath).get()).exists, false, 'the minimal invite is removed after staff reconciliation');
+  assert.equal((await db.doc(`orders/${replacementOrder}`).get()).data().replacementStatus, 'erasure-reconciled');
 
   const shared = await make('shared', { shared: true });
   const partial = await call('erase', { membershipId: shared.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Requested by the member' });

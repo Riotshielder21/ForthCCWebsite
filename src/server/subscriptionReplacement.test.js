@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { emailBlockId } from './emailSuppression.js';
 import { applyReplacementCredit, replacementCredit } from './replacementCredit.js';
-import { claimReplacement, completeReplacement, replacementItems, replacementOffer, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
+import { claimReplacement, completeReplacement, releaseUncertainReplacementCheckout, replacementItems, replacementOffer, replacementSource, replacementTokenHash, stopReplacedSubscription } from './subscriptionReplacement.js';
 import { subscriptionReplacementEmail } from '../utils/subscriptionReplacementEmail.js';
 
 function fixture() {
@@ -41,6 +44,57 @@ test('only a verified new subscription cancels the matching old one immediately 
   assert.deepEqual(calls.filter(call => call.method === 'DELETE'), [
     { path: 'subscriptions/sub_old', method: 'DELETE', params: { invoice_now: 'false', prorate: 'false' } }
   ]);
+});
+
+test('replacement Source key must match the configured live or test website mode', async t => {
+  const previous = {
+    WEBSITE_ISLIVE: process.env.WEBSITE_ISLIVE,
+    LOCAL_FIREBASE_EMULATORS: process.env.LOCAL_FIREBASE_EMULATORS,
+    STRIPE_REPLACEMENT_SOURCE_KEY: process.env.STRIPE_REPLACEMENT_SOURCE_KEY
+  };
+  process.env.WEBSITE_ISLIVE = 'true';
+  process.env.LOCAL_FIREBASE_EMULATORS = 'false';
+  process.env.STRIPE_REPLACEMENT_SOURCE_KEY = 'rk_live_fixture';
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init });
+    return { ok: true, json: async () => ({ id: 'acct_source' }) };
+  });
+  assert.deepEqual(await replacementSource('account'), { id: 'acct_source' });
+  assert.match(requests[0].init.headers.Authorization, /rk_live_fixture/);
+  process.env.STRIPE_REPLACEMENT_SOURCE_KEY = 'rk_test_fixture';
+  await assert.rejects(replacementSource('account'), /Stripe live key/);
+  assert.equal(requests.length, 1, 'a mismatched key is rejected before making a request');
+});
+
+test('a live replacement stops only a live Source subscription after a live replacement is verified', async () => {
+  const { params, calls } = fixture();
+  params.invite.livemode = true;
+  params.order.stripe.mode = 'live';
+  const source = params.source;
+  params.source = async (...args) => {
+    const result = await source(...args);
+    return args[0] === 'account' || args[1] === 'DELETE' ? result : { ...result, livemode: true };
+  };
+  const destination = params.destination;
+  params.destination = async (...args) => {
+    const result = await destination(...args);
+    return args[0] === 'account' ? result : { ...result, livemode: true };
+  };
+  await stopReplacedSubscription(params);
+  assert.equal(calls.some(call => call.method === 'DELETE'), true);
+
+  const mismatch = fixture();
+  mismatch.params.invite.livemode = true;
+  mismatch.params.order.stripe.mode = 'live';
+  await assert.rejects(stopReplacedSubscription(mismatch.params), /old subscription stop|changed|paid replacement/i);
+  assert.equal(mismatch.calls.some(call => call.method === 'DELETE'), false);
 });
 
 test('unpaid, unrelated, inactive, or misattributed checkouts cannot cancel Source', async () => {
@@ -276,6 +330,36 @@ test('a replacement retry requires a confirmed expired, unpaid Stripe checkout f
   await assert.rejects(run(expired, order => { order.stripe.sessionId = 'cs_test_other'; }), /already started/);
 });
 
+test('staff can release an uncertain replacement only after confirming no Checkout Session was recorded', async t => {
+  const previous = { WEBSITE_ISLIVE: process.env.WEBSITE_ISLIVE, LOCAL_FIREBASE_EMULATORS: process.env.LOCAL_FIREBASE_EMULATORS };
+  process.env.WEBSITE_ISLIVE = 'false';
+  process.env.LOCAL_FIREBASE_EMULATORS = 'false';
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const order = { status: 'failed', replacementStatus: 'needs-review', replacementInvite: 'invite', stripe: { mode: 'test' } };
+  const invite = { orderRef: 'order' };
+  const records = new Map([['orders/order', order], ['subscriptionReplacementInvites/invite', invite]]);
+  const db = {
+    collection: name => ({ doc: id => ({ path: `${name}/${id}` }) }),
+    runTransaction: async action => action({
+      get: async reference => ({ data: () => records.get(reference.path) }),
+      update: (reference, fields) => Object.assign(records.get(reference.path), fields)
+    })
+  };
+  await releaseUncertainReplacementCheckout(db, 'order', 'admin-uid');
+  assert.equal(invite.orderRef, '');
+  assert.equal(invite.lastRecoveredOrderRef, 'order');
+  assert.equal(order.replacementStatus, 'retryable');
+  assert.equal(order.replacementRecovery.confirmedNoCheckoutBy, 'admin-uid');
+  order.replacementStatus = 'needs-review';
+  order.stripe.sessionId = 'cs_test_present';
+  await assert.rejects(releaseUncertainReplacementCheckout(db, 'order', 'admin-uid'), /not eligible/);
+});
+
 test('local link refuses live checkout keys and remote database or website targets before sending', () => {
   const script = fileURLToPath(new URL('../../scripts/invite-subscription-replacements.mjs', import.meta.url));
   for (const settings of [
@@ -290,6 +374,57 @@ test('local link refuses live checkout keys and remote database or website targe
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /loopback/);
+  }
+});
+
+test('live invitation preview reads only the named subscription and never sends mail', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fcc-replacement-preview-'));
+  try {
+    const mapping = join(directory, 'mapping.json');
+    writeFileSync(mapping, JSON.stringify({ price_monthly: { id: 'blue-sub', name: 'Monthly Club Subscription' } }));
+    const script = fileURLToPath(new URL('../../scripts/invite-subscription-replacements.mjs', import.meta.url));
+    const now = Math.floor(Date.now() / 1000);
+    const fakeProvider = `
+      import assert from 'node:assert/strict';
+      const start = ${now} - 86400;
+      const end = ${now} + 29 * 86400;
+      const price = { id: 'price_monthly', recurring: { interval: 'month', interval_count: 1 } };
+      const subscription = { id: 'sub_one', livemode: true, status: process.env.PREVIEW_STATUS || 'active', customer: { email: 'member@example.test' },
+        items: { data: [{ id: 'si_source', price, quantity: 1 }] }, latest_invoice: 'in_one' };
+      const invoice = { id: 'in_one', status: 'paid', currency: 'gbp', subscription: 'sub_one', amount_paid: 3000, amount_due: 3000,
+        charge: { paid: true, currency: 'gbp', amount: 3000, amount_refunded: 0, disputed: false },
+        lines: { data: [{ type: 'subscription', proration: false, quantity: 1, period: { start, end }, price }] } };
+      const requests = [];
+      globalThis.fetch = async (url, init) => {
+        requests.push(String(url));
+        assert.match(init.headers.Authorization, /rk_live_fixture/);
+        const path = new URL(url).pathname.replace('/v1/', '');
+        if (path === 'account') return { ok: true, json: async () => ({ id: 'acct_source' }) };
+        if (path === 'subscriptions/sub_one') return { ok: true, json: async () => subscription };
+        if (path === 'invoices/in_one') return { ok: true, json: async () => invoice };
+        throw new Error('Unexpected request: ' + path);
+      };
+      process.on('exit', () => assert.equal(requests.length, 3));
+    `;
+    for (const status of ['active', 'trialing']) {
+      const result = spawnSync(process.execPath, [
+        '--import', `data:text/javascript,${encodeURIComponent(fakeProvider)}`,
+        script, '--preview-live', 'sub_one', mapping
+      ], { env: {
+        WEBSITE_ISLIVE: 'true', STRIPE_REPLACEMENT_ENABLED: 'true', PREVIEW_STATUS: status,
+        STRIPE_REPLACEMENT_SOURCE_KEY: 'rk_live_fixture',
+        STRIPE_SOURCE_ACCOUNT_ID: 'acct_source', STRIPE_DEST_ACCOUNT_ID: 'acct_destination'
+      }, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      const preview = JSON.parse(result.stdout);
+      assert.equal(preview.previewOnly, true);
+      assert.doesNotMatch(preview.subject, /TEST ONLY/);
+      assert.match(preview.body, /Monthly Club Subscription/);
+      assert.match(preview.body, /replace=PREVIEW-ONLY/);
+      assert.doesNotMatch(JSON.stringify(preview), /member@example\.test|sub_one|si_source/);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

@@ -54,7 +54,7 @@ export default function BoathouseCodePanel({ adminUser }) {
   return (
     <form className="main_tile SpaceT6" onSubmit={save}>
       <div className="AdminListHeader"><div><span className="tile_eyebrow">Volunteering</span><h3 className="tile_heading_bold_2">Boathouse access codes</h3></div></div>
-      <p className="text_container SpaceB4">Codes are kept on the server and only shown to admins. Changing any code emails all three codes to everyone with key access, unless an admin has revoked their access. Induction adds key access to a volunteer's member record. Previously disclosed codes cannot be recalled: rotate the codes after revoking access.</p>
+      <p className="text_container SpaceB4">Changing one code emails all three to people with key access. Rotate codes after revoking access.</p>
       {BOATHOUSE_ACCESS_POINTS.map(({ key, label }) => (
         <div key={key} className="SpaceB4">
           <h4 className="FormLabel">{label}</h4>

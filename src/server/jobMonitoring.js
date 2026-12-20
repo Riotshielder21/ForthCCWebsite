@@ -1,9 +1,33 @@
 import { MONITORED_JOBS, scheduledJobProblem } from '../utils/jobMonitoring.js';
 
-export function registerJobMonitoringHealth(app, { request, project, region = 'europe-west2', attention, now = Date.now, logger = console }) {
+const RETRY_DELAYS_MS = [2000, 5000];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function registerJobMonitoringHealth(app, { request: requestOnce, project, region = 'europe-west2', attention, now = Date.now,
+  logger = console, wait = sleep }) {
   let cached = null;
   let checkedAt = 0;
   let pending = null;
+  // A momentary Google API error would otherwise be cached as an outage and fail every uptime region for five minutes.
+  const request = async (url) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await requestOnce(url);
+      } catch (error) {
+        if (attempt >= RETRY_DELAYS_MS.length) throw error;
+        logger.warn?.('Scheduled-job health request failed; retrying:', error.code || error.response?.status || 'monitoring-unavailable');
+        await wait(RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  };
+  // Needs attention is a record of the result; a Firestore error must not report healthy jobs as failing.
+  const record = async (action, ...args) => {
+    try {
+      await attention[action](...args);
+    } catch (error) {
+      logger.error('Scheduled-job attention update failed:', error.code || 'attention-unavailable');
+    }
+  };
   const check = async () => {
     const results = await Promise.all(Object.entries(MONITORED_JOBS).map(async ([name, config]) => {
       const scheduler = await request(`https://cloudscheduler.googleapis.com/v1/projects/${project}/locations/${region}/jobs/${name}`);
@@ -14,9 +38,9 @@ export function registerJobMonitoringHealth(app, { request, project, region = 'e
       }
       const problem = scheduledJobProblem(name, scheduler, execution, new Date(now()));
       if (problem) {
-        await attention.raise('scheduled-job', name, { detail: `${name}: ${problem}`, alert: false });
+        await record('raise', 'scheduled-job', name, { detail: `${name}: ${problem}`, alert: false });
       } else {
-        await attention.settle('scheduled-job', name);
+        await record('settle', 'scheduled-job', name);
       }
       return problem ? name : null;
     }));

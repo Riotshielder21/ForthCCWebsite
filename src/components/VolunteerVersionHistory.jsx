@@ -36,7 +36,7 @@ export default function VolunteerVersionHistory({ adminUser, refreshKey, onResto
 
   const latest = versions?.[0]?.version;
   return <div className="VolunteerConfigPanel">
-    <p className="text_container_note">Every save of volunteering content or levels is kept as a version. Restoring brings back that version's page wording, ways to volunteer, form wording and levels, and is saved as a new version. A level still used by this or next year's volunteers is never removed by a restore.</p>
+    <p className="text_container_note">Restore to publish an earlier version as a new save. Levels used this year or next are kept.</p>
     {error && <p role="alert" className="StatusText StatusTextError">{error}</p>}
     {message && <p role="status" className="StatusText StatusTextSuccess">{message}</p>}
     {!versions && !error && <p role="status">Loading versions…</p>}

@@ -138,6 +138,7 @@ export const buildReceiptSummary = (orderRef, order, { personFields = [] } = {})
   const otherItems = receiptItems(items.filter((item) => !assignedLineIds.has(item.lineId)), order);
   const vouchers = (Array.isArray(order.vouchers) ? order.vouchers : []).map((voucher) => ({
     code: String(voucher.code || ''), name: String(voucher.name || 'Voucher'), value: Number(voucher.value || 0),
+    ...(voucher.bundleGift ? { bundleGift: true, redemptionUrl: `${voucher.redemptionUrl}${encodeURIComponent(voucher.code)}` } : {}),
     expiresAt: voucher.expiresAt?.toDate?.().toISOString() || (voucher.expiresAt ? new Date(voucher.expiresAt).toISOString() : '')
   }));
   // A credited order shows what the club received, and how, rather than the shop price.
@@ -177,7 +178,8 @@ export const receiptEmailCopy = (receipt) => [
   ...(receipt.vouchers.length ? ['', 'Vouchers:', ...receipt.vouchers.flatMap((voucher) => [
     `- ${voucher.name}: ${voucher.code}`,
     `  Value: ${money(voucher.value)}${voucher.expiresAt ? `; valid until ${new Date(voucher.expiresAt).toLocaleDateString('en-GB')}` : ''}`,
-    '  Valid on all items except membership. One use only; any unused value is forfeited.'
+    voucher.bundleGift ? `  Redeem this bundle once in the basket; no recurring payments. ${voucher.redemptionUrl}`
+      : '  Valid on all items except membership. One use only; any unused value is forfeited.'
   ])] : []),
   '',
   receipt.thanks || 'Thank you for your purchase from Forth Canoe Club.'
@@ -265,7 +267,8 @@ export const receiptEmailHtml = (receipt, retrievalUrl, images) => `<!doctype ht
           ${receipt.vouchers.map((voucher) => `<p><strong>${escapeHtml(voucher.name)}</strong><br>
             Code: <strong>${escapeHtml(voucher.code)}</strong><br>
             Value: ${escapeHtml(money(voucher.value))}${voucher.expiresAt ? `<br>Valid until ${escapeHtml(new Date(voucher.expiresAt).toLocaleDateString('en-GB'))}` : ''}<br>
-            Valid on all items except membership. One use only; any unused value is forfeited.</p>`).join('')}` : ''}
+            ${voucher.bundleGift ? `Redeem this bundle once in the basket; no recurring payments.<br><a href="${escapeHtml(voucher.redemptionUrl)}">Redeem your gift</a>`
+              : 'Valid on all items except membership. One use only; any unused value is forfeited.'}</p>`).join('')}` : ''}
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:28px;border-top:1px solid #e2e8f0">
           <tr><td style="padding-top:20px;font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#64748b">Total paid</td>
           <td style="padding-top:20px;text-align:right;font-size:28px;font-weight:900;white-space:nowrap">${escapeHtml(money(receipt.total))}</td></tr>

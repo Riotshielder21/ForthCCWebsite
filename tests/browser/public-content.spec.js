@@ -96,28 +96,62 @@ test('returning to a page loads published edits without a full reload', async ({
   expect(await page.evaluate(() => window.navigationTestMarker)).toBe('same-document');
 });
 
-test('both published home booking links fit above the fold at 390 × 844', async ({ page }) => {
+test('homepage shortcuts replace duplicate hero booking buttons at 390 × 844', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.unroute('**/content/pages/*.json');
   await page.goto('/');
   const hero = page.locator('.HomeHero');
   const consent = page.getByRole('region', { name: 'Google Analytics choice' });
   const humanitixUrl = 'https://events.humanitix.com/host/forth-canoe-club';
-  const humanitix = hero.locator(`a[href="${humanitixUrl}"]`);
-  const club = hero.locator('a[href="/membership"]');
-  for (const link of [humanitix, club]) {
+  const heroLinks = [hero.locator(`a[href="${humanitixUrl}"]`), hero.locator('a[href="/membership"]')];
+  for (const link of heroLinks) {
+    await expect(link).toHaveCount(1);
+    await expect(link).toBeHidden();
+  }
+  const shortcuts = page.getByRole('navigation', { name: 'Homepage shortcuts' });
+  const membership = shortcuts.getByRole('link', { name: 'Membership', exact: true });
+  const beginners = shortcuts.getByRole('link', { name: 'Beginners', exact: true });
+  for (const link of [membership, beginners]) {
     await expect(link).toBeInViewport({ ratio: 1 });
     const box = await link.boundingBox();
     expect(box.y + box.height).toBeLessThan((await consent.boundingBox()).y);
   }
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-  await club.click();
+  await membership.click();
   await expect(page).toHaveURL(/\/membership$/);
 
-  await page.goto('/beginners');
+  await page.goto('/');
+  await beginners.click();
+  await expect(page).toHaveURL(/\/beginners$/);
   await expect(page.locator(`main a[href="${humanitixUrl}"]`).first()).toBeVisible();
   await expect(page.locator('main a[href="/membership"]').first()).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await expect(shortcuts).toHaveCount(0);
+  for (const link of heroLinks) await expect(link).toBeVisible();
+});
+
+test('contact page links every published email and loads Google Maps only on request', async ({ page }) => {
+  const mapRequests = [];
+  await page.route('https://www.google.com/maps**', (route) => {
+    mapRequests.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<p>Map</p>' });
+  });
+  await page.unroute('**/content/pages/*.json');
+  await page.goto('/contact-us');
+  for (const address of ['secretary', 'commodore', 'safeguarding', 'treasurer', 'safety', 'jack.watt', 'comp.rep', 'supported.paddling']) {
+    await expect(page.locator(`main a[href="mailto:${address}@forthcanoeclub.co.uk"]`).first()).toBeVisible();
+  }
+  await expect(page.getByRole('link', { name: 'Facebook' })).toHaveAttribute('href', 'https://www.facebook.com/forth.canoeclub');
+  await expect(page.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://www.instagram.com/forthcanoeclub');
+
+  await expect(page.locator('main iframe')).toHaveCount(0);
+  expect(mapRequests).toEqual([]);
+  await page.getByRole('button', { name: 'Show map' }).click();
+  await expect(page.locator('main iframe')).toHaveAttribute('src', /^https:\/\/www\.google\.com\/maps\?q=Forth%20Canoe%20Club.*&output=embed$/);
+  await expect.poll(() => mapRequests.length).toBe(1);
 });
 
 test('Our Mission shows a compact, inverted donation button to the right of the Charity Register', async ({ page }) => {
@@ -213,9 +247,16 @@ test('published discipline, About and sponsorship actions lead to their next ste
   for (const id of ['slalom', 'polo', 'sprint']) {
     await expect(tiles.locator(`[data-tile-id="${id}"] a[href="#timetable"]`)).toHaveCount(1);
   }
-  for (const id of ['whitewater', 'touring', 'surf', 'canoe']) {
-    await expect(tiles.locator(`[data-tile-id="${id}"] a[href="/contact-us"]`)).toHaveCount(1);
+  for (const id of ['whitewater', 'touring', 'surf', 'canoe', 'paddleboarding']) {
+    await expect(tiles.locator(`[data-tile-id="${id}"] button`)).toHaveText('Join WhatsApp chat');
   }
+  await tiles.locator('[data-tile-id="whitewater"] button').click();
+  const whatsappDialog = page.getByRole('dialog', { name: 'Join the WhatsApp community' });
+  await expect(whatsappDialog).toContainText('private and for members');
+  await expect(whatsappDialog).toContainText('welcome email after you purchased membership');
+  await expect(whatsappDialog.getByRole('link', { name: 'Contact us' })).toHaveAttribute('href', '/contact-us');
+  await whatsappDialog.getByRole('button', { name: 'Close WhatsApp information' }).press('Escape');
+  await expect(whatsappDialog).toBeHidden();
   await page.getByRole('button', { name: 'No thanks' }).click();
   await tiles.locator('a[href="#timetable"]').first().click();
   await expect(page).toHaveURL(/\/disciplines#timetable$/);
@@ -404,6 +445,105 @@ test('the shop offers only products loaded on this visit, and pauses buying whil
   await expect(checkout).toBeEnabled();
 });
 
+test('one click adds the selected bundle and its sizes survive reload into checkout review', async ({ page }) => {
+  const tee = { id: 'tee', name: 'Club tee', category: 'MERCHANDISE', type: 'merchandise', basePrice: 20,
+    description: 'Club shirt', variants: [{ size: 'S', stock: 1 }, { size: 'M', stock: 1 }] };
+  const voucher = PRODUCTS.find((item) => item.type === 'voucher');
+  const bundle = { id: 'welcome-bundle', name: 'Welcome pack', category: 'BUNDLES', type: 'bundle', basePrice: 10,
+    description: 'Two items together', bundleTerm: 'annual', bundleItems: [tee.id, voucher.id] };
+  await page.route('**/api/availability', (route) => route.fulfill({ json: { products: [tee, voucher, bundle], availability: {} } }));
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'BUNDLES', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Club tee size' }).selectOption('M');
+  await page.getByRole('button', { name: 'Add Welcome pack to basket', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Club tee (M), Course place voucher', { exact: true })).toBeVisible();
+  await expect(page.getByText('Total: £70.00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('bundle@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Welcome pack (annual bundle)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Club tee (M)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Includes a £10.00 bundle discount on the first payment.', { exact: true })).toBeVisible();
+});
+
+test('a bundle gift can be bought and redeemed in the mobile basket without recurring payments', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tee = { id: 'gift-tee', name: 'Gift shirt', category: 'MERCHANDISE', type: 'merchandise', pricingMode: 'fixed',
+    basePrice: 20, variants: [{ size: 'M', stock: 2 }] };
+  const mug = { ...tee, id: 'gift-mug', name: 'Gift mug', basePrice: 10, variants: [{ size: 'Standard', stock: 2 }] };
+  const bundle = { id: 'gift-pack', name: 'Gift pack', category: 'BUNDLES', type: 'bundle', basePrice: 5,
+    description: 'Two gifts together', bundleTerm: 'annual', bundleItems: [tee.id, mug.id], bundleGiftEnabled: true };
+  const giftCode = `FCC-GIFT-${'A'.repeat(32)}`;
+  await page.route('**/api/availability', (route) => route.fulfill({ json: { products: [tee, mug, bundle], availability: {} } }));
+  await page.route('**/api/bundle-gifts/offer', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ code: giftCode });
+    return route.fulfill({ json: { bundle: { ...bundle, bundleRecurring: false } } });
+  });
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'BUNDLES', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy Gift pack as a gift', exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Total: £25.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/A gift code will be emailed after payment/)).toBeVisible();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('gift-buyer@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText(/Gift code valid for 12 months, emailed after payment/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back to basket', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear basket', exact: true }).click({ trial: true });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Clear basket', exact: true }).click();
+  await page.goto('/about');
+  await page.goto(`/membership#gift=${giftCode}`);
+
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  const code = basket.getByRole('textbox', { name: 'Discount or bundle code' });
+  await expect(basket.getByText('Basket is empty')).toBeVisible();
+  await expect(code).toHaveValue(giftCode);
+  await code.fill(` ${giftCode.toLowerCase()} `);
+  await basket.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/gift redemption, no renewal/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await expect(page.getByText('Total: £0.00', { exact: true })).toBeVisible();
+});
+
+test('the mobile basket uses one code field and keeps annual renewal wording short', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.install({ time: new Date('2026-12-20T12:00:00Z') });
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.route('**/api/discount-codes/validate', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ code: 'WINTER20' });
+    return route.fulfill({ json: { valid: true, label: 'Winter offer', type: 'multiplier', discountValue: 0.2, productIds: [membership.id] } });
+  });
+  await page.route('**/api/bundle-gifts/offer', (route) => route.fulfill({ status: 409, json: { error: 'This gift code has expired.' } }));
+  await page.goto('/membership');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  const code = basket.getByRole('textbox', { name: 'Discount or bundle code' });
+  const apply = basket.getByRole('button', { name: 'Apply', exact: true });
+  await expect(basket.getByRole('textbox')).toHaveCount(1);
+  await expect(code).toBeInViewport({ ratio: 1 });
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  await expect(basket.getByText('Recurring 1st March annually', { exact: true })).toBeVisible();
+  await expect(basket.getByText('Then £30.00 a year from 1 Mar 2027 until you cancel', { exact: true })).toBeVisible();
+
+  await code.fill(' winter20 ');
+  await code.press('Enter');
+  const total = basket.getByText('Total: £24.00', { exact: true });
+  await expect(total).toBeVisible();
+
+  await code.fill(`FCC-GIFT-${'B'.repeat(32)}`);
+  await apply.click();
+  await expect(basket.getByRole('alert')).toHaveText('This gift code has expired.');
+  await expect(total).toBeVisible();
+});
+
 test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
   await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
   await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
@@ -428,6 +568,80 @@ test('basket billing details appear below the club-year selector at narrow and w
       expect(detailsBox.x + detailsBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
     }
   }
+});
+
+test('new members get Sex and Paddle Scotland Number fields without required markers', async ({ page }) => {
+  await page.goto('/membership');
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('member@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+
+  const number = page.getByRole('textbox', { name: 'Paddle Scotland Number', exact: true });
+  await expect(number).toHaveAttribute('type', 'text');
+  await expect(number).not.toHaveAttribute('required', '');
+  await expect(number.locator('..')).toHaveText('Paddle Scotland Number');
+  await expect(page.getByRole('textbox', { name: 'First name', exact: true }).locator('..')).toHaveText('First name *');
+  const sex = page.getByRole('combobox', { name: 'Sex', exact: true });
+  await expect(sex).not.toHaveAttribute('required', '');
+  await expect(sex.getByRole('option')).toHaveText(['Choose', 'Male', 'Female', 'Other', 'Prefer not to say']);
+  await expect(sex).toHaveValue('');
+  await sex.selectOption({ label: 'Prefer not to say' });
+  await expect(sex).toHaveValue('prefer-not-to-say');
+});
+
+test('verified returning members are not asked to re-enter Sex or their Paddle Scotland number', async ({ page }) => {
+  await page.route('**/api/membership-names', async (route) => {
+    const body = route.request().postDataJSON();
+    return route.fulfill({ json: { exists: true, names: body.dob ? [{
+      firstName: 'Alex', lastName: 'Member',
+      prefill: { disclaimer: true, disclaimerChanged: false, photoConsent: false, photoChanged: false, notices: {} }
+    }] : [] } });
+  });
+  await page.goto('/membership');
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('member@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Date of birth', exact: true }).first().fill('1990-01-01');
+  await page.getByRole('button', { name: 'Check', exact: true }).click();
+  await page.getByRole('button', { name: 'Alex Member', exact: true }).click();
+
+  await expect(page.getByRole('combobox', { name: 'Sex', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: /Paddle Scotland.*Number/i })).toHaveCount(0);
+});
+
+test('members can change or clear their Sex answer in My details, including JustGo records', async ({ page }) => {
+  let sex = 'other';
+  await page.addInitScript(() => window.sessionStorage.setItem('fcc-email-session-details', JSON.stringify({
+    token: 'verified-household-contact',
+    expiresAt: Date.now() + 60000
+  })));
+  const household = () => ({
+    id: 'HH-MEMBER', contactName: 'Alex Member', email: 'alex@example.test', justgo: true,
+    people: [{ memberId: 'M0001', firstName: 'Alex', lastName: 'Member', junior: false, sex, membership: 'Active member', photoConsent: null }]
+  });
+  await page.route('**/api/my-details', (route) => route.fulfill({ json: {
+    email: 'alex@example.test', households: [household()], purchases: [], monthlyPayments: []
+  } }));
+  await page.route('**/api/my-details/HH-MEMBER/sex/M0001', async (route) => {
+    sex = route.request().postDataJSON().sex;
+    return route.fulfill({ json: { success: true, changed: true, household: household() } });
+  });
+
+  await page.goto('/my-details');
+  const answer = page.getByRole('combobox', { name: 'Sex for Alex Member', exact: true });
+  await expect(answer).toHaveValue('other');
+  await answer.selectOption('female');
+  await expect(answer).toHaveValue('female');
+  await expect(page.getByRole('status')).toContainText('Sex answer saved');
+  await answer.selectOption('');
+  await expect(answer).toHaveValue('');
+  await expect(page.getByRole('status')).toContainText('Sex answer saved');
 });
 
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {

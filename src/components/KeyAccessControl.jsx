@@ -27,7 +27,7 @@ export default function KeyAccessControl({ member, adminUser, onChanged }) {
   return <form className="SpaceT4" onSubmit={submit}>
     <h4 className="CartItemTitle">Key access: {member.keyAccess}</h4>
     {member.keyAccessReason && <p className="text_container">Last reason: {member.keyAccessReason}</p>}
-    <p className="text_container">An admin revocation stops code emails even if this member buys key hire or is an inducted volunteer. It does not change payments. Rotate the codes to stop someone who already knows them.</p>
+    <p className="text_container">Revoking access stops code emails, not payments. Rotate codes they already know.</p>
     <label className="FormLabel">Reason (required)<textarea className="FormInput" required maxLength={1000} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></label>
     <button className="EditorCommand" disabled={busy}>{action === 'grant' ? 'Grant / restore key access' : 'Revoke key access'}</button>
     {error && <p className="StatusText StatusTextError" role="alert">{error}</p>}
