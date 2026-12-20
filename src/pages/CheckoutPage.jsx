@@ -15,6 +15,7 @@ import { applyConsentPrefill, sameNoticeVersions } from '../utils/consents';
 import { watchPublishedNotices } from '../utils/noticesClient';
 import { useConsentWording } from '../utils/consentWordingClient';
 import { PolicyTick } from '../components/NoticeDocument';
+import { SEX_OPTIONS } from '../utils/sex';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -245,6 +246,12 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
     : openToNonMembers && !held(person).some(requiresMembership) ? 'Attendee' : 'Member Details';
   const memberField = (id, key) => (event) => update(id, (candidate) => ({ ...candidate, [key]: event.target.value }));
   const memberCheck = (id, key) => (event) => update(id, (candidate) => ({ ...candidate, [key]: event.target.checked }));
+  const sexField = (candidate) => <label className="FormLabel">Sex
+    <select className="FormInput" value={candidate.sex ?? ''} onChange={memberField(candidate.id, 'sex')}>
+      <option value="">Choose</option>
+      {SEX_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>;
   const shownErrors = [...errors, ...(serverErrors || []).filter((message) => !errors.includes(message))];
   // Optional photo consent and the required disclaimer; a disclaimer whose wording changed must be ticked again.
   const consentChecks = (candidate, onCheck) => {
@@ -283,7 +290,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
           <div className="CheckoutDetails">
             <h1 className="page_heading_bold_1">Your receipt email</h1>
             <p className="text_container">We send your receipt and any voucher codes here. This is only the receipt address, so it can be different from the email on your membership. You will be asked for the membership email next.</p>
-            <label className="FormLabel">Receipt email
+            <label className="FormLabel">Receipt email<span aria-hidden="true"> *</span>
               <input className="FormInput" type="email" required maxLength={254} autoComplete="email" value={email} onChange={(event) => changeEmail(event.target.value)} placeholder="you@example.com" />
             </label>
           </div>
@@ -312,7 +319,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                   <div className="CheckoutNames">
                     {choices.map((name) => (
                       <button key={`${name.firstName} ${name.lastName}`} type="button" className="PrimaryActionButtonCompact"
-                        onClick={() => update(person.id, (candidate) => applyConsentPrefill({ ...candidate, returning: true, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob, verifiedDob: dobCheck.dob,
+                        onClick={() => update(person.id, (candidate) => applyConsentPrefill({ ...candidate, returning: true, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob, verifiedDob: dobCheck.dob, sex: '',
                           email: email.trim().toLowerCase(), guardian: { ...candidate.guardian, email: email.trim().toLowerCase() },
                           verifiedEmail: email.trim().toLowerCase(), verifiedName: normaliseName(`${name.firstName} ${name.lastName}`),
                           volunteerPreview: name.volunteer ? { volunteer: name.volunteer, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob } : null,
@@ -330,7 +337,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
             {person.returning ? (
               <>
                 <p className="text_container"><strong>{displayName(person)}</strong></p>
-                <label className="FormLabel">Confirm date of birth
+                <label className="FormLabel">Confirm date of birth<span aria-hidden="true"> *</span>
                   <input className="FormInput" type="date" required value={person.dob} onChange={field('dob')} />
                 </label>
                 <p className="CartItemMeta">We match this with your membership record. We never show other details.</p>
@@ -348,15 +355,16 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                 )}
                 {role === 'primary' && <p className="CartItemMeta">The first person is the family contact and must be an adult (18 or over). Their phone, email, address and emergency contact below are shared by everyone on this family membership (up to {FAMILY_MAX} people, at most {FAMILY_ADULT_MAX} adults).</p>}
                 <div className="CheckoutGrid">
-                  <label className="FormLabel">First name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.firstName} onChange={field('firstName')} /></label>
-                  <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} autoComplete="off" value={person.lastName} onChange={field('lastName')} /></label>
-                  <label className="FormLabel">Date of birth<input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(person, lines, role))} value={person.dob} onChange={field('dob')} />{ageProblem(person, lines, role) && <span className="StatusText StatusTextError">{ageProblem(person, lines, role)}</span>}</label>
-                  {role !== 'member' && !minor && <label className="FormLabel">Phone<input className="FormInput" type="tel" required maxLength={40} value={person.phone} onChange={field('phone')} /></label>}
-                  {role !== 'member' && !minor && <label className="FormLabel">Membership email<input className="FormInput" type="email" required maxLength={254} value={person.email} onChange={field('email')} /></label>}
-                  {role !== 'member' && !minor && <label className="FormLabel">Address<input className="FormInput" required maxLength={300} value={person.address} onChange={field('address')} /></label>}
-                  {role !== 'member' && !minor && <label className="FormLabel">Postcode<input className="FormInput" required maxLength={12} value={person.postcode} onChange={field('postcode')} /></label>}
-                  {!role && <label className="FormLabel CheckoutWideField">Paddle Scotland / JustGo membership number (if you have one)<input className="FormInput" maxLength={40} value={person.affiliationNumber} onChange={field('affiliationNumber')} /></label>}
-                  <label className="FormLabel">Swimming ability
+                  <label className="FormLabel">First name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={80} autoComplete="off" value={person.firstName} onChange={field('firstName')} /></label>
+                  <label className="FormLabel">Last name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={80} autoComplete="off" value={person.lastName} onChange={field('lastName')} /></label>
+                  <label className="FormLabel">Date of birth<span aria-hidden="true"> *</span><input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(person, lines, role))} value={person.dob} onChange={field('dob')} />{ageProblem(person, lines, role) && <span className="StatusText StatusTextError">{ageProblem(person, lines, role)}</span>}</label>
+                  {(memberships.length > 0 || held(person).some(grantsMembership)) && !person.returning && sexField(person)}
+                  {role !== 'member' && !minor && <label className="FormLabel">Phone<span aria-hidden="true"> *</span><input className="FormInput" type="tel" required maxLength={40} value={person.phone} onChange={field('phone')} /></label>}
+                  {role !== 'member' && !minor && <label className="FormLabel">Membership email<span aria-hidden="true"> *</span><input className="FormInput" type="email" required maxLength={254} value={person.email} onChange={field('email')} /></label>}
+                  {role !== 'member' && !minor && <label className="FormLabel">Address<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={300} value={person.address} onChange={field('address')} /></label>}
+                  {role !== 'member' && !minor && <label className="FormLabel">Postcode<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={12} value={person.postcode} onChange={field('postcode')} /></label>}
+                  {!role && <label className="FormLabel CheckoutWideField">Paddle Scotland Number<input className="FormInput" type="text" maxLength={40} value={person.affiliationNumber} onChange={field('affiliationNumber')} /></label>}
+                  <label className="FormLabel">Swimming ability<span aria-hidden="true"> *</span>
                     <select className="FormInput" required value={person.swimming} onChange={field('swimming')}>
                       <option value="">Choose</option>
                       {SWIMMING_LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -370,21 +378,21 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                   <fieldset className="CheckoutFieldset">
                     <legend>Parent / guardian (contact details and emergency contact)</legend>
                     <div className="CheckoutGrid">
-                      <label className="FormLabel">Name<input className="FormInput" required maxLength={120} value={person.guardian.name} onChange={nested('guardian', 'name')} /></label>
-                      <label className="FormLabel">Relationship<input className="FormInput" required maxLength={60} value={person.guardian.relationship} onChange={nested('guardian', 'relationship')} /></label>
-                      <label className="FormLabel">Phone<input className="FormInput" type="tel" required maxLength={40} value={person.guardian.phone} onChange={nested('guardian', 'phone')} /></label>
-                      <label className="FormLabel">Membership email<input className="FormInput" type="email" required maxLength={254} value={person.guardian.email} onChange={nested('guardian', 'email')} /></label>
-                      <label className="FormLabel">Address<input className="FormInput" required maxLength={300} value={person.guardian.address} onChange={nested('guardian', 'address')} /></label>
-                      <label className="FormLabel">Postcode<input className="FormInput" required maxLength={12} value={person.guardian.postcode} onChange={nested('guardian', 'postcode')} /></label>
+                      <label className="FormLabel">Name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={120} value={person.guardian.name} onChange={nested('guardian', 'name')} /></label>
+                      <label className="FormLabel">Relationship<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={60} value={person.guardian.relationship} onChange={nested('guardian', 'relationship')} /></label>
+                      <label className="FormLabel">Phone<span aria-hidden="true"> *</span><input className="FormInput" type="tel" required maxLength={40} value={person.guardian.phone} onChange={nested('guardian', 'phone')} /></label>
+                      <label className="FormLabel">Membership email<span aria-hidden="true"> *</span><input className="FormInput" type="email" required maxLength={254} value={person.guardian.email} onChange={nested('guardian', 'email')} /></label>
+                      <label className="FormLabel">Address<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={300} value={person.guardian.address} onChange={nested('guardian', 'address')} /></label>
+                      <label className="FormLabel">Postcode<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={12} value={person.guardian.postcode} onChange={nested('guardian', 'postcode')} /></label>
                     </div>
                   </fieldset>
                 ) : (
                   <fieldset className="CheckoutFieldset">
                     <legend>{role === 'primary' ? 'Family emergency contact' : 'Emergency contact'}</legend>
                     <div className="CheckoutGrid">
-                      <label className="FormLabel">Name<input className="FormInput" required maxLength={120} value={person.emergencyContact.name} onChange={nested('emergencyContact', 'name')} /></label>
-                      <label className="FormLabel">Relationship<input className="FormInput" required maxLength={60} value={person.emergencyContact.relationship} onChange={nested('emergencyContact', 'relationship')} /></label>
-                      <label className="FormLabel">Phone<input className="FormInput" type="tel" required maxLength={40} value={person.emergencyContact.phone} onChange={nested('emergencyContact', 'phone')} /></label>
+                      <label className="FormLabel">Name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={120} value={person.emergencyContact.name} onChange={nested('emergencyContact', 'name')} /></label>
+                      <label className="FormLabel">Relationship<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={60} value={person.emergencyContact.relationship} onChange={nested('emergencyContact', 'relationship')} /></label>
+                      <label className="FormLabel">Phone<span aria-hidden="true"> *</span><input className="FormInput" type="tel" required maxLength={40} value={person.emergencyContact.phone} onChange={nested('emergencyContact', 'phone')} /></label>
                     </div>
                   </fieldset>
                 )}
@@ -402,7 +410,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                     </div>
                     {member.returning ? <>
                       <p className="text_container"><strong>{displayName(member)}</strong> (existing member)</p>
-                      <label className="FormLabel">Confirm date of birth
+                      <label className="FormLabel">Confirm date of birth<span aria-hidden="true"> *</span>
                         <input className="FormInput" type="date" required value={member.dob} onChange={memberField(member.id, 'dob')} />
                       </label>
                       {verificationButton(member)}
@@ -414,10 +422,11 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                       <label className="CheckoutCheck"><input type="radio" name={`kind-${member.id}`} checked={member.junior === true} onChange={() => update(member.id, (candidate) => ({ ...candidate, junior: true }))} /> Under 18</label>
                     </fieldset>
                     <div className="CheckoutGrid">
-                      <label className="FormLabel">First name<input className="FormInput" required maxLength={80} autoComplete="off" value={member.firstName} onChange={memberField(member.id, 'firstName')} /></label>
-                      <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} autoComplete="off" value={member.lastName} onChange={memberField(member.id, 'lastName')} /></label>
-                      <label className="FormLabel">Date of birth<input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(member, lines, 'member'))} value={member.dob} onChange={memberField(member.id, 'dob')} />{ageProblem(member, lines, 'member') && <span className="StatusText StatusTextError">{ageProblem(member, lines, 'member')}</span>}</label>
-                      <label className="FormLabel">Swimming ability
+                      <label className="FormLabel">First name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={80} autoComplete="off" value={member.firstName} onChange={memberField(member.id, 'firstName')} /></label>
+                      <label className="FormLabel">Last name<span aria-hidden="true"> *</span><input className="FormInput" required maxLength={80} autoComplete="off" value={member.lastName} onChange={memberField(member.id, 'lastName')} /></label>
+                      <label className="FormLabel">Date of birth<span aria-hidden="true"> *</span><input className="FormInput" type="date" required aria-label="Date of birth" aria-invalid={Boolean(ageProblem(member, lines, 'member'))} value={member.dob} onChange={memberField(member.id, 'dob')} />{ageProblem(member, lines, 'member') && <span className="StatusText StatusTextError">{ageProblem(member, lines, 'member')}</span>}</label>
+                      {sexField(member)}
+                      <label className="FormLabel">Swimming ability<span aria-hidden="true"> *</span>
                         <select className="FormInput" required value={member.swimming} onChange={memberField(member.id, 'swimming')}>
                           <option value="">Choose</option>
                           {SWIMMING_LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

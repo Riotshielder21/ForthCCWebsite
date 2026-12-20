@@ -26,9 +26,10 @@ test('returning verification is bound to the checked email, name and date of bir
   assert.equal(returningVerificationMatches(person, 'other@example.com'), false);
   assert.equal(returningVerificationMatches({ ...person, firstName: 'Other' }, 'a@example.com'), false);
   assert.equal(returningVerificationMatches({ ...person, verifiedEmail: undefined }, 'a@example.com'), false);
-  const invalidated = invalidatePersonVerification({ ...person, volunteerPreview: { volunteer: { inducted: true } } });
+  const invalidated = invalidatePersonVerification({ ...person, sex: 'other', volunteerPreview: { volunteer: { inducted: true } } });
   assert.equal(returningVerificationMatches(invalidated, 'a@example.com'), false);
   assert.equal(invalidated.volunteerPreview, null);
+  assert.equal(invalidated.sex, '', 'the answer does not carry over to another identity');
   assert.equal(invalidated.firstName, person.firstName);
   assert.equal(returningVerificationMatches(blankPerson('new'), 'a@example.com'), true);
 });
@@ -197,7 +198,7 @@ test('an active record is preferred over an expired one', () => {
   assert.equal(matchMembership(who({}), { byEmail: records }).match.id, 'new');
 });
 
-test('returning members only confirm name, date of birth and the disclaimer', () => {
+test('returning members can check out without re-entering contact details', () => {
   const lines = [hire];
   const stub = { ...blankPerson('r'), lineIds: ['h1'], returning: true, firstName: 'Sam', lastName: 'Lee', dob: '1990-01-01', disclaimerAccepted: true };
   assert.deepEqual(personDetailErrors(stub, 'Person 1', lines, now), []);

@@ -308,7 +308,7 @@ await test('someone with no membership cannot buy an add-on alone', async () => 
 await test('adult membership plus boat hire is recorded on the membership, customer and order', async () => {
   const alex = email('alex');
   shared.alex = alex;
-  const basket = build(['membership-adult', 'boat-hire'], [adultDetails({ email: alex })]);
+  const basket = build(['membership-adult', 'boat-hire'], [adultDetails({ email: alex, sex: 'male' })]);
   assert.equal(basket.people.length, 1);
   shared.adultOrder = await buy(alex, basket);
   const [membership] = await membershipsFor(alex);
@@ -322,6 +322,7 @@ await test('adult membership plus boat hire is recorded on the membership, custo
   assert.equal(membership.household.emergencyContact.name, 'Pat Friend');
   assert.equal(Object.hasOwn(membership, 'email'), false);
   assert.equal(membership.medical, 'Asthma');
+  assert.equal(membership.sex, 'male');
   assert.equal(membership.justgoSyncStatus, 'pending');
   assert.deepEqual([membership.justgoUpload.status, membership.justgoUpload.attempts], ['queued', 0], 'queued for the guarded JustGo API uploader');
   assert.equal(Object.hasOwn(membership.justgoUpload, 'mode'), false, 'API uploads no longer select browser new-account or invitation modes');
@@ -337,7 +338,7 @@ await test('adult membership plus boat hire is recorded on the membership, custo
   assert.equal(order.status, 'paid');
   assert.equal(order.fulfilment.emailSent, true);
   assert.equal(order.people[0].membershipId, membership.id);
-  for (const field of ['firstName', 'lastName', 'dob', 'email', 'phone', 'address', 'medical', 'emergencyContact']) {
+  for (const field of ['firstName', 'lastName', 'dob', 'email', 'phone', 'address', 'medical', 'emergencyContact', 'sex']) {
     assert.equal(field in order.people[0], false, `the paid order holds a reference, not the ${field}`);
   }
   const customer = await call('GET', `/api/admin/customer?q=${encodeURIComponent(alex)}`, { headers: admin });
@@ -436,12 +437,13 @@ await test('a returning member can add an add-on with only name and date of birt
   const unknown = await checkout(shared.alex, build(['keyhire'], [{ ...returning, firstName: 'Zed', lastName: 'Unknown' }]));
   assert.equal(unknown.status, 409);
   assert.equal(unknown.json.code, 'returning_not_found');
-  const orderRef = await buy(shared.alex, build(['keyhire'], [returning]));
+  const orderRef = await buy(shared.alex, build(['keyhire'], [{ ...returning, sex: 'other' }]));
   const records = await membershipsFor(shared.alex);
   assert.equal(records.length, 1, 'no duplicate membership created');
   assert.deepEqual(records[0].entitlements.map((entry) => entry.productId).sort(), ['boat-hire', 'keyhire']);
   assert.equal(records[0].purchases.length, 2);
   assert.equal(records[0].household.address, '1 River Road', 'existing household details are not overwritten by the short form');
+  assert.equal(records[0].sex, 'male', 'an add-on purchase cannot change the membership answer');
   assert.equal(Object.hasOwn(records[0], 'address'), false, 'the member does not duplicate household contact details');
   const order = (await db.collection('orders').doc(orderRef).get()).data();
   assert.equal(order.people[0].existingMember, true);
@@ -767,8 +769,8 @@ await test('staff can retry the upload or mark it as done by hand, and failures 
 
 await test('family membership shares contact details and notes parents as the children\'s emergency contact', async () => {
   const family = email('family');
-  const adultTwo = { firstName: 'Casey', lastName: 'Adult', dob: yearsAgo(37), swimming: 'confident', junior: false, disclaimerAccepted: true, photoConsent: true, medical: '' };
-  const child = { firstName: 'Kit', lastName: 'Adult', dob: yearsAgo(9), swimming: 'basic', junior: true, disclaimerAccepted: true, photoConsent: false, medical: 'Hay fever' };
+  const adultTwo = { firstName: 'Casey', lastName: 'Adult', dob: yearsAgo(37), sex: 'female', swimming: 'confident', junior: false, disclaimerAccepted: true, photoConsent: true, medical: '' };
+  const child = { firstName: 'Kit', lastName: 'Adult', dob: yearsAgo(9), sex: 'prefer-not-to-say', swimming: 'basic', junior: true, disclaimerAccepted: true, photoConsent: false, medical: 'Hay fever' };
   const basket = build(['membership-family'], [adultDetails({ email: family, firstName: 'Drew', swimming: 'confident' }), adultTwo, child]);
   assert.equal(basket.people.length, 3);
   const orderRef = await buy(family, basket);
@@ -777,6 +779,10 @@ await test('family membership shares contact details and notes parents as the ch
   assert.equal(new Set(records.map((record) => record.householdId)).size, 1);
   assert.ok(records.every((record) => record.household.address === '1 River Road' && record.household.phone === '+447911123456'));
   const kid = records.find((record) => record.firstName === 'Kit');
+  assert.equal(kid.sex, 'prefer-not-to-say');
+  assert.equal(records.find((record) => record.firstName === 'Casey').sex, 'female');
+  assert.equal(Object.hasOwn(records.find((record) => record.firstName === 'Drew'), 'sex'), false);
+  assert.ok(records.every((record) => !Object.hasOwn(record.household, 'sex')), 'answers belong to a person, not a household');
   assert.equal(Object.hasOwn(kid, 'emergencyNote'), false);
   assert.equal(kid.household.emergencyContact.name, 'Pat Friend');
   assert.equal(kid.medical, 'Hay fever');
@@ -799,12 +805,28 @@ await test('checkout validation rejects bad details with a clear message', async
   await bad(build(['membership-junior'], [juniorDetails({ dob: yearsAgo(30) })]), /junior/i);
   await bad(build(['membership-junior'], [juniorDetails({ guardian: { ...juniorDetails().guardian, email: 'not-an-email' } })]), /guardian/);
   await bad(build(['membership-adult'], [adultDetails({ email: 'nope', swimming: '' })]), /swimming|email/);
+  await bad(build(['membership-adult'], [adultDetails({ email: email('bad'), sex: 'not-listed' })]), /listed option for Sex/);
   const threeAdults = build(['membership-family'], [adultDetails({ email: email('bad') }), { ...adultDetails({ firstName: 'B' }), junior: false }, { ...adultDetails({ firstName: 'C' }), junior: false }]);
   await bad(threeAdults, /at most 2 adults/);
   const childLead = build(['membership-family'], [adultDetails({ email: email('bad'), dob: yearsAgo(10) })]);
   await bad(childLead, /must be an adult/);
   const none = await checkout(email('bad'), { lines: build(['membership-adult'], []).lines, people: [] });
   assert.equal(none.status, 400);
+});
+
+await test('verified renewals neither ask for nor replace the Sex answer', async () => {
+  const address = email('sex-renewal');
+  const details = adultDetails({ email: address, firstName: 'Toni', lastName: 'Renewal', sex: 'other' });
+  const returning = { returning: true, firstName: details.firstName, lastName: details.lastName, dob: details.dob, disclaimerAccepted: true };
+  const year = clubYearOf();
+  const renewAt = (offset, person) => buy(address, build(['membership-adult'], [person]), {}, testNow(clubYearDates(year + offset).start));
+  await renewAt(0, details);
+  const [member] = await membershipsFor(address);
+  const reference = db.collection('memberships').doc(member.id);
+  await renewAt(1, { ...returning, sex: 'female' });
+  assert.equal((await reference.get()).data().sex, 'other');
+  await renewAt(2, returning);
+  assert.equal((await reference.get()).data().sex, 'other');
 });
 
 await test('discount codes: create, edit, scope, disable, apply', async () => {
@@ -1802,7 +1824,7 @@ await test('a membership-included product makes each buyer a member, by age, unt
     return { lines, people: assignLines([], lines, makeId).map((person) => ({ ...person, ...details })) };
   };
   const adultEmail = email('included-adult');
-  const adult = adultDetails({ firstName: 'Ida', lastName: 'Included', email: adultEmail });
+  const adult = adultDetails({ firstName: 'Ida', lastName: 'Included', email: adultEmail, sex: 'female' });
   const orderRef = await buy(adultEmail, basket(courseId, 'EVENTS', adult));
   const order = (await db.collection('orders').doc(orderRef).get()).data();
   assert.equal(order.items[0].membershipRule, 'included');
@@ -1810,6 +1832,7 @@ await test('a membership-included product makes each buyer a member, by age, unt
   const member = (await db.collection('memberships').doc(order.people[0].membershipId).get()).data();
   assert.equal(member.status, 'active');
   assert.equal(member.membershipTier, 'adult');
+  assert.equal(member.sex, 'female', 'new members through a membership-included product can answer the optional question');
   assert.equal(member.contactOnly, undefined);
   assert.equal(member.grantMembership, undefined, 'the checkout flag is not copied onto the member');
   assert.equal(member.validUntil.toDate().getUTCMonth(), 2, 'membership runs to 1 March');

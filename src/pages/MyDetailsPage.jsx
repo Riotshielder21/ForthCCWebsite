@@ -6,6 +6,7 @@ import { useConsentWording } from '../utils/consentWordingClient';
 import { NoticeDocument } from '../components/NoticeDocument';
 import EmailCodeSignIn from '../components/EmailCodeSignIn';
 import PurchaseReceipt from '../components/PurchaseReceipt';
+import { SEX_OPTIONS } from '../utils/sex';
 
 const formFor = (household) => ({
   phone: household.phone, address: household.address, postcode: household.postcode,
@@ -39,6 +40,34 @@ function PhotoConsentChoices({ household, onSaved }) {
     {household.people.map((person) => <label key={person.memberId} className="CheckoutCheck">
       <input type="checkbox" checked={person.photoConsent === true} disabled={busy} onChange={change(person)} />
       {' '}{person.firstName} {person.lastName}{person.junior ? ' (under 18)' : ''}{person.photoConsent === null ? ' (not answered yet)' : ''}
+    </label>)}
+    {error && <p className="StatusTextError" role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+  </fieldset>;
+}
+
+function SexChoices({ household, onSaved }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const change = (person) => async (event) => {
+    const sex = event.target.value;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result = await sessionRequest('details', `/api/my-details/${encodeURIComponent(household.id)}/sex/${encodeURIComponent(person.memberId)}`,
+        { method: 'PUT', body: { sex } });
+      onSaved(result.household);
+      setMessage(`${person.firstName} ${person.lastName}: Sex answer saved.`);
+    } catch (saveError) { setError(saveError.message); } finally { setBusy(false); }
+  };
+  return <fieldset className="CheckoutFieldset SpaceT4">
+    <legend>Sex</legend>
+    {household.people.map((person) => <label key={person.memberId} className="FormLabel">
+      Sex for {person.firstName} {person.lastName}{person.junior ? ' (under 18)' : ''}
+      <select className="FormInput" value={person.sex} disabled={busy} onChange={change(person)}>
+        <option value="">Choose</option>
+        {SEX_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
     </label>)}
     {error && <p className="StatusTextError" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
@@ -83,6 +112,7 @@ function HouseholdEditor({ household, onSaved, onEmailChanged }) {
     <ul className="text_container">{household.people.map((person) => <li key={person.memberId}>
       {person.firstName} {person.lastName} ({person.memberId}) · {person.membership}
     </li>)}</ul>
+    <SexChoices household={household} onSaved={onSaved} />
     <PhotoConsentChoices household={household} onSaved={onSaved} />
     {household.justgo ? <p className="text_container">This membership is managed in JustGo. Please update your details in JustGo; changes reach the club at the next sync.</p> : <>
       <form className="FormContainer FormBody" onSubmit={save}>

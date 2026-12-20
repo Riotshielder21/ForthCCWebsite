@@ -600,13 +600,15 @@
   }
 
   .FormCodeInput {
-    @apply flex-grow border rounded-xl px-4 py-3 focus:outline-none transition-colors;
+    @apply flex-grow min-w-0 border rounded-xl px-3 py-3 focus:outline-none transition-colors;
     background: var(--fcc-color-surface-subtle);
     font-size: 10px;
     font-weight: 900;
     letter-spacing: 0.18em;
     text-transform: uppercase;
   }
+
+  .FormCodeInput::placeholder { letter-spacing: normal; }
 
   .FormCodeInputIdle {
     @apply border-slate-200 focus:border-slate-900;
@@ -2155,7 +2157,8 @@
 
 .CheckoutCheck:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
 
-.CartSummary .PromoSection { margin-top: 0; margin-bottom: 1rem; }
+.CartSummary .PromoSection { margin-top: 0; }
+.CartSummary .PromoSection:not(:last-child) { margin-bottom: 1rem; }
 .CartSummary .StatusText {
   text-transform: none;
   letter-spacing: normal;
@@ -2179,7 +2182,7 @@
   .CartControls .BillingToggle { margin-bottom: 0.25rem; }
   .CartControls .BillingToggleButton { padding-top: 0.5rem; padding-bottom: 0.5rem; }
   .CartSummary { padding-top: 0.5rem; padding-bottom: 0.5rem; }
-  .CartSummary .PromoSection { margin-bottom: 0.25rem; }
+  .CartSummary .PromoSection:not(:last-child) { margin-bottom: 0.25rem; }
   .CartSummary .CartSummaryTotal { font-size: 1.75rem; }
   .CartSummary .CartBreakdownLabel { margin-bottom: 0; }
   .CartSummary .CartBreakdown { margin-bottom: 0.25rem; padding-bottom: 0.25rem; }

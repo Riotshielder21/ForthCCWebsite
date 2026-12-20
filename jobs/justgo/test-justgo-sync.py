@@ -33,7 +33,8 @@ website = memberships.document(f"MEM-SYNC-{run}")
 website.set({
     "firstName": "Alex", "lastName": "Tester", "searchName": "alex tester", "email": alex_email, "dob": "1988-05-05",
     "phone": "07700 900111", "address": "1 River Road", "postcode": "EH1 1AA", "status": "active", "source": "website",
-    "justgoSyncStatus": "pending", "emergencyContact": {"name": "Pat Friend", "phone": "07700 900222", "relationship": "Friend"},
+    "justgoSyncStatus": "pending", "sex": "prefer-not-to-say",
+    "emergencyContact": {"name": "Pat Friend", "phone": "07700 900222", "relationship": "Friend"},
     "subscriptionItems": [{"productId": "boat-hire", "name": "ANNUAL BOAT & KIT HIRE"}], "keyAccess": {"source": "purchase"}, "medical": "Asthma",
 })
 
@@ -94,6 +95,7 @@ assert alex["membershipNumber"] == f"FCC-{number_existing}", "staff see the FCC 
 assert alex["address"] == "1 River Road" and alex["phone"] == "07700 900111", "website contact details not overwritten"
 assert alex["emergencyContact"]["name"] == "Pat Friend", "website emergency contact not overwritten"
 assert alex["subscriptionItems"][0]["productId"] == "boat-hire" and alex["keyAccess"] and alex["medical"] == "Asthma", "website-only data kept"
+assert alex["sex"] == "prefer-not-to-say", "JustGo sync must preserve the club's optional Sex answer"
 assert alex["source"] == "website" and alex["searchName"] == "alex tester"
 assert alex["status"] == "active"
 assert alex["justgoMemberId"] == ids["alex"] and alex["justgoProfile"]["clubLinked"] is True and alex["justgoProfile"]["emailVerified"] is True

@@ -103,7 +103,7 @@ try {
   await db.collection('households').doc('HH-MEMBER').set({ contactName: 'Casey Member', contactRelationship: 'Member', email: member.email, phone: '+447911123464',
     address: '1 Quay', postcode: 'EH1 1AA', emergencyContact: { name: 'Robin Member', relationship: 'Partner', phone: '+447911123465' } });
   await db.collection('memberships').doc('M0001').set({ firstName: member.firstName, lastName: member.lastName, dob: member.dob, householdId: 'HH-MEMBER',
-    status: 'active', renewalMethod: 'website', validUntil: Timestamp.fromDate(clubYearDates(year).end) });
+    status: 'active', renewalMethod: 'website', sex: 'female', validUntil: Timestamp.fromDate(clubYearDates(year).end) });
   await db.collection('membershipTerms').doc(`M0001_${year}`).set({ membershipId: 'M0001', clubYear: year, items: [{ productId: 'boat-hire' }] });
   await db.collection('households').doc('HH-JUSTGO').set({ contactName: 'Jo Go', email: 'jo@example.test', phone: '1', address: 'a', postcode: 'b', emergencyContact: null });
   await db.collection('memberships').doc('M0002').set({ firstName: 'Jo', lastName: 'Go', dob: '1970-01-01', householdId: 'HH-JUSTGO', status: 'active', justgoSyncStatus: 'synced' });
@@ -351,6 +351,7 @@ try {
   const mine = await call('/api/my-details', { session: detailsSession });
   assert.equal(mine.data.households.length, 1);
   assert.equal(mine.data.households[0].people[0].membership, 'Active member');
+  assert.equal(mine.data.households[0].people[0].sex, 'female');
   assert.deepEqual(mine.data.purchases.map((order) => order.orderRef), ['FCC-NOW'], 'only paid orders since renewals opened');
   assert.deepEqual(mine.data.purchases[0].items[0].personNames, ['Casey Member'], 'order people resolve from the member record');
   assert.equal(mine.data.purchases[0].items[0].price, 45);
@@ -364,6 +365,22 @@ try {
   const justgoSession = await signIn('jo@example.test', 'details', '1970-01-01');
   assert.equal((await call('/api/my-details', { session: justgoSession })).data.households[0].justgo, true);
   assert.equal((await call('/api/my-details/HH-JUSTGO', { method: 'PATCH', session: justgoSession, body: update })).status, 409);
+
+  const sex = (householdId, memberId, answer, session = detailsSession) => call(`/api/my-details/${householdId}/sex/${memberId}`,
+    { method: 'PUT', session, body: { sex: answer } });
+  assert.equal((await sex('HH-MEMBER', 'M0001', 'unlisted')).status, 400);
+  assert.equal((await sex('HH-MEMBER', 'M0001', null)).status, 400);
+  assert.equal((await sex('HH-JUSTGO', 'M0002', 'other')).status, 404, 'another household cannot be changed');
+  assert.equal((await sex('HH-MEMBER', 'M0002', 'other')).status, 404, 'a person outside the household cannot be changed');
+  assert.equal((await sex('HH-MEMBER', 'M0001', 'other')).status, 200);
+  assert.equal((await db.collection('memberships').doc('M0001').get()).data().sex, 'other');
+  assert.equal((await sex('HH-MEMBER', 'M0001', 'other')).data.changed, false, 'the same answer again changes nothing');
+  const changes = await db.collection('selfServiceChanges').where('memberId', '==', 'M0001').get();
+  assert.equal(changes.docs.filter((document) => document.data().fields.includes('sex')).length, 1, 'answers are audited without copying the value');
+  assert.equal((await sex('HH-MEMBER', 'M0001', '')).data.household.people[0].sex, '');
+  assert.equal(Object.hasOwn((await db.collection('memberships').doc('M0001').get()).data(), 'sex'), false, 'blank clears the answer');
+  assert.equal((await sex('HH-JUSTGO', 'M0002', 'prefer-not-to-say', justgoSession)).status, 200, 'JustGo members can update their club-record answer here');
+  assert.equal((await db.collection('memberships').doc('M0002').get()).data().sex, 'prefer-not-to-say');
 
   // Photo and video consent is the club's record, so every household can give or withdraw it, JustGo ones included.
   const photos = (householdId, memberId, body, session = detailsSession) => call(`/api/my-details/${householdId}/photo-consent/${memberId}`, { method: 'PUT', session, body });
