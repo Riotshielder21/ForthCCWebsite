@@ -487,6 +487,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
             {draft.pricingMode === 'subscription' && <>
               <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.allowMonthly === true} onChange={(event) => updateDraft('allowMonthly', event.target.checked)} /> Allow monthly payments</label>
               <p className="text_container text_container_note">{draft.allowMonthly ? 'Customers can pay monthly by direct debit, or yearly every 1 March.' : 'Customers pay yearly, every 1 March.'}</p>
+              <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.seasonalAnnualPricing !== false} onChange={(event) => updateDraft('seasonalAnnualPricing', event.target.checked)} /> Annualise over a 9-month season instead of 12 months</label>
               <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.hasAnnualDiscount} onChange={(event) => updateDraft('hasAnnualDiscount', event.target.checked)} /> 20% off when paid yearly</label>
               <label className="FormLabel AdminCheckbox"><input type="checkbox" checked={draft.thresholdProration !== false} onChange={(event) => updateDraft('thresholdProration', event.target.checked)} /> Reduce the first yearly payment in 20% steps</label>
               <p className="text_container text_container_note">{draft.thresholdProration !== false

@@ -87,7 +87,7 @@ test('a replacement invitation link opens its own basket with the credit, once',
   await page.goto(`/membership#replace=${token}&amp;item=gold-sub&amp;billing=annual`);
   const linkBasket = page.getByRole('dialog', { name: 'Your subscription replacement' });
   await expect(linkBasket.getByText('£155.00 a year, paid until 15 March 2027.')).toBeVisible();
-  await expect(linkBasket.getByText(/covers 14 days after 1 March 2027, so £5\.95 comes off/)).toBeVisible();
+  await expect(linkBasket.getByText(/covers 14 days after 1 March 2027, so £5\.95 comes off .*£210\.05 on 1 March 2027, then £216\.00 every 1 March/)).toBeVisible();
   await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
   await expect(page).toHaveURL(/\/membership$/);
   expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);

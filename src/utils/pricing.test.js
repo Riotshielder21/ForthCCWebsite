@@ -47,10 +47,10 @@ test('percentage discount excludes membership but includes services', () => {
 test('flat subscription savings are deducted once without annual stacking', () => {
   // 1 October is past 40% of the club year, so the first annual payment is 60% of a year.
   const result = calculateCart([subscription], true, { type: 'flat', discountValue: 5 }, now);
-  assert.equal(result.total, 144);
-  assert.equal(result.promoDiscountValue, 36);
+  assert.equal(result.total, 108);
+  assert.equal(result.promoDiscountValue, 27);
   assert.equal(result.annualSaving, 0);
-  assert.equal(result.recurringYearlyTotal, 240, 'then twelve discounted months a year, without the annual discount');
+  assert.equal(result.recurringYearlyTotal, 180, 'the 1 March payment uses standard shop pricing');
 });
 
 test('voucher credit does not reduce future monthly subscription payments', () => {
@@ -89,10 +89,10 @@ test('buying both membership years starts auto-renew after the last prepaid year
 
 test('annual discounts still apply before voucher credit', () => {
   const result = calculateCart([subscription], true, { type: 'credit', discountValue: 60 }, now);
-  assert.equal(result.subtotal, 144);
-  assert.equal(result.total, 84);
-  assert.equal(result.annualSaving, 36);
-  assert.equal(result.recurringYearlyTotal, 240, 'credit never reduces the yearly payments');
+  assert.equal(result.subtotal, 108);
+  assert.equal(result.total, 48);
+  assert.equal(result.annualSaving, 27);
+  assert.equal(result.recurringYearlyTotal, 180, 'credit never reduces the yearly payments');
 });
 
 test('credit skips memberships and is consumed in cart order across eligible items', () => {
@@ -177,13 +177,13 @@ test('flat annual subscription discounts stack with annual savings only when exp
 
   assert.deepEqual(
     [withoutStacking.subtotal, withoutStacking.total, withoutStacking.annualSaving, withoutStacking.promoDiscountValue],
-    [180, 144, 0, 36]
+    [135, 108, 0, 27]
   );
   assert.deepEqual(
     [withStacking.subtotal, withStacking.total, withStacking.annualSaving, withStacking.promoDiscountValue],
-    [144, 115.2, 36, 28.8]
+    [108, 86.4, 27, 21.6]
   );
-  assert.deepEqual([withoutStacking.recurringYearlyTotal, withStacking.recurringYearlyTotal], [240, 240],
+  assert.deepEqual([withoutStacking.recurringYearlyTotal, withStacking.recurringYearlyTotal], [180, 180],
     'a code covers only this club year: the 1 March payment is next year\'s full price');
 });
 
@@ -202,16 +202,23 @@ test('annual subscriptions charge the rest of the club year in 20% steps, then t
   const at = (date, product = subscription) => calculateCart([product], true, null, date);
   // A fifth of the 2026/27 club year has gone on 13 May, two fifths on 25 July, three on 6 October, four on 18 December.
   assert.deepEqual([[2026, 2, 1], [2026, 4, 12], [2026, 4, 13], [2026, 6, 25], [2026, 9, 6], [2026, 11, 17], [2026, 11, 18], [2027, 1, 28]]
-    .map(([year, month, day]) => at(new Date(year, month, day, 12)).total), [240, 240, 192, 144, 96, 96, 48, 48]);
+    .map(([year, month, day]) => at(new Date(year, month, day, 12)).total), [180, 180, 144, 108, 72, 72, 36, 36]);
   const february = at(new Date(2027, 1, 28));
-  assert.deepEqual([february.subtotal, february.annualSaving, february.recurringYearlyTotal, february.recurringMonthlyTotal], [48, 12, 240, 0]);
+  assert.deepEqual([february.subtotal, february.annualSaving, february.recurringYearlyTotal, february.recurringMonthlyTotal], [36, 9, 180, 0]);
   assert.equal(february.items[0].firstDebit.toISOString(), '2027-03-01T00:00:00.000Z');
   assert.deepEqual(february.recurringSchedule.map(({ interval, amount, firstCharge }) => [interval, amount, firstCharge.toISOString()]),
-    [['year', 240, '2027-03-01T00:00:00.000Z']]);
+    [['year', 180, '2027-03-01T00:00:00.000Z']]);
   const unprorated = at(new Date(2027, 1, 28), { ...subscription, thresholdProration: false });
-  assert.deepEqual([unprorated.total, unprorated.recurringYearlyTotal], [240, 240], 'a product can opt out and charge the full year');
+  assert.deepEqual([unprorated.total, unprorated.recurringYearlyTotal], [180, 180], 'a product can opt out of proration');
   const annualOnly = { ...subscription, allowMonthly: false };
-  assert.equal(calculateCart([annualOnly], false, null, new Date(2027, 1, 28)).recurringYearlyTotal, 240, 'annual-only subscriptions are yearly in a monthly basket');
+  assert.equal(calculateCart([annualOnly], false, null, new Date(2027, 1, 28)).recurringYearlyTotal, 180, 'annual-only subscriptions are yearly in a monthly basket');
+});
+
+test('turning off seasonal pricing restores twelve months without changing the annual discount or monthly price', () => {
+  const product = { ...subscription, seasonalAnnualPricing: false };
+  const yearly = calculateCart([product], true, null, now);
+  assert.deepEqual([yearly.total, yearly.annualSaving, yearly.recurringYearlyTotal], [144, 36, 240]);
+  assert.equal(calculateCart([product], false, null, now).recurringMonthlyTotal, 25);
 });
 
 test('prorated service pricing drops to 60% on 1 October', () => {
@@ -284,7 +291,7 @@ test('monthly items charge the joining-month share now and are debited from the 
   assert.deepEqual(october.recurringSchedule.map(({ interval, amount, clubYear }) => [interval, amount, clubYear]), [['month', 25, 2026]]);
   const upFront = calculateCart([subscription], true, null, new Date(2026, 9, 9));
   // Three fifths of the club year have gone, so 40% of the year price, which already has 20% off for paying up front.
-  assert.equal(upFront.total, 96);
+  assert.equal(upFront.total, 72);
 });
 
 test('monthly items bought in February carry on from 1 March', () => {
@@ -300,10 +307,10 @@ test('subscription labels state the first payment and what follows until cancell
   assert.equal(label(new Date('2026-10-28T12:00:00Z')), 'Rest of October now (80% off), then £25.00 a month from 1 Nov 2026 until you cancel');
   assert.equal(label(new Date('2027-01-15T12:00:00Z')), 'Rest of January now (40% off), then £25.00 a month from 1 Feb 2027 until you cancel');
   assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'next'), '£25.00 a month from 1 Mar 2027 until you cancel');
-  assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'this', true), 'Rest of the club year now (80% off), then £240.00 a year from 1 Mar 2027 until you cancel');
-  assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'next', true), '£240.00 a year from 1 Mar 2027 until you cancel');
+  assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'this', true), 'Rest of the club year now (80% off), then £180.00 a year from 1 Mar 2027 until you cancel');
+  assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'next', true), '£180.00 a year from 1 Mar 2027 until you cancel');
   assert.equal(label(new Date('2027-01-15T12:00:00Z'), 'this', true, { ...subscription, thresholdProration: false }),
-    'This club year now, then £240.00 a year from 1 Mar 2027 until you cancel');
+    'This club year now, then £180.00 a year from 1 Mar 2027 until you cancel');
 });
 
 test('next year: membership and up-front items are charged now; subscriptions start on 1 March', () => {
@@ -322,7 +329,7 @@ test('next year: membership and up-front items are charged now; subscriptions st
   assert.deepEqual(result.recurringSchedule.map(({ interval, firstCharge, amount }) => [interval, firstCharge.toISOString(), amount]),
     [['month', '2027-03-01T00:00:00.000Z', 25]]);
   const annualNextYear = calculateCart([{ ...subscription, clubYearPart: 'next' }], true, null, january);
-  assert.deepEqual([annualNextYear.total, annualNextYear.recurringYearlyTotal], [0, 240], 'the card is saved now and the year is charged on 1 March');
+  assert.deepEqual([annualNextYear.total, annualNextYear.recurringYearlyTotal], [0, 180], 'the card is saved now and the year is charged on 1 March');
   assert.deepEqual(expandPeopleLines([{ id: 'p', lineIds: ['m', 's', 'b'] }], [{ lineId: 'b', clubYearChoice: 'both' }])[0].lineIds, ['m', 's', 'b', 'b~next']);
 });
 
@@ -334,7 +341,7 @@ test('payments in a later club year are quoted at the shop price, without this y
   assert.deepEqual([monthly.monthlyAmount, monthly.renewalAmount, monthly.renewsAt.toISOString()], [15, 30, '2027-03-01T00:00:00.000Z']);
   assert.match(monthly.label, /then £15\.00 a month from 1 Nov 2026 and £30\.00 a month from 1 Mar 2027 until you cancel/);
   const yearly = calculateCart([gold], true, half, new Date('2027-01-10T12:00:00Z')).items[0];
-  assert.deepEqual([yearly.yearlyAmount, yearly.renewalAmount], [288, undefined], 'all its yearly payments are in later club years');
+  assert.deepEqual([yearly.yearlyAmount, yearly.renewalAmount], [216, undefined], 'all its yearly payments are in later club years');
   const volunteer = calculateCart([{ ...gold, basePrice: 10, volunteerOriginalPrice: 30, volunteerBenefit: true }], false, null, new Date('2027-02-05T12:00:00Z')).items[0];
   assert.equal(volunteer.monthlyAmount, 30, 'bought in February, the first full payment is on 1 March: next year\'s price');
   const nextYear = calculateCart([{ ...gold, clubYearPart: 'next' }], false, half, new Date('2027-01-10T12:00:00Z')).items[0];
@@ -347,5 +354,5 @@ test('a subscription bought in January for this year pays this year\'s price unt
   const monthly = calculateCart([gold], false, null, january).items[0];
   assert.deepEqual([monthly.monthlyAmount, monthly.renewalAmount], [30, 32]);
   assert.match(monthly.label, /£30\.00 a month from 1 Feb 2027 and £32\.00 a month from 1 Mar 2027 until you cancel/);
-  assert.equal(calculateCart([gold], true, null, january).items[0].yearlyAmount, 307.2, 'the 1 March yearly payment is next year\'s price: 32 × 12 less 20%');
+  assert.equal(calculateCart([gold], true, null, january).items[0].yearlyAmount, 230.4, 'the 1 March yearly payment is next year\'s price: 32 × 9 less 20%');
 });

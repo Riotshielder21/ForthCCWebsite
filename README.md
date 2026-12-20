@@ -50,6 +50,8 @@ Gift codes are held without a timed expiry once checkout is recorded, preventing
 
 **Subscription receipts.** Each paid monthly or yearly subscription payment emails the payer a club receipt listing the items paid under the person each is for, once per Stripe invoice. Subscriptions set up outside this site on the same Stripe account are receipted too.
 
+In the product editor, **Annualise over a 9-month season instead of 12 months** is checked by default. It sets the yearly price without changing the billing dates or monthly payments. The separate 20% annual discount still applies where enabled: £25 per month × 9 × 80% = £180 per year.
+
 **Bookwhen subscription replacement.** The [replacement runbook](DEPLOYMENT.md#website-replacement-subscriptions-sandbox) covers test mode and the controlled, one-at-a-time live pilot. Monthly subscriptions are replaced by monthly ones and yearly by yearly. The unused part of the old subscription's last payment is credited at checkout, and the old subscription is stopped only after the replacement is verified. Live replacement remains disabled unless explicitly enabled in deployment settings.
 
 **Failed payments.** Stripe retries. The site emails the member on each failure, and on the last one sends compact first-party links to restart the monthly payments or confirm they are stopping. A failed one-off bank payment gets compact retry and cancel links too; older long links still work. Restarting buys the stopped items again from now, monthly or yearly as before, and does not wait for the renewal window. Each case appears under **Needs attention** for staff ([attention.js](src/server/attention.js)).

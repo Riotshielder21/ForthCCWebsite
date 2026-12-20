@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { replacementSummary } from './replacementSummary.js';
+import { calculateCart } from './pricing.js';
 
 const march = '2027-03-01T00:00:00.000Z';
 const yearlyLine = { displayPrice: 48, yearlyAmount: 240, firstDebit: march };
 
 test('a yearly replacement paid past 1 March saves the card and takes the overlap off the first payment', () => {
-  const summary = replacementSummary({ interval: 'year', credit: { cardOnly: true, creditPence: 595, coveredDays: 14, firstChargeAt: march } }, yearlyLine);
+  const [blue] = calculateCart([{ category: 'SUBSCRIPTIONS', pricingMode: 'subscription', basePrice: 25, hasAnnualDiscount: true }],
+    true, null, new Date('2026-12-20T12:00:00Z')).items;
+  const summary = replacementSummary({ interval: 'year', credit: { cardOnly: true, creditPence: 595, coveredDays: 14, firstChargeAt: march } }, blue);
   assert.equal(summary.nowPence, 0);
-  assert.match(summary.text[1], /covers 14 days after 1 March 2027, so £5\.95 comes off .*£234\.05 on 1 March 2027/);
+  assert.match(summary.text[1], /covers 14 days after 1 March 2027, so £5\.95 comes off .*£174\.05 on 1 March 2027, then £180\.00 every 1 March/);
 });
 
 test('a yearly replacement ending before 1 March pays only for the gap, capped at the line price', () => {

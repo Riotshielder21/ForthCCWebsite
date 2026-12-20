@@ -81,7 +81,7 @@ test('a migration volunteer price covers only the chosen holder and ends with th
   assert.equal(result.lines[0].volunteerBenefit, undefined);
   assert.equal(holders[0].volunteer, undefined);
   assert.equal(calculateCart(result.lines, false, null, now).items[0].renewalAmount, 30);
-  assert.equal(calculateCart(result.lines, true, null, now).items[0].yearlyAmount, 360);
+  assert.equal(calculateCart(result.lines, true, null, now).items[0].yearlyAmount, 270);
   assert.equal(applyReplacementVolunteerPrice(lines, holders, tiers, { ...offer, hours: 20 }, 'line', now).lines[0].basePrice, 25);
   assert.equal(applyReplacementVolunteerPrice(lines, holders, tiers, offer, 'line', new Date('2028-03-01T00:00:00Z')).lines[0].basePrice, 30);
   assert.equal(applyReplacementVolunteerPrice([{ ...lines[0], clubYearPart: 'next' }], holders, tiers, offer, 'line', now).lines[0].basePrice, 30);

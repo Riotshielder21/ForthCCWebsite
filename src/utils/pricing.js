@@ -1,6 +1,7 @@
 import { DISCOUNTS } from '../constants/products.js';
 import { clubYearOf, clubYearDates, clubYearKind, clubYearLabel, firstRecurringCharge, fullMonthsAfterCurrent, joiningShare, thresholdShare } from './clubYear.js';
 import { bundleAccessEnd, groupBundleLines } from './bundles.js';
+import { annualSubscriptionMonths } from './catalogue.js';
 
 // Prorated items drop to 60% from 1 October, when five months of the club year (Oct–Feb) remain.
 export const PRORATED_MONTHS = 5;
@@ -47,7 +48,7 @@ export const withMembershipAutoRenew = (lines, people, enabled = true, now = new
 
 const monthName = (date) => date.toLocaleDateString('en-GB', { month: 'long', timeZone: 'Europe/London' });
 
-/** "£25.00 a month from 1 Dec 2026" or "£240.00 a year from 1 Mar 2027": payments that carry on until cancelled. */
+/** "£25.00 a month from 1 Dec 2026" or "£180.00 a year from 1 Mar 2027": payments that carry on until cancelled. */
 export const recurringText = ({ amount, interval, firstCharge }) =>
   `£${Number(amount).toFixed(2)} a ${interval === 'year' ? 'year' : 'month'} from ${dayLabel(firstCharge)}`;
 
@@ -106,19 +107,20 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
       : item.category !== 'MEMBERSHIP';
     const flat = promoEligible && promo?.type === 'flat' && pricingMode === 'subscription';
     const monthly = flat ? Math.max(0, item.basePrice - promo.discountValue) : item.basePrice;
+    const annualMonths = subscription ? annualSubscriptionMonths(item) : 1;
     const annualRate = item.hasAnnualDiscount && (!flat || promo.allowsAnnualStacking) ? 1 - DISCOUNTS.ANNUAL : 1;
     let subtotalPrice = item.basePrice;
     let displayPrice = subtotalPrice;
     let annualSaving = 0;
     let promoSaving = 0;
     let monthlyRate = monthlyBilling ? monthly : 0;
-    let yearlyRate = interval === 'year' ? money(monthly * 12 * annualRate) : 0;
+    let yearlyRate = interval === 'year' ? money(monthly * annualMonths * annualRate) : 0;
     const yearShareNow = item.thresholdProration === false ? 1 : yearShare;
     const firstShare = !subscription ? 0 : oneOffMonthly ? 1 : nextYear ? (lineRecurring ? 0 : 1) : monthlyBilling ? share : yearShareNow;
     let label = 'One-off';
     const yearLabel = kind && (renewalOpen || nextYear) ? `Club year ${clubYearLabel(clubYear)}` : 'Club Year';
     if (subscription) {
-      const months = monthlyBilling || oneOffMonthly ? firstShare : 12 * firstShare;
+      const months = monthlyBilling || oneOffMonthly ? firstShare : annualMonths * firstShare;
       const rate = monthlyBilling || oneOffMonthly ? 1 : annualRate;
       subtotalPrice = money(item.basePrice * months * rate);
       displayPrice = money(monthly * months * rate);
@@ -147,7 +149,7 @@ export const calculateCart = (cart, isAnnual, promo = null, now = new Date(), { 
     // (`nextYearPrice`, see yearPrices); the volunteer price for that year can only lower them (see renewalPrice).
     const renewsAt = interval ? clubYearDates((clubYear ?? currentYear) + 1).start : null;
     const shopMonthly = item.nextYearPrice ?? item.volunteerOriginalPrice ?? item.basePrice;
-    const renewalRate = interval === 'year' ? money(shopMonthly * 12 * (item.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1)) : money(shopMonthly);
+    const renewalRate = interval === 'year' ? money(shopMonthly * annualMonths * (item.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1)) : money(shopMonthly);
     if (interval && firstCharge >= renewsAt) {
       if (monthlyBilling) monthlyRate = renewalRate;
       else yearlyRate = renewalRate;

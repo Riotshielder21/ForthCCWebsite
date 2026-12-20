@@ -612,8 +612,8 @@ await test('multiple copies of shop services can be bought by different members 
   const now = new Date();
   const monthsRemaining = Math.max(1, (now.getMonth() >= 2 ? 1 : 0) * 12 + 2 - now.getMonth());
   const boatPrice = monthsRemaining <= 5 ? 51 : 85;
-  // Paid yearly: the rest of this club year in 20% steps of twelve months, less the annual discount; the full year follows on 1 March.
-  const goldPrice = Math.round(30 * 12 * 0.8 * thresholdShare(now) * 100) / 100;
+  // Paid yearly: the rest of this club year in 20% steps of nine months, less the annual discount; the full year follows on 1 March.
+  const goldPrice = Math.round(30 * 9 * 0.8 * thresholdShare(now) * 100) / 100;
   assert.equal(order.totalPence, Math.round(((25 + boatPrice + 40) * 2 + goldPrice) * 100), 'each member and product line is priced, including the annual gold subscription');
   assert.equal(order.totalPence, order.items.reduce((total, item) => total + item.pricePence, 0));
   assert.ok(order.items.every((item) => Number.isInteger(item.pricePence) && !('price' in item)), 'order lines hold whole pence');
@@ -2170,12 +2170,12 @@ await test('yearly subscriptions take the rest of the club year now, then the fu
   const details = adultDetails({ firstName: 'Yan', lastName: 'Yearly', email: payer });
   const first = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub'], [details]), 'this'), { billingMode: 'annual' }, autumn));
   const gold = first.items.find((item) => item.id === 'gold-sub');
-  // 10 October: three fifths of the club year have gone, so 40% of twelve discounted months (£288).
-  assert.deepEqual([gold.pricePence, gold.yearlyPence, gold.yearly, gold.interval], [11520, 28800, true, 'year']);
+  // 10 October: three fifths of the club year have gone, so 40% of nine discounted months (£216).
+  assert.deepEqual([gold.pricePence, gold.yearlyPence, gold.yearly, gold.interval], [8640, 21600, true, 'year']);
   assert.deepEqual(first.subscriptionPlan.groups.map(({ interval, firstDebitAt }) => [interval, firstDebitAt.toMillis()]), [['year', thisYear.end.getTime()]]);
   const [subscriptionId] = first.stripeSubscriptionIds;
   const stored = (await db.collection('subscriptions').doc(subscriptionId).get()).data();
-  assert.deepEqual([stored.interval, stored.cancelAt, stored.items[0].yearlyAmount, stored.items[0].interval], ['year', null, 288, 'year']);
+  assert.deepEqual([stored.interval, stored.cancelAt, stored.items[0].yearlyAmount, stored.items[0].interval], ['year', null, 216, 'year']);
   const second = await orderData(await buy(payer, lessonFor('Yara'), { billingMode: 'annual' }, autumn));
   assert.deepEqual(second.stripeSubscriptionIds, [subscriptionId], 'items paid yearly with the same details and the same next payment join it');
 });
@@ -2812,7 +2812,7 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   await db.collection('memberships').doc(member.id).update({ volunteer: { inducted: true, years: { [autumnYear]: { active: true, tier: '40', hours: 40 } } } });
   assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
   const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
-  assert.match(mail.body, /\(Vera Volunteer\): £144\.00 a year if Vera volunteers again, otherwise £288\.00 a year/, 'both prices until she signs up again');
+  assert.match(mail.body, /\(Vera Volunteer\): £108\.00 a year if Vera volunteers again, otherwise £216\.00 a year/, 'both prices until she signs up again');
   assert.match(mail.html, />Confirm volunteering for Vera</);
   const [, key, basket] = /\/subscription\?all=([a-f0-9]{64})&basket=([a-f0-9]{64})/.exec(mail.body);
   await db.collection('renewalConfirmations').doc(sha256(key)).update({ expiresAt: Timestamp.fromDate(new Date(`${autumnYear + 1}-04-01T00:00:00Z`)) });
@@ -2825,10 +2825,10 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   const confirmed = await call('POST', `/api/renewal-confirmation/${key}`, { body: {}, headers: january });
   assert.equal(confirmed.status, 200, confirmed.text);
   assert.deepEqual([confirmed.json.problems, confirmed.json.volunteers[0].renewed, confirmed.json.subscriptions[0].status], [[], true, 'confirmed']);
-  assert.equal(confirmed.json.subscriptions[0].items[0].nextPrice, '£144.00 a year');
+  assert.equal(confirmed.json.subscriptions[0].items[0].nextPrice, '£108.00 a year');
   const volunteered = (await db.collection('memberships').doc(member.id).get()).data().volunteer.years[autumnYear + 1];
   assert.deepEqual([volunteered.active, volunteered.tier], [true, '40'], 'signed up again with the same hours');
-  assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].yearlyAmount, 144, 'the 1 March payment is the volunteer price');
+  assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].yearlyAmount, 108, 'the 1 March payment is the volunteer price');
   assert.equal((await call('GET', `/api/renewals/${basket}`, { headers: january })).status, 200, 'the basket link it leads to works');
   assert.equal((await call('GET', `/api/renewal-confirmation/${'0'.repeat(64)}`, { headers: january })).status, 404);
 });

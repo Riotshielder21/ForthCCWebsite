@@ -1,4 +1,5 @@
 import { DISCOUNTS } from '../constants/products.js';
+import { annualSubscriptionMonths } from './catalogue.js';
 import { clubYearDates, clubYearOf, fullMonthsAfterCurrent, nextFirst } from './clubYear.js';
 import { PRORATED_MONTHS } from './pricing.js';
 import { applyVolunteerBenefits } from './volunteering.js';
@@ -35,14 +36,15 @@ export const nextChargeYear = (item, now = new Date()) =>
 
 /**
  * An existing subscription item is lowered to the volunteer price from its next payment, or removed at the end of the
- * paid period when the benefit makes it free. `volunteerPrice` is a monthly price; a yearly item is compared with twelve
- * months, less the annual discount when the product has one.
+ * paid period when the benefit makes it free. `volunteerPrice` is a monthly price; a yearly item is compared with the
+ * product's annualised months, less the annual discount when the product has one.
  */
 export const subscriptionAdjustment = ({ item, volunteerPrice, product = null }) => {
   if (item.status !== 'active' || item.cancelScheduledAt || volunteerPrice === null) return null;
   const yearly = item.interval === 'year';
   const current = Number(yearly ? item.yearlyAmount : item.monthlyAmount);
-  const price = yearly ? Math.round(volunteerPrice * 12 * (product?.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1) * 100) / 100 : volunteerPrice;
+  const months = product && isSubscription(product) ? annualSubscriptionMonths(product) : 12;
+  const price = yearly ? Math.round(volunteerPrice * months * (product?.hasAnnualDiscount ? 1 - DISCOUNTS.ANNUAL : 1) * 100) / 100 : volunteerPrice;
   const to = Math.min(current, price);
   if (to >= current) return null;
   return to === 0 ? { action: 'remove', from: current, to: 0 } : { action: 'reprice', from: current, to };
