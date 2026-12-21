@@ -52,6 +52,10 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill(route.request().postDataJSON().confirmNewEmail
     ? { json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026, newEmail: true } }
     : { status: 409, json: { error: 'This is not the email your invitation was sent to.', code: 'new-email' } }));
+  await page.route('**/api/subscription-replacement/details', (route) => route.fulfill({ json: {
+    productIds: ['gold-sub'], interval: 'month', hours: 40, year: 2026,
+    credit: { interval: 'month', paidPence: 1500, paidUntil: '2026-12-28T00:00:00.000Z', unusedDays: 10, yearDays: 365, cardOnly: false, firstChargeAt: null }
+  } }));
   await page.goto('/checkout');
   await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
   await expect(page.getByText('Step 1 of 5')).toBeVisible();
@@ -76,6 +80,11 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   await select.selectOption('gold-one');
   await expect(rows.nth(0)).toContainText('£15.00 a month');
   await expect(rows.nth(1)).toContainText('£30.00 a month');
+  // The replaced line shows today's price after credit (10 days of £15 × 12 over 365 = £4.93 off the £9.00 part month).
+  await expect(rows.nth(0).locator('.ReviewPrice')).toHaveText('£4.07');
+  const other = (await rows.nth(1).locator('.ReviewPrice').innerText()).replace('£', '');
+  await expect(page.locator('.CartSummaryTotal')).toHaveText(`Total £${(4.07 + Number(other)).toFixed(2)}`);
+  await expect(page.getByText('Credit: £4.93 (10 days at £15.00 a month)')).toBeVisible();
   expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
 });
 

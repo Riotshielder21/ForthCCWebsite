@@ -21,7 +21,7 @@ import { SEX_OPTIONS } from '../utils/sex';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {},
-  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', replacementCreditText = [], replacementNeedsNewEmail = false, onReplacementConfirmNewEmail, onReplacementLineChange, onReplacementOfferRetry }) {
+  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', replacement = null, replacementNeedsNewEmail = false, onReplacementConfirmNewEmail, onReplacementLineChange, onReplacementOfferRetry }) {
   const { disclaimer: DISCLAIMER, photoVideo: PHOTO_CONSENT } = useConsentWording();
   const text = { back: 'Back to basket', review: 'Review and pay', submit: 'Continue to payment', submitting: 'Starting payment…', ...labels };
   const addOnLines = lines.filter((line) => needsPerson(line) && !isMembership(line));
@@ -512,7 +512,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                       {' '}It applies to one person only and does not sign them up as a volunteer.{' '}
                       <a href="/volunteering" target="_blank" rel="noopener">Find out about volunteering</a>.
                     </p>}
-                    {replacementCreditText.map((line) => <p key={line} className="CartItemMeta">{line}</p>)}
+                    {replacement && <ul className="LinkBasketPoints">{replacement.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
                     <p className="CartItemMeta">Your unused payment credit is checked again and shown on the secure payment page before you confirm.</p>
                   </>}
             </div>}
@@ -529,7 +529,8 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                     const parts = pricedItems.filter((item) => item.sourceLineId === line.lineId);
                     const trip = parts.reduce((sum, item) => sum + (item.tripSaving || 0), 0);
                     const promo = parts.reduce((sum, item) => sum + (item.promoSaving || 0), 0);
-                    const price = parts.reduce((sum, item) => sum + item.displayPrice, 0) + trip + promo;
+                    const replaced = replacement?.lineId === line.lineId ? replacement : null;
+                    const price = replaced ? replaced.nowPence / 100 : parts.reduce((sum, item) => sum + item.displayPrice, 0) + trip + promo;
                     const monthly = parts.reduce((sum, item) => sum + (item.recurringMonthlyCost || 0), 0);
                     const yearly = parts.reduce((sum, item) => sum + (item.recurringYearlyCost || 0), 0);
                     const holders = people.filter((candidate) => candidate.lineIds.includes(line.lineId)).map(personLabel);
@@ -540,8 +541,8 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                           <span className="ReviewPrice">{money(price)}</span>
                         </div>
                         {(holders.length > 0 || monthly > 0 || yearly > 0) && <p className="CartItemMeta">{[holders.join(', '), monthly > 0 ? `then ${money(monthly)} a month until you cancel` : '',
-                          yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
-                        {line.lineId === replacementLineId && parts.map((part) => <p key={part.lineId} className="CartItemMeta">{part.label}</p>)}
+                          replaced?.label ? `then ${replaced.label} until you cancel` : yearly > 0 ? `then ${money(yearly)} a year from ${parts.find((item) => item.interval === 'year')?.firstDebit?.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) || '1 March'} until you cancel` : ''].filter(Boolean).join(' · ')}</p>}
+                        {line.lineId === replacementLineId && !replaced && parts.map((part) => <p key={part.lineId} className="CartItemMeta">{part.label}</p>)}
                         {line.bundle?.recurring === false && parts.map((part) => <p key={part.lineId} className="CartItemMeta">{part.label}</p>)}
                         {line.bundleGift && <p className="CartItemMeta">Gift code valid for 12 months, emailed after payment. No recurring payments. Stock is checked when the recipient redeems.</p>}
                         {trip > 0 && <div className="ReviewRow ReviewDiscount"><span>{tripDiscountText(parts.flatMap((item) => item.tripDiscountReasons || []), tripDiscounts)}</span><span>-{money(trip)}</span></div>}

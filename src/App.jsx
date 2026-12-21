@@ -722,6 +722,13 @@ export default function App() {
     };
   })();
 
+  // The replacement line as checkout shows it: what it costs today after credit, and its points, once the offer is checked.
+  const checkoutReplacement = (() => {
+    if (!replacementOffer || !replacementLineId) return null;
+    const summary = replacementSummary(currentReplacement?.details, calculations.items.find((part) => part.sourceLineId === replacementLineId));
+    return summary && { lineId: replacementLineId, ...summary };
+  })();
+
   const renderPage = () => {
     if (currentPage === 'order-lookup') return <OrderLookupPage />;
     if (currentPage === 'payment-success') return <PaymentSuccessPage />;
@@ -739,7 +746,7 @@ export default function App() {
           serverErrors={bundleError ? [bundleError, ...checkoutErrors] : checkoutErrors}
           focusPersonId={focusPersonId}
           busy={checkoutBusy}
-          total={calculations.total - (replacementOffer && replacementLineId === linkBasket?.lineIds[0] ? (linkView?.creditPence || 0) / 100 : 0)}
+          total={calculations.total - (checkoutReplacement ? (checkoutReplacement.normalPence - checkoutReplacement.nowPence) / 100 : 0)}
           pricedItems={calculations.items}
           membershipAutoRenew={membershipAutoRenew}
           onMembershipAutoRenewChange={setMembershipAutoRenew}
@@ -755,7 +762,7 @@ export default function App() {
           onReplacementConfirmNewEmail={() => setReplacementNewEmail(replacementEmail)}
           replacementCandidates={replacementCandidates}
           replacementLineId={replacementLineId}
-          replacementCreditText={linkView?.replacement?.lines || []}
+          replacement={checkoutReplacement}
           onReplacementLineChange={setReplacementLineChoice}
           onReplacementOfferRetry={() => setReplacementOfferRetry((value) => value + 1)}
         />
