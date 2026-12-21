@@ -14,6 +14,9 @@ test('copying makes an independent unsaved product without private or server-man
   const voucher = copyCatalogueItem({ id: 'voucher', category: 'VOUCHERS', name: 'Voucher',
     voucherScope: { categories: ['EVENTS'], productIds: ['course'] } }, 'P00006', 110, []);
   assert.deepEqual(voucher.voucherScope, { categories: ['EVENTS'], productIds: ['course'] });
+  const subscription = copyCatalogueItem({ id: 'sessions', category: 'SUBSCRIPTIONS', name: 'Sessions',
+    seasonalAnnualPricing: false }, 'P00007', 120, []);
+  assert.equal(subscription.seasonalAnnualPricing, false);
   assert.throws(() => copyCatalogueItem({ id: 'membership-adult', category: 'MEMBERSHIP' }, 'new', 10, []), /cannot be copied/);
   assert.throws(() => copyCatalogueItem({ id: 'gold-sub', category: 'SUBSCRIPTIONS' }, 'new', 10, []), /cannot be copied/);
   assert.throws(() => copyCatalogueItem({ id: 'locker', category: 'SERVICES' }, 'new', 10, [{ productIds: ['locker'] }]), /cannot be copied/);

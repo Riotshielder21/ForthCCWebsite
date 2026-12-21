@@ -122,9 +122,9 @@ stops the old subscription only after the paid replacement is verified. The full
 not been run; the first live members are a supervised pilot, not a bulk migration. A live payment is not
 automatically refunded if a problem is found; staff must review and refund it in Stripe as appropriate.
 
-An annual replacement with more than 300 days left uses Stripe Setup Checkout: it saves the card without
-taking a payment now, then schedules the first annual payment for 1 March after the old paid-through club
-year. No £0.01 charge is made.
+An annual replacement paid until on or after the coming 1 March uses Stripe Setup Checkout: it saves the
+card without taking a payment now and schedules the first annual payment for that 1 March, less a credit
+for any days the old subscription covers after it. No £0.01 charge is made.
 
 #### 1. Send yourself a preview
 
@@ -221,8 +221,8 @@ the recorded verification details are rejected and must be reviewed rather than 
    and invoices, and to cancel subscriptions. The CLI's read-only key cannot do that. Keep these staging
    settings out of the default production deploy, which does not configure them.
 2. In your shell, keep the settings from steps 1 and 2. Also set `STRIPE_REPLACEMENT_TEST_PROJECT`,
-   `STRIPE_REPLACEMENT_TEST_URL` and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
-   base64url). Use Firebase Application Default Credentials for the same isolated Firestore project
+   `STRIPE_REPLACEMENT_TEST_URL`, `STRIPE_REPLACEMENT_API_URL` (the staging API's HTTPS address) and
+   `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes, base64url). Use Firebase Application Default Credentials for the same isolated Firestore project
    as the staging API. Start with only one eligible synthetic subscription for the test inbox:
 
    ```bash
@@ -256,8 +256,10 @@ delete the invitation or ask the subscriber to pay again until its outcome is kn
 Before sending any live invitation:
 
 1. Publish the approved privacy and data-retention notices. Version 1 covers the data collected and its
-   storage terms. The invitation and any checkout must use the exact billing email already on the Source
-   subscription.
+   storage terms. The invitation goes to the exact billing email already on the Source subscription.
+   Checkout normally uses it too; a different email works only after the subscriber ticks to confirm it, and
+   the original billing email is then told once the old subscription stops (a failed notice is raised in
+   **Needs attention**).
 2. Verify the approved old-price-to-website-product mapping and both Stripe account IDs. The live Source
    key must be restricted to the required account/subscription/invoice reads and subscription cancellation.
    The production Destination API must use its normal live Stripe key and webhook.
@@ -268,7 +270,8 @@ Before sending any live invitation:
 4. With production Firestore Application Default Credentials, set `WEBSITE_ISLIVE=true`,
    `STRIPE_REPLACEMENT_ENABLED=true`, `STRIPE_REPLACEMENT_LIVE_PROJECT`, `STRIPE_REPLACEMENT_LIVE_URL`
    (exactly the `PUBLIC_SITE_URL` origin), `STRIPE_SOURCE_ACCOUNT_ID`, `STRIPE_DEST_ACCOUNT_ID`,
-   `STRIPE_REPLACEMENT_SOURCE_KEY`, and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
+   `STRIPE_REPLACEMENT_SOURCE_KEY`, `STRIPE_REPLACEMENT_API_URL` (the production Cloud Run API's HTTPS
+   address, for the public shop prices) and `STRIPE_REPLACEMENT_TOKEN_SECRET` (at least 32 random bytes,
    base64url). Keep the token secret private.
 5. Preview exactly one member without sending email. This makes read-only Stripe requests and prints the
    proposed plain-text and HTML email with a non-working placeholder link; it does not print the member's
@@ -286,7 +289,19 @@ Before sending any live invitation:
    ```
 
    This sends to the billing email on that single Stripe subscription. It does not print the address or
-   enumerate other Source subscriptions. Repeat the preview/send sequence for the next person only after
+   enumerate other Source subscriptions. The emailed link opens a full-screen link basket with the mapped
+   replacement subscription fixed, billing locked to the link, and the old subscription's paid-until date
+   and credit (from `POST /api/subscription-replacement/details`, using the token alone). Other shop items
+   can be added; checkout starts only from the link basket and still verifies the token and billing email (or a
+   different email the subscriber has ticked to confirm).
+   Once the old subscription is stopped (or a local preview completes) the link is refused. Renewal, retry
+   and restart links use the same full-screen basket with club year and billing fixed by the link.
+   Each link item lists short points: its old price (the current subscription; last year's payment and full
+   price for a renewal; the earlier order or subscription for a retry or restart), the new website price, and
+   the change. A replacement also lists the original cost, days remaining, days in the new club year (or days
+   to cover to 1 March), the credit and the cost for next year. The invitation email gives the same points
+   from the API's public shop prices
+   (`/api/availability`, `/api/volunteer-benefits`), including any invitation volunteer rate. Repeat the preview/send sequence for the next person only after
    reconciling the first result.
 6. Stay available while the member checks out. Verify the Destination payment/setup, subscription price
    and next billing date, the Source cancellation, and any carried-forward Stripe balance. If a Stripe
@@ -315,12 +330,15 @@ the mailbox before taking further action, because the message may have been sent
 remain for manual review. Live invitations are not enabled.
 
 **Replacement credit.** Checkout rechecks the old subscription's last payment and credits what it will not
-use: for monthly, the whole unused days of that payment; for yearly, the unused share of the year in 20%
-steps, rounded down (for example, 2 months left of 12 is under 20%, so no credit). The credit comes off
-the replaced products' first payment, and anything left is carried forward to the next payments once
-the old subscription has stopped. With more than 300 days of a yearly payment left, nothing is charged
-at checkout: the card is saved and the first yearly payment is taken on the 1 March after the paid year
-ends. If the last payment cannot be checked, checkout refuses and nothing is charged. The new
+use, priced at the **new** item's annualised price (yearly price ÷ days in that club year, or monthly price
+× 12 ÷ 365), not at what was paid. Monthly: the whole unused days of that payment come off the first payment, and anything left is
+carried forward to the next payments once the old subscription has stopped. Yearly, measured against the
+coming 1 March: if the old year is paid until on or after it (including 300+ days left), nothing is
+charged at checkout, the card is saved, and the days covered after 1 March are carried forward as a
+Stripe customer balance that comes off the first yearly payment on 1 March. If it ends before 1 March,
+checkout charges only the gap from its end to 1 March, pro rata of the yearly price and capped at the
+normal basket price, then yearly payments start on 1 March. Local preview invitations may carry a
+`previewPlan` (`paidPence`, `start`, `end` in unix seconds) so the emulator shows the same credit. If the last payment cannot be checked, checkout refuses and nothing is charged. The new
 subscriptions then follow the normal rules: monthly payments on the 1st, yearly on 1 March, until the
 member cancels.
 

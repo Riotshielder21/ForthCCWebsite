@@ -49,9 +49,13 @@ test('a migration volunteer rate follows one chosen household subscription on a 
     window.sessionStorage.setItem('fcc-checkout-draft', JSON.stringify(draft));
   }, { token, draft });
   await page.route('**/api/volunteer-benefits', (route) => route.fulfill({ json: { tiers: DEFAULT_VOLUNTEER_BENEFITS } }));
-  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill({
-    json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026 }
-  }));
+  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill(route.request().postDataJSON().confirmNewEmail
+    ? { json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026, newEmail: true } }
+    : { status: 409, json: { error: 'This is not the email your invitation was sent to.', code: 'new-email' } }));
+  await page.route('**/api/subscription-replacement/details', (route) => route.fulfill({ json: {
+    productIds: ['gold-sub'], interval: 'month', hours: 40, year: 2026,
+    credit: { interval: 'month', paidPence: 1500, paidUntil: '2026-12-28T00:00:00.000Z', unusedDays: 10, yearDays: 365, cardOnly: false, firstChargeAt: null }
+  } }));
   await page.goto('/checkout');
   await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
   await expect(page.getByText('Step 1 of 5')).toBeVisible();
@@ -63,6 +67,9 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   }
   await expect(page.getByRole('heading', { name: 'Who are the add-ons for?' })).toBeVisible();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('This is not the email your invitation was sent to.')).toBeVisible();
+  await page.getByLabel(/I am the subscriber and want to use payer@example\.test/).check();
+  await expect(page.getByText('Using payer@example.test for your new subscription. We will let the original billing email know.')).toBeVisible();
   const select = page.getByLabel('Apply the replacement to');
   await expect(select).toBeVisible();
   await expect(page.getByText(/does not sign them up as a volunteer/)).toBeVisible();
@@ -73,7 +80,49 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   await select.selectOption('gold-one');
   await expect(rows.nth(0)).toContainText('£15.00 a month');
   await expect(rows.nth(1)).toContainText('£30.00 a month');
+  // The replaced line shows today's price after credit (10 days of £15 × 12 over 365 = £4.93 off the £9.00 part month).
+  await expect(rows.nth(0).locator('.ReviewPrice')).toHaveText('£4.07');
+  const other = (await rows.nth(1).locator('.ReviewPrice').innerText()).replace('£', '');
+  await expect(page.locator('.CartSummaryTotal')).toHaveText(`Total £${(4.07 + Number(other)).toFixed(2)}`);
+  await expect(page.getByText('Credit: £4.93 (10 days at £15.00 a month)')).toBeVisible();
   expect(await select.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await select.evaluate((element) => element.clientWidth));
+});
+
+test('a replacement invitation link opens its own basket with the credit, once', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00Z'));
+  const token = `${'c'.repeat(64)}.${'d'.repeat(64)}`;
+  await page.route('**/api/subscription-replacement/details', (route) => route.fulfill({ json: {
+    productIds: ['gold-sub'], interval: 'year',
+    credit: { interval: 'year', paidPence: 15500, paidUntil: '2027-03-15T00:00:00.000Z', unusedDays: 84, cardOnly: true,
+      firstChargeAt: '2027-03-01T00:00:00.000Z', coveredDays: 14, nextYearDays: 366 }
+  } }));
+  await page.goto(`/membership#replace=${token}&amp;item=gold-sub&amp;billing=annual`);
+  const linkBasket = page.getByRole('dialog', { name: 'Your subscription replacement' });
+  for (const point of ['Original cost: £155.00 a year', 'Paid until 15 March 2027: 84 days remaining', '14 days in the new club year from 1 March 2027',
+    'Credit: £8.26 (14 days at £216.00 a year)', 'Cost for next year: £207.74 on 1 March 2027 (£216.00 less credit)']) {
+    await expect(linkBasket.getByText(point, { exact: true })).toBeVisible();
+  }
+  await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
+  await expect(linkBasket.getByText('Up £61.00 a year from your current £155.00 a year')).toBeVisible();
+  await expect(page).toHaveURL(/\/membership$/);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBe(token);
+
+  await linkBasket.getByRole('button', { name: 'Add other items' }).click();
+  await expect(linkBasket).toHaveCount(0);
+  await page.getByRole('button', { name: /^Open basket/ }).click();
+  const basket = page.getByRole('dialog', { name: 'Your Basket' });
+  await expect(basket.getByText('Billing follows your replacement link: yearly')).toBeVisible();
+  await expect(basket.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' })).toHaveCount(0);
+  await basket.getByRole('button', { name: 'Back to your replacement' }).click();
+  await expect(linkBasket).toBeVisible();
+
+  await linkBasket.getByRole('button', { name: 'Add other items' }).click();
+  await page.reload();
+  await expect(linkBasket.getByRole('heading', { name: 'GOLD SUBSCRIPTION' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await linkBasket.getByRole('button', { name: 'Not now – remove this from my basket' }).click();
+  await expect(linkBasket).toHaveCount(0);
+  expect(await page.evaluate(() => window.sessionStorage.getItem('fcc-subscription-replacement'))).toBeNull();
 });
 
 test('returning to a page loads published edits without a full reload', async ({ page }) => {
@@ -546,18 +595,35 @@ test('the mobile basket uses one code field and keeps annual renewal wording sho
   await expect(total).toBeVisible();
 });
 
-test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+test('a renewal link opens its own basket with the club year and billing fixed by the link', async ({ page }) => {
   await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
   await page.route('**/api/renewals/example', (route) => route.fulfill({ json: {
     email: 'alex@example.test', renewalYear: 2027, billingMode: 'monthly',
-    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' }],
-    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold'] }]
+    items: [{ id: 'gold-sub', lineId: 'gold', clubYearChoice: 'next' },
+      { id: 'membership-adult', lineId: 'member', clubYearChoice: 'next', previousPrice: { paidPence: 1500, fullPence: 2000, interval: 'clubYear' } }],
+    people: [{ id: 'alex', firstName: 'Alex', lastName: 'Example', dob: '1990-01-01', returning: true, lineIds: ['gold', 'member'] }]
   } }));
   await page.goto('/membership?renew=example');
+  const linkBasket = page.getByRole('dialog', { name: 'Your renewal' });
+  const membership = linkBasket.locator('.CartItemCard').filter({ hasText: 'CLUB MEMBERSHIP — ADULT' });
+  await expect(membership.getByText('Last year: £15.00 (full price £20.00)')).toBeVisible();
+  await expect(membership.getByText('Next year: £25.00, then £25.00 a year from 1 March 2028')).toBeVisible();
+  await expect(membership.getByText('Up £5.00 a year on this year\'s full price')).toBeVisible();
+  await expect(linkBasket.getByText('£30.00 a month from 1 Mar 2027 until you cancel').first()).toBeVisible();
+  await expect(linkBasket.getByRole('combobox')).toHaveCount(0);
+  await expect(linkBasket.getByRole('button', { name: 'Monthly', exact: true })).toHaveCount(0);
+  await expect(linkBasket.getByRole('button', { name: 'Continue to renew' })).toBeEnabled();
+});
+
+test('basket billing details appear below the club-year selector at narrow and wide widths', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-15T12:00:00Z') });
+  await page.goto('/membership');
+  await page.getByRole('button', { name: 'Add GOLD SUBSCRIPTION to basket', exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
   const card = page.locator('.CartItemCard').filter({ hasText: 'GOLD SUBSCRIPTION' });
   const selector = card.getByRole('combobox', { name: 'Club year for GOLD SUBSCRIPTION' });
   const details = card.locator('.CartItemMeta');
-  await expect(details).toContainText('£30.00 a month from 1 Mar 2027 until you cancel');
+  await expect(details).toBeVisible();
 
   for (const width of [390, 1200]) {
     await page.setViewportSize({ width, height: 800 });

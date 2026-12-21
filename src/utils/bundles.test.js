@@ -21,12 +21,12 @@ test('one annual bundle charge lists each item and allocates its discount withou
   const parts = expandClubYearLines([...lines, { ...products[2], lineId: 'separate' }]);
   const priced = calculateCart(parts, false, null, now);
   assert.deepEqual(priced.items.map((item) => item.interval), ['year', undefined, 'month']);
-  assert.equal(priced.items[0].yearlyAmount, 120);
+  assert.equal(priced.items[0].yearlyAmount, 90);
   assert.equal(priced.bundleDiscountValue, 10.01);
-  assert.deepEqual(priced.items.slice(0, 2).map((item) => item.displayPrice), [111.42, 18.57]);
+  assert.deepEqual(priced.items.slice(0, 2).map((item) => item.displayPrice), [81.81, 18.18]);
   const stored = priced.items.map((item) => ({ ...item, pricePence: Math.round(item.displayPrice * 100) }));
   assert.deepEqual(checkoutChargeLines(stored)[0], {
-    lineId: 'purchase', name: 'Starter (annual bundle)', description: 'Kit hire, Club tee (M)', pricePence: 12999
+    lineId: 'purchase', name: 'Starter (annual bundle)', description: 'Kit hire, Club tee (M)', pricePence: 9999
   });
   assert.equal(checkoutChargeLines(stored).length, 2);
 });
@@ -84,7 +84,7 @@ test('gift purchase charges the full term without access; redemption is free and
   const giftSelection = { ...selection, bundleItems: gift.bundleItems, bundleTerm: gift.bundleTerm };
   const date = new Date('2026-12-19T12:00:00Z');
   const purchased = bundleGiftLine(gift, products, giftSelection, date);
-  assert.equal(purchased.basePrice, 130);
+  assert.equal(purchased.basePrice, 100);
   assert.equal(purchased.type, 'voucher');
   assert.equal(purchased.bundle, undefined);
   assert.equal(calculateCart([purchased], false, null, date).recurringSchedule.length, 0);

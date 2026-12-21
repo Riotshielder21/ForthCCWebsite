@@ -1,6 +1,7 @@
 import { ageOn, sanitizePerson } from './checkout.js';
 import { NEXT_YEAR_LINE_SUFFIX } from './pricing.js';
 import { groupBundleLines } from './bundles.js';
+import { orderLinePrice } from './linkPrices.js';
 
 /**
  * Failed payments. Stripe retries a failed monthly debit on its own schedule (Billing → Revenue recovery → Retries) and
@@ -65,6 +66,7 @@ export const retryBasket = (order, currentYear) => {
       ...(item.bundle ? { bundle: item.bundle } : {}), ...(item.giftCode ? { giftCode: item.giftCode } : {}),
       ...(item.bundleGift ? { bundleGift: item.bundleGift } : {}) };
     if (item.clubYear) { group.clubYear = true; group.years.add(item.clubYear); }
+    group.lines = [...(group.lines || []), item];
     groups.set(lineId, group);
   }
   const items = [];
@@ -74,13 +76,15 @@ export const retryBasket = (order, currentYear) => {
     const choices = yearly.map((part) => choiceFor(part.years, currentYear));
     if (choices.some((choice) => !choice || choice !== choices[0])) continue;
     const clubYearChoice = choices.length ? { clubYearChoice: choices[0] } : {};
+    const price = orderLinePrice(parts.flatMap((part) => part.lines || []).filter((line) => !line.clubYear || line.clubYear >= currentYear));
+    const previousPrice = price.paidPence > 0 ? { previousPrice: price } : {};
     if (bundle) {
       items.push({ id: bundle.id, lineId: bundle.lineId, ...clubYearChoice, bundleTerm: bundle.term, bundleItems: parts.map((part) => part.id),
-        ...(bundle.recurring === false ? { bundleRecurring: false } : {}), ...(parts[0].giftCode ? { giftCode: parts[0].giftCode } : {}),
+        ...(bundle.recurring === false ? { bundleRecurring: false } : {}), ...(parts[0].giftCode ? { giftCode: parts[0].giftCode } : {}), ...previousPrice,
         bundleSizes: Object.fromEntries(parts.filter((part) => part.size).map(({ id, size }) => [id, size])) });
     } else {
       const { id, lineId, size } = parts[0];
-      items.push({ id, lineId, ...(size ? { size } : {}), ...clubYearChoice,
+      items.push({ id, lineId, ...(size ? { size } : {}), ...clubYearChoice, ...previousPrice,
         ...(parts[0].bundleGift ? { bundleGift: true, bundleItems: parts[0].bundleGift.bundleItems, bundleTerm: parts[0].bundleGift.bundleTerm } : {}) });
     }
     parts.forEach((part) => kept.add(part.lineId));
@@ -107,7 +111,10 @@ export const restartBasket = (record, members, currentYear, makeId, now = new Da
     const holders = (item.membershipIds || []).filter((id) => byId.has(id));
     if (!item.productId || !holders.length) continue;
     const lineId = makeId();
-    items.push({ id: item.productId, lineId, clubYearChoice });
+    const yearly = (item.interval || record.interval) === 'year';
+    const paidPence = Math.round(Number(yearly ? item.yearlyAmount : item.monthlyAmount) * 100);
+    items.push({ id: item.productId, lineId, clubYearChoice,
+      ...(paidPence > 0 ? { previousPrice: { paidPence, interval: yearly ? 'year' : 'month' } } : {}) });
     for (const id of holders) {
       if (!people.has(id)) {
         const member = byId.get(id);

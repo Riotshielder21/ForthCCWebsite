@@ -31,7 +31,7 @@ test('a retry basket rebuilds the failed order\'s lines and people for checkout'
       { id: 'membership-adult', lineId: 'm1', clubYear: 2025, clubYearPart: 'this', sourceLineId: 'm1' },
       { id: 'gold-sub', lineId: 'g1', clubYear: 2025, clubYearPart: 'this', sourceLineId: 'g1' },
       { id: 'gold-sub', lineId: 'g1~next', clubYear: 2026, clubYearPart: 'next', sourceLineId: 'g1' },
-      { id: 'hoodie', lineId: 'h1', size: 'M' },
+      { id: 'hoodie', lineId: 'h1', size: 'M', pricePence: 2000 },
       { id: 'old-sub', lineId: 'o1', clubYear: 2024, sourceLineId: 'o1' }
     ],
     people: [
@@ -44,8 +44,8 @@ test('a retry basket rebuilds the failed order\'s lines and people for checkout'
   assert.deepEqual(basket.items, [
     { id: 'membership-adult', lineId: 'm1', clubYearChoice: 'this' },
     { id: 'gold-sub', lineId: 'g1', clubYearChoice: 'both' },
-    { id: 'hoodie', lineId: 'h1', size: 'M' }
-  ], 'a passed club year is left out');
+    { id: 'hoodie', lineId: 'h1', size: 'M', previousPrice: { paidPence: 2000, interval: 'once' } }
+  ], 'a passed club year is left out; a priced line keeps its earlier price');
   assert.equal(basket.people.length, 1, 'nobody is left with nothing to buy');
   const [person] = basket.people;
   assert.deepEqual(person.lineIds, ['m1', 'g1', 'h1']);
@@ -58,7 +58,7 @@ test('a restart basket has the stopped items for the same returning members', ()
   let index = 0;
   const record = { clubYear: 2025, items: [
     { productId: 'membership-family', membershipIds: ['A', 'B'] },
-    { productId: 'gold-sub', membershipIds: ['A'] },
+    { productId: 'gold-sub', membershipIds: ['A'], monthlyAmount: 30 },
     { productId: 'lost', membershipIds: ['Z'] }
   ] };
   const members = [{ id: 'A', firstName: 'Ann', lastName: 'Adult', dob: '1980-02-02' }, { id: 'B', firstName: 'Ben', lastName: 'Adult', dob: '2015-03-03' }];
@@ -66,6 +66,7 @@ test('a restart basket has the stopped items for the same returning members', ()
   const basket = restartBasket(record, members, 2025, () => `r${++index}`, now);
   assert.equal(basket.clubYearChoice, 'this');
   assert.deepEqual(basket.items.map((item) => item.id), ['membership-family', 'gold-sub'], 'items with nobody to hold them are left out');
+  assert.deepEqual(basket.items[1].previousPrice, { paidPence: 3000, interval: 'month' }, 'the stopped price is kept to compare with');
   assert.deepEqual(basket.people.map((person) => [person.firstName, person.returning, person.junior, person.lineIds.length]), [['Ann', true, false, 2], ['Ben', true, true, 1]]);
   assert.equal(restartBasket(record, members, 2026, () => 'x', now).clubYearChoice, 'this', 'a subscription carries on, so one from an earlier year restarts from now');
   assert.equal(restartBasket({ ...record, clubYear: 2026 }, members, 2025, () => 'x', now).clubYearChoice, 'next');

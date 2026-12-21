@@ -70,9 +70,9 @@ test('product terms follow the category, and only services choose a pricing mode
   assert.deepEqual(productTerms({ category: 'SERVICES', pricingMode: 'prorated' }), { type: 'yearly-service', pricingMode: 'prorated', allowMonthly: false, thresholdProration: false });
   assert.equal(productTerms({ category: 'SERVICES', pricingMode: 'fixed', type: 'yearly-service' }).pricingMode, 'fixed');
   assert.deepEqual(productTerms({ category: 'SERVICES', pricingMode: 'prorated', allowMonthly: true, thresholdProration: true }), { type: 'yearly-service', pricingMode: 'prorated', allowMonthly: false, thresholdProration: false });
-  assert.deepEqual(productTerms({ category: 'SERVICES', pricingMode: 'subscription', allowMonthly: true }), { type: 'subscription', pricingMode: 'subscription', allowMonthly: true, thresholdProration: true });
+  assert.deepEqual(productTerms({ category: 'SERVICES', pricingMode: 'subscription', allowMonthly: true }), { type: 'subscription', pricingMode: 'subscription', allowMonthly: true, seasonalAnnualPricing: true, thresholdProration: true });
   assert.equal(productTerms({ category: 'SERVICES', pricingMode: 'subscription', allowMonthly: false }).allowMonthly, false);
-  assert.deepEqual(productTerms({ category: 'SUBSCRIPTIONS', allowMonthly: true }), { type: 'subscription', pricingMode: 'subscription', allowMonthly: true, thresholdProration: true });
+  assert.deepEqual(productTerms({ category: 'SUBSCRIPTIONS', allowMonthly: true, seasonalAnnualPricing: false }), { type: 'subscription', pricingMode: 'subscription', allowMonthly: true, seasonalAnnualPricing: false, thresholdProration: true });
   assert.equal(productTerms({ category: 'SUBSCRIPTIONS', allowMonthly: false }).allowMonthly, false);
   assert.equal(productTerms({ category: 'SUBSCRIPTIONS', thresholdProration: false }).thresholdProration, false, 'the 20% steps are on unless turned off');
   for (const [category, type] of [['VOUCHERS', 'voucher'], ['EVENTS', 'event-ticket'], ['MERCHANDISE', 'merchandise']]) {
@@ -90,9 +90,9 @@ test('a subscription that does not allow monthly payments is paid yearly even in
   const fixed = normaliseProduct({ id: 'fx', category: 'SERVICES', type: 'yearly-service', pricingMode: 'fixed', basePrice: 85 });
   const cart = calculateCart([upfront, monthly, fixed], false, null, now);
   assert.deepEqual(cart.items.map((item) => item.monthlyBilling), [false, true, false]);
-  // 1 October: three fifths of the club year are left, so 60% of twelve months.
-  assert.equal(cart.items[0].displayPrice, 72);
-  assert.equal(cart.items[0].recurringYearlyCost, 120);
+  // 1 October: three fifths of the club year are left, so 60% of the nine-month price.
+  assert.equal(cart.items[0].displayPrice, 54);
+  assert.equal(cart.items[0].recurringYearlyCost, 90);
   assert.equal(cart.items[1].displayPrice, 10);
   assert.equal(cart.items[2].displayPrice, 85);
   assert.equal(calculateCart([fixed], true, null, new Date(2027, 0, 9)).total, 85);

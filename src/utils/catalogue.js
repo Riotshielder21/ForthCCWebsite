@@ -2,10 +2,12 @@ import { clubYearOf } from './clubYear.js';
 
 /**
  * How a product is charged. Fixed is the full price whenever bought; prorated is the full price, or 60% from 1 October;
- * subscription is a monthly price paid on the 1st, or twelve months paid every 1 March, until cancelled.
+ * subscription is a monthly price paid on the 1st, or an annual price paid every 1 March, until cancelled.
  */
 export const PRICING_MODES = ['fixed', 'prorated', 'subscription'];
 const CATEGORY_TYPES = { VOUCHERS: 'voucher', EVENTS: 'event-ticket', SUBSCRIPTIONS: 'subscription', MERCHANDISE: 'merchandise', BUNDLES: 'bundle' };
+
+export const annualSubscriptionMonths = (product) => product.seasonalAnnualPricing === false ? 12 : 9;
 
 /**
  * The type follows the category; only services choose a pricing mode, and only subscription pricing can be paid
@@ -13,7 +15,8 @@ const CATEGORY_TYPES = { VOUCHERS: 'voucher', EVENTS: 'event-ticket', SUBSCRIPTI
  * in 20% steps unless `thresholdProration` is turned off, when it is the full year.
  */
 export const productTerms = (product) => {
-  const subscriptionTerms = (allowMonthly) => ({ type: 'subscription', pricingMode: 'subscription', allowMonthly, thresholdProration: product.thresholdProration !== false });
+  const subscriptionTerms = (allowMonthly) => ({ type: 'subscription', pricingMode: 'subscription', allowMonthly,
+    seasonalAnnualPricing: annualSubscriptionMonths(product) === 9, thresholdProration: product.thresholdProration !== false });
   const fixed = { pricingMode: 'fixed', allowMonthly: false, thresholdProration: false };
   if (product.category === 'MEMBERSHIP') return { type: product.type === 'external' ? 'external' : 'annual-oneoff', ...fixed };
   if (product.category === 'SERVICES') {
@@ -40,7 +43,7 @@ export const productMembershipRule = (product) => {
 
 export const normaliseProduct = (product) => {
   const rule = productMembershipRule(product);
-  const { membershipRule: _rule, membershipRequired: _required, eventSchedule, ...rest } = product;
+  const { membershipRule: _rule, membershipRequired: _required, seasonalAnnualPricing: _seasonal, eventSchedule, ...rest } = product;
   if (product.category === 'MEMBERSHIP' && typeof rest.description === 'string') {
     rest.description = rest.description.replace(/\bSCA\b/g, 'Paddle Scotland');
   }

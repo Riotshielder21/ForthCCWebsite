@@ -2269,3 +2269,12 @@
 .CartItemQuantity { min-width: 1.5rem; text-align: center; font-weight: 800; font-size: 0.9rem; color: var(--fcc-color-ink); }
 .CartClearButton { display: block; margin-left: auto; padding: 0.25rem 0.5rem; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #475569; }
 .CartClearButton:hover { color: #dc2626; }
+
+/* The basket an emailed link opens: full screen, its items fixed. */
+.LinkBasketOverlay { justify-content: center; background: #fff; }
+.LinkBasketPanel { max-width: 48rem; box-shadow: none; }
+.LinkBasketCredit { margin-bottom: 1rem; }
+.LinkBasketPoints { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.95rem; line-height: 1.45; color: var(--fcc-color-ink); }
+.LinkBasketPoints li + li { margin-top: 0.15rem; }
+.LinkBasketAdd { width: 100%; margin-bottom: 0.75rem; display: inline-flex; justify-content: center; gap: 0.5rem; }
+.LinkBasketRemove { width: 100%; margin-top: 0.75rem; }

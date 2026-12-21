@@ -38,8 +38,8 @@ test('existing subscription items are lowered from the next payment or removed w
   assert.equal(subscriptionAdjustment({ item, volunteerPrice: null }), null);
   assert.equal(subscriptionAdjustment({ item: { ...item, cancelScheduledAt: 'x' }, volunteerPrice: 0 }), null);
   const yearly = { status: 'active', clubYear: 2026, interval: 'year', yearlyAmount: 240 };
-  assert.deepEqual(subscriptionAdjustment({ item: yearly, volunteerPrice: 20, product: blue }), { action: 'reprice', from: 240, to: 192 },
-    'a yearly item is twelve volunteer months, less the annual discount');
+  assert.deepEqual(subscriptionAdjustment({ item: yearly, volunteerPrice: 20, product: blue }), { action: 'reprice', from: 240, to: 144 },
+    'a yearly item defaults to nine volunteer months, less the annual discount');
 });
 
 test('a subscription carries on, so its next payment decides which volunteer year applies', () => {

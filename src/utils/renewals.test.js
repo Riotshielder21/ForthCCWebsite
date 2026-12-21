@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsRenewal, renewalBasket, renewalChoice, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
+import { needsRenewal, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
 import { clubYearDates } from './clubYear.js';
 
 const catalog = [
@@ -145,4 +145,22 @@ test('one renewal email lists everything, then Confirm all, a row of each part\'
   const only = renewalEmail({ renewalYear: 2028, subscriptions: [subscription] });
   assert.equal(only.subject, 'Confirm or cancel your Forth Canoe Club subscription for 2028/29', 'a payer with nothing to renew');
   assert.doesNotMatch(only.body, /Confirm all|basket/);
+});
+
+test('a renewal line compares with what each holder paid last year and this year\'s full price', () => {
+  const catalog = [
+    { id: 'membership-adult', category: 'MEMBERSHIP', membershipTier: 'adult', basePrice: 25 },
+    { id: 'kit-hire', category: 'SERVICES', basePrice: 85 }
+  ];
+  const basket = { items: [{ id: 'membership-adult', lineId: 'm' }, { id: 'kit-hire', lineId: 'k' }],
+    people: [{ membershipId: 'A', lineIds: ['m', 'k'] }] };
+  const purchases = new Map([['A', [
+    { items: [{ id: 'kit-hire', clubYear: 2025, pricePence: 9000 }] },
+    { items: [{ id: 'membership-adult-old', category: 'MEMBERSHIP', membershipTier: 'adult', clubYear: 2026, pricePence: 2500 },
+      { id: 'kit-hire', clubYear: 2026, pricePence: 5100 }] }
+  ]]]);
+  const prices = renewalPreviousPrices(basket, purchases, catalog, 2026, true);
+  assert.deepEqual(prices.get('m'), { paidPence: 2500, fullPence: 2500, interval: 'clubYear' }, 'membership matches by tier');
+  assert.deepEqual(prices.get('k'), { paidPence: 5100, fullPence: 8500, interval: 'clubYear' }, 'a part-year price keeps the full price beside it');
+  assert.deepEqual(renewalPreviousPrices(basket, new Map(), catalog, 2026, false).size, 0, 'nothing known, nothing shown');
 });
