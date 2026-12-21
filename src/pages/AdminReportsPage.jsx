@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Search, Trash2, X, ArrowLeft, FileText, Mail, Users, ShoppingBag, AlertTriangle, CalendarClock, CircleSlash, ShieldX, ShieldCheck, KeyRound, HeartHandshake, Repeat, Banknote } from 'lucide-react';
 import { usePageEditor } from '../utils/PageContentContext';
 import { apiUrl, apiFetch } from '../utils/api';
-import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
+import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, justgoImportRows, justgoImportSheet, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
 import { eventScheduleLabel } from '../utils/catalogue';
 import CustomerVouchers from '../components/CustomerVouchers';
 import ReasonInput from '../components/ReasonInput';
@@ -123,6 +123,9 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const [deleteSelection, setDeleteSelection] = useState([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [reason, setReason] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [includeReview, setIncludeReview] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
   const generation = useRef(0);
   const closeButton = useRef(null);
   const returnFocus = useRef(null);
@@ -174,6 +177,8 @@ export default function AdminReportsPage({ onNavigate, products }) {
 
   useEffect(() => {
     setRecords([]);
+    setImportOpen(false);
+    setIncludeReview(false);
     setJustgoSync(null);
     setCursor(null);
     setCheckedAt(null);
@@ -223,6 +228,20 @@ export default function AdminReportsPage({ onNavigate, products }) {
       && (kind !== 'subscribers' || planFilter === 'all' || record.items.some((item) => item.name === planFilter));
   }), kind === 'events' ? eventFilter : 'all');
   const emails = uniqueReportEmails(filtered);
+  const importRows = kind === 'members' ? justgoImportRows(records) : [];
+  const chosenImportRows = importRows.filter((row) => includeReview || !row.review);
+  const exportJustgoImport = async () => {
+    setImportBusy(true);
+    setError('');
+    try {
+      const { default: writeExcelFile } = await import('write-excel-file/browser');
+      await writeExcelFile(justgoImportSheet(chosenImportRows), { sheet: 'Members', dateFormat: 'dd/mm/yyyy' })
+        .toFile(`fcc-justgo-import-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      setMessage('Spreadsheet prepared. Complete any missing fields and check JustGo before importing.');
+    } catch (exportError) {
+      setError(exportError.message || 'Could not prepare the JustGo spreadsheet.');
+    } finally { setImportBusy(false); }
+  };
   const justgoAction = async (id, action) => {
     setError('');
     try {
@@ -373,8 +392,17 @@ export default function AdminReportsPage({ onNavigate, products }) {
       <button className="EditorCommand" disabled={!filtered.length || loading} onClick={exportRecords}><Download size={18} /> Download report CSV</button>
       {kind === 'members' && <button className="EditorCommand" onClick={() => setErasure({ lookup: true })}><ShieldX size={18} /> GDPR erasure lookup</button>}
       {kind === 'members' && <button className="EditorCommand" disabled={!justgoUploadRows(filtered).length || loading} onClick={() => download(`fcc-justgo-staff-upload-${new Date().toISOString().slice(0, 10)}.csv`, reportCsv(justgoUploadHeaders, justgoUploadRows(filtered)))}><Download size={18} /> Staff upload list ({justgoUploadRows(filtered).length})</button>}
+      {kind === 'members' && <button className="EditorCommand" disabled={!importRows.length || loading || Boolean(cursor)} onClick={() => { setImportOpen(!importOpen); setIncludeReview(false); }}><Download size={18} /> Prepare JustGo import ({importRows.length})</button>}
       <button className="EditorCommand" disabled={!emails.length || loading} onClick={() => download(`fcc-${kind}-emails.csv`, reportCsv(['Email'], emails.map((email) => [email])))}><Mail size={18} /> Export emails ({emails.length})</button>
     </div>
+    {kind === 'members' && cursor && <p className="ReportNotice">Load all member records before preparing a JustGo import.</p>}
+    {kind === 'members' && importOpen && <section className="SpaceT4" aria-label="JustGo import review">
+      <h3 className="tile_heading_bold_2">Review JustGo import</h3>
+      <p className="ReportNotice">Pause automatic uploads before importing. Check JustGo for existing accounts and reconcile uncertain writes first. Test the file with synthetic records in JustGo before live import. This file creates member records; it does not confirm club membership coverage.</p>
+      {importRows.some((row) => row.review) && <label className="FormLabel"><input type="checkbox" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} /> Include review cases only after checking them in JustGo</label>}
+      {importRows.some((row) => row.issues.length) && <ul className="text_container">{importRows.filter((row) => row.issues.length).map((row) => <li key={row.id}><strong>{row.id}</strong>: {row.issues.join('; ')}</li>)}</ul>}
+      <button className="EditorCommand" type="button" disabled={!chosenImportRows.length || importBusy || loading || Boolean(cursor)} onClick={exportJustgoImport}><Download size={18} /> {importBusy ? 'Preparing…' : `Download Excel (${chosenImportRows.length})`}</button>
+    </section>}
     {['members', 'orders'].includes(kind) && <p className="ReportNotice">Select from loaded records. Filters keep your selections. Delete up to 100 at a time.</p>}
     {checkedAt && <p className="ReportNotice" role="status">Stripe {stripeMode} snapshot imported {new Date(checkedAt).toLocaleString('en-GB')}. No automatic refresh.</p>}
     {kind === 'subscribers' && <p className="ReportNotice">Subscriptions normally end at the club-year cutoff{clubYearEnd ? ` (${dateLabel(clubYearEnd)})` : ''}. For refunds, use Purchased item actions on the order.</p>}

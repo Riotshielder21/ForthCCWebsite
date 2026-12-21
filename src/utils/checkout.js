@@ -164,6 +164,7 @@ export const sanitizePerson = (person) => ({
   address: text(person?.address, 300),
   postcode: sanitizePostcode(person?.postcode),
   affiliationNumber: text(person?.affiliationNumber, 40),
+  recoveryToken: text(person?.recoveryToken, 64),
   ...(isSexOption(person?.sex) ? { sex: person.sex } : {}),
   swimming: text(person?.swimming, 20),
   medical: text(person?.medical, 1000),
@@ -192,7 +193,7 @@ const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 const PERSON_TEXT_FIELDS = {
   firstName: ['first name', 80], lastName: ['last name', 80], dob: ['date of birth', 10],
   email: ['email', 254], phone: ['phone number', 40], address: ['address', 300], postcode: ['postcode', 12],
-  affiliationNumber: ['Paddle Scotland number', 40], swimming: ['swimming ability', 20], medical: ['medical notes', 1000]
+  affiliationNumber: ['Paddle Scotland number', 40], recoveryToken: ['membership recovery token', 64], swimming: ['swimming ability', 20], medical: ['medical notes', 1000]
 };
 const CONTACT_TEXT_FIELDS = {
   name: ['name', 120], phone: ['phone number', 40], relationship: ['relationship', 60],

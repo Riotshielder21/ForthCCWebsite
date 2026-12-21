@@ -39,7 +39,7 @@ const statusDate = (value) => {
 
 export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
 
-const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'keyAccess', 'keyAccessReason', 'lifetime']);
+const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport']);
 export const reportDetailEntries = (record) => Object.entries(record || {}).filter(([key]) => !CONTROLLED_DETAIL_FIELDS.has(key));
 
 /**
@@ -186,6 +186,7 @@ export const membershipReport = (id, fields, now = new Date(), household = field
     expiry, lastUpdated: reportDate(fields.updatedAt || fields.lastUpdated), lastJustgoSync: reportDate(fields.lastJustgoSync), source: fields.source || (fields.affiliationNumber ? 'justgo' : ''),
     justgoSync: fields.justgoSyncStatus || '', renewalMethod: fields.renewalMethod || '',
     justgo: justgoState(fields),
+    uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''),
     uploadAttempts: upload.attempts || 0, uploadFailures: upload.failures || 0, uploadError: upload.lastError || '',
     lastUploadAttempt: reportDate(upload.lastAttemptAt), justgoMemberId: fields.justgoMemberId || '',
     justgoMembership: [fields.justgoProfile?.membershipName, fields.justgoProfile?.membershipStatus].filter(Boolean).join(': '),
@@ -193,6 +194,9 @@ export const membershipReport = (id, fields, now = new Date(), household = field
     justgoClubRoles: fields.justgoProfile?.clubRoles || '', justgoReview: fields.justgoProfile?.reviewReason || '',
     firstName: fields.firstName || '', lastName: fields.lastName || '', postcode: household.postcode || fields.postcode || '',
     dob: fields.dob || '', phone: household.phone || fields.phone || '',
+    justgoImport: { sex: fields.sex || '', junior, addressLine: household.address || fields.address || '',
+      guardianName: junior ? household.contactName || guardian.name || '' : '', guardianEmail: junior ? household.email || guardian.email || '' : '',
+      emergency: junior ? null : household.emergencyContact || fields.emergencyContact || null },
     address: [household.address || fields.address, household.postcode || fields.postcode].filter(Boolean).join(', '),
     emergencyContact: junior
       ? [household.contactName, household.contactRelationship, household.phone].filter(Boolean).join(', ')
@@ -230,6 +234,61 @@ export const justgoUploadRows = (records) => records.filter((record) => record.j
   record.id, record.firstName, record.lastName, record.dob, record.email, record.phone, record.address.split(', ')[0] || '', record.postcode,
   record.tier, record.expiry, record.affiliationNumber, record.uploadFailures, record.uploadError, record.emergencyContact, record.parent, record.medical
 ]);
+
+export const justgoImportHeaders = ['Firstname*', 'Lastname*', 'EmailAddress*', 'DOB*', 'Username*', 'Gender*', 'Title',
+  'Address1', 'Address2', 'Town', 'County', 'PostCode', 'Country', 'Mobile Telephone', 'Home Telephone',
+  'Emergency Contact First Name', 'Emergency Contact Surname', 'Emergency Contact Relationship', 'Emergency Contact Number',
+  'Parent FirstName', 'Parent Surname', 'Parent EmailAddress'];
+
+const splitImportName = (value) => {
+  const parts = String(value || '').trim().split(/\s+/).filter(Boolean);
+  return parts.length === 2 ? parts : ['', ''];
+};
+
+const justgoImportDate = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+};
+
+export const justgoImportRows = (records) => {
+  const rows = records.filter((record) => record.justgoSync === 'pending'
+    && ['queued', 'failed', 'review'].includes(record.uploadStatus) && record.justgo !== 'Suspended in JustGo' && record.status !== 'Revoked').map((record) => {
+    const data = record.justgoImport || {};
+    const sex = { male: 'Male', female: 'Female', 'prefer-not-to-say': 'Prefer not to say' }[data.sex] || '';
+    const email = data.junior ? '' : record.email;
+    const [emergencyFirst, emergencyLast] = splitImportName(data.emergency?.name);
+    const [parentFirst, parentLast] = splitImportName(data.guardianName);
+    const issues = [];
+    const missing = [['Firstname', record.firstName], ['Lastname', record.lastName], ['EmailAddress', email],
+      ['DOB', justgoImportDate(record.dob)], ['Username', email], ['Gender', sex]].filter(([, value]) => !value).map(([field]) => field);
+    if (missing.length) issues.push(`Missing required: ${missing.join(', ')}`);
+    if (email && !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)) issues.push('Check the email address and username');
+    if (data.junior) issues.push('Confirm the child email and username with JustGo');
+    if (data.junior && data.guardianName && !parentFirst) issues.push('Check the parent first name and surname');
+    if (data.emergency?.name && !emergencyFirst) issues.push('Check the emergency contact first name and surname');
+    if (data.sex === 'prefer-not-to-say') issues.push('Confirm JustGo accepts Prefer not to say');
+    if (record.uploadStatus === 'queued') issues.push('Awaiting automatic upload; pause uploads before importing');
+    if (record.uploadStatus === 'review') issues.push('Reconcile the uncertain or duplicate account before import');
+    return { id: record.id, review: record.uploadStatus === 'review', issues,
+      values: [record.firstName, record.lastName, email, record.dob, email, sex, '', data.addressLine || '', '', '', '',
+        record.postcode, '', record.phone, '', emergencyFirst, emergencyLast, data.emergency?.relationship || '', data.emergency?.phone || '',
+        parentFirst, parentLast, data.guardianEmail || ''] };
+  });
+  const counts = new Map();
+  for (const row of rows) {
+    const email = String(row.values[2] || '').toLowerCase();
+    if (email) counts.set(email, (counts.get(email) || 0) + 1);
+  }
+  for (const row of rows) {
+    const email = String(row.values[2] || '').toLowerCase();
+    if (email && counts.get(email) > 1) row.issues.push('Email and username appear in multiple rows; check with JustGo');
+  }
+  return rows;
+};
+
+export const justgoImportSheet = (rows) => [justgoImportHeaders, ...rows.map(({ values }) => values.map((value, index) =>
+  index === 3 ? justgoImportDate(value) : String(value ?? '')))];
 
 export const uniqueReportEmails = (records) => [...new Set(records.map((record) => String(record.email || '').trim().toLowerCase())
   .filter((email) => /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)))].sort();

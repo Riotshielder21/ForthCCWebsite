@@ -428,6 +428,64 @@ await test('an email only reveals that a record exists, names need the matching 
   assert.deepEqual((await lookup({ email: email('nobody'), dob: yearsAgo(35) })).json, { exists: false, names: [] });
 });
 
+await test('verified membership recovery reuses the existing record with a different receipt email', async () => {
+  const memberEmail = email('recovery-old');
+  const receiptEmail = email('recovery-new');
+  const memberId = `M${affiliationNumberFor(48).padStart(6, '0')}`;
+  const householdId = `H-RECOVERY-${run}`;
+  const number = affiliationNumberFor(49);
+  const dob = yearsAgo(36);
+  await db.collection('households').doc(householdId).set({ email: memberEmail, contactName: 'Recover Person', phone: '+447911123456', address: '1 River Road', postcode: 'EH1 1AA' });
+  await db.collection('memberships').doc(memberId).set({ firstName: 'Recover', lastName: 'Person', dob, affiliationNumber: number,
+    householdId, status: 'expired', validUntil: Timestamp.fromDate(new Date('2020-03-01T00:00:00Z')) });
+  const identity = { firstName: 'Recover', lastName: 'Person', dob, number };
+  const start = await call('POST', '/api/membership-recovery', { body: identity });
+  assert.equal(start.status, 200, start.text);
+  assert.equal(start.json.found, true);
+  assert.ok(!JSON.stringify(start.json).includes(memberEmail), 'the stored email is not disclosed before code verification');
+  const basket = build(['membership-adult'], [adultDetails({ ...identity, email: receiptEmail, recoveryToken: start.json.token })]);
+  const unverified = await checkout(receiptEmail, basket);
+  assert.equal(unverified.status, 409);
+  assert.equal(unverified.json.code, 'recovery_expired');
+  const mails = (await db.collection('testMail').where('email', '==', memberEmail).get()).docs.map((document) => document.data());
+  const mail = mails.find((entry) => entry.kind === 'email-code' && entry.purpose === 'membership-recovery');
+  const code = mail?.body.match(/\b\d{6}\b/)?.[0];
+  assert.ok(code, 'a code is sent to the existing address');
+  const verified = await call('POST', '/api/membership-recovery/verify', { body: { token: start.json.token, code } });
+  assert.equal(verified.status, 200, verified.text);
+  const started = await checkout(receiptEmail, basket);
+  assert.equal(started.status, 200, started.text);
+  const order = (await db.collection('orders').doc(started.json.orderRef).get()).data();
+  assert.equal(order.people[0].membershipId, memberId);
+  assert.equal(order.people[0].existingMember, true);
+  assert.equal(order.people[0].recoveryToken, undefined, 'verification tokens are not stored in orders');
+  assert.equal((await pay(started.json.orderRef)).status, 200);
+  assert.equal((await db.collection('memberships').where('affiliationNumber', '==', number).get()).size, 1, 'no duplicate member is created');
+  assert.equal((await db.collection('households').doc(householdId).get()).data().email, memberEmail, 'recovery does not change the existing email');
+
+  const help = await call('POST', '/api/membership-recovery/help', { body: { ...identity, contactEmail: receiptEmail } });
+  assert.equal(help.status, 200, help.text);
+  const requests = (await db.collection('attention').where('email', '==', receiptEmail).get()).docs
+    .filter((document) => document.data().kind === 'membership-recovery' && document.data().open);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].data().data.memberId, memberId);
+  const taskId = requests[0].id;
+  const adminCode = await call('POST', `/api/admin/attention/${taskId}/membership-code`, { headers: admin, body: { memberId } });
+  assert.equal(adminCode.status, 200, adminCode.text);
+  assert.equal(JSON.stringify(adminCode.json).includes(memberEmail), false);
+  const adminMails = (await db.collection('testMail').where('email', '==', memberEmail).get()).docs.map((document) => document.data());
+  const adminMail = adminMails.find((entry) => entry.kind === 'email-code' && entry.purpose === 'membership-recovery-admin');
+  const adminVerificationCode = adminMail?.body.match(/\b\d{6}\b/)?.[0];
+  assert.ok(adminVerificationCode, 'staff code is sent to the existing address');
+  const adminVerified = await call('POST', `/api/admin/attention/${taskId}/membership-code/verify`, { headers: admin, body: { code: adminVerificationCode } });
+  assert.equal(adminVerified.status, 200, adminVerified.text);
+  assert.equal((await db.collection('attention').doc(taskId).get()).data().data.recoveryVerification.state, 'verified');
+  const noNote = await call('POST', `/api/admin/attention/${taskId}/resolve`, { headers: admin, body: { note: '' } });
+  assert.equal(noNote.status, 400, 'staff must record how they verified the person');
+  const resolved = await call('POST', `/api/admin/attention/${taskId}/resolve`, { headers: admin, body: { note: 'Verified the recorded email with the member.' } });
+  assert.equal(resolved.status, 200, resolved.text);
+});
+
 await test('a returning member can add an add-on with only name and date of birth', async () => {
   const returning = { returning: true, firstName: 'Alex', lastName: 'Adult', dob: yearsAgo(35), disclaimerAccepted: true };
   const wrong = build(['keyhire'], [{ ...returning, dob: yearsAgo(36) }]);

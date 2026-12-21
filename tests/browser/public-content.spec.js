@@ -660,6 +660,53 @@ test('new members get Sex and Paddle Scotland Number fields without required mar
   await expect(sex).toHaveValue('prefer-not-to-say');
 });
 
+test('checkout recovers a membership by email code and can request staff help', async ({ page }) => {
+  let lookup;
+  let help;
+  await page.route('**/api/membership-recovery', (route) => {
+    lookup = route.request().postDataJSON();
+    return route.fulfill({ json: { found: true, hint: 's***@example.test', token: 'a'.repeat(64) } });
+  });
+  await page.route('**/api/membership-recovery/verify', (route) => route.fulfill({ json: {
+    success: true, email: 'sam@example.test', recoveryToken: 'a'.repeat(64)
+  } }));
+  await page.route('**/api/membership-recovery/help', (route) => {
+    help = route.request().postDataJSON();
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/membership');
+  const membership = PRODUCTS.find((product) => product.id === 'membership-adult');
+  await page.getByRole('button', { name: `Add ${membership.name} to basket`, exact: true }).click();
+  await page.getByRole('button', { name: 'Open basket, 1 item', exact: true }).click();
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Receipt email', exact: true }).fill('receipt@example.test');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  const recovery = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: 'Find my membership' }) }).first();
+  await recovery.locator('summary').click();
+  await recovery.getByLabel('First name', { exact: true }).fill('Sam');
+  await recovery.getByLabel('Last name', { exact: true }).fill('Lee');
+  await recovery.getByLabel('Date of birth', { exact: true }).fill('1990-01-02');
+  await recovery.getByLabel('Membership number, if known').fill('12345');
+  await recovery.getByRole('button', { name: 'Find my membership', exact: true }).click();
+  expect(lookup.number).toBe('12345');
+  await expect(recovery.getByText('We sent a code to s***@example.test.')).toBeVisible();
+  await recovery.getByLabel('Six-digit code').fill('123456');
+  await recovery.getByRole('button', { name: 'Verify code' }).click();
+  await expect(recovery.getByText('Membership email verified.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /^Membership email/ })).toHaveValue('sam@example.test');
+  await recovery.getByRole('button', { name: 'Verify again' }).click();
+  await recovery.getByRole('button', { name: 'I need help accessing this membership' }).click();
+  await expect(recovery.getByLabel('Email for the club to contact you')).toHaveValue('receipt@example.test');
+  await recovery.getByRole('button', { name: 'Request help' }).click();
+  await expect(recovery.getByText('Your request has been sent to the club. We will contact you to check your details.')).toBeVisible();
+  expect(help.contactEmail).toBe('receipt@example.test');
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
+  }
+});
+
 test('verified returning members are not asked to re-enter Sex or their Paddle Scotland number', async ({ page }) => {
   await page.route('**/api/membership-names', async (route) => {
     const body = route.request().postDataJSON();

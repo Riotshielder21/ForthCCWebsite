@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 
 test('reports reuse fresh tokens and require a successful refresh once expired', async ({ page }) => {
   await page.clock.install();
@@ -27,6 +29,10 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   let members = [];
   let bulkRequest;
   let erasureRequest;
+  let recoveryRequest;
+  let recoveryVerification;
+  const recoveryEntry = { id: 'recovery-1', kind: 'membership-recovery', title: 'Member needs help accessing their record',
+    detail: 'Unverified request from Sam Lee.', email: 'contact@example.test', data: { memberId: 'M0001' }, open: true };
 
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -57,6 +63,17 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
       reportRequests += 1;
       expect(route.request().headers().authorization).toBe(`Bearer ${currentToken}`);
       return route.fulfill({ json: { records: members, nextCursor: null } });
+    }
+    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry], count: 1 } });
+    if (path === '/api/admin/attention/recovery-1/membership-code') {
+      recoveryRequest = route.request().postDataJSON();
+      recoveryEntry.data.recoveryVerification = { memberId: 'M0001', state: 'code-sent' };
+      return route.fulfill({ json: { success: true, hint: 's***@example.test' } });
+    }
+    if (path === '/api/admin/attention/recovery-1/membership-code/verify') {
+      recoveryVerification = route.request().postDataJSON();
+      recoveryEntry.data.recoveryVerification.state = 'verified';
+      return route.fulfill({ json: { success: true } });
     }
     if (path === '/api/admin/records/members/bulk-delete') {
       bulkRequest = route.request().postDataJSON();
@@ -123,6 +140,16 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await page.goto('/admin/reports');
   await expect.poll(() => reportRequests).toBe(1);
   await expect(page.getByText('No matching records.', { exact: true })).toBeVisible();
+  const recovery = page.locator('.NeedsAttentionItem').filter({ hasText: 'Member needs help accessing their record' });
+  await recovery.getByRole('button', { name: 'Verify existing email…' }).click();
+  await expect(recovery.getByLabel('Website member record ID')).toHaveValue('M0001');
+  await recovery.getByRole('button', { name: 'Send code to email on record' }).click();
+  expect(recoveryRequest).toEqual({ memberId: 'M0001' });
+  await expect(recovery.getByText('Code sent to s***@example.test.')).toBeVisible();
+  await recovery.getByLabel('Code read back by the member').fill('123456');
+  await recovery.getByRole('button', { name: 'Verify code' }).click();
+  expect(recoveryVerification).toEqual({ code: '123456' });
+  await expect(recovery.getByText('Existing email verified for member M0001.')).toBeVisible();
   expect(reportRequests).toBe(1);
   expect(tokenRefreshes).toBe(0);
 
@@ -145,8 +172,26 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(page.getByRole('alert').filter({ hasText: 'Firebase could not refresh your session.' })).toHaveCount(0);
   expect(reportRequests).toBe(3);
 
-  members = ['M1', 'M2'].map((id) => ({ id, name: id, email: `${id}@example.test`, status: 'Active', tier: 'adult', privileges: [], justgo: 'Not linked' }));
+  members = ['M1', 'M2'].map((id) => ({ id, name: id, firstName: 'Sam', lastName: id, dob: '1990-01-02',
+    email: `${id}@example.test`, address: '1 Test Road, EH1 1AA', postcode: 'EH1 1AA', phone: '07123456789', status: 'Active',
+    tier: 'adult', privileges: [], justgo: 'Needs staff upload', justgoSync: 'pending', uploadStatus: id === 'M1' ? 'failed' : 'review',
+    justgoImport: { sex: 'male', junior: false, addressLine: '1 Test Road' } }));
   await refresh.click();
+  await page.getByRole('button', { name: 'Prepare JustGo import (2)' }).click();
+  const importReview = page.getByRole('region', { name: 'JustGo import review' });
+  await expect(importReview.getByText(/Reconcile the uncertain or duplicate account/)).toBeVisible();
+  const downloadOne = importReview.getByRole('button', { name: 'Download Excel (1)' });
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadOne.click()]);
+  expect(download.suggestedFilename()).toMatch(/^fcc-justgo-import-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  const files = unzipSync(new Uint8Array(await readFile(await download.path())));
+  expect(strFromU8(files['xl/workbook.xml'])).toContain('name="Members"');
+  expect(strFromU8(files['xl/sharedStrings.xml'])).toContain('Firstname*');
+  expect(strFromU8(files['xl/worksheets/sheet1.xml'])).toContain('r="D2"');
+  expect(strFromU8(files['xl/worksheets/sheet1.xml'])).not.toContain('r="D3"');
+  await importReview.getByRole('checkbox', { name: 'Include review cases only after checking them in JustGo' }).check();
+  const [downloadBoth] = await Promise.all([page.waitForEvent('download'), importReview.getByRole('button', { name: 'Download Excel (2)' }).click()]);
+  const bothFiles = unzipSync(new Uint8Array(await readFile(await downloadBoth.path())));
+  expect(strFromU8(bothFiles['xl/worksheets/sheet1.xml'])).toContain('r="D3"');
   await page.getByRole('checkbox', { name: 'Select matching loaded records for deletion' }).check();
   await page.getByRole('button', { name: 'Delete selected (2)' }).click();
   const deletion = page.getByRole('dialog', { name: 'Delete record' });

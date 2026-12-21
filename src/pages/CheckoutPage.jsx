@@ -17,6 +17,7 @@ import { watchPublishedNotices } from '../utils/noticesClient';
 import { useConsentWording } from '../utils/consentWordingClient';
 import { PolicyTick } from '../components/NoticeDocument';
 import { SEX_OPTIONS } from '../utils/sex';
+import MembershipRecovery from '../components/MembershipRecovery';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -32,6 +33,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
   // Per person: the date of birth typed to unlock matching names, and what the lookup found.
   const [dobChecks, setDobChecks] = useState({});
   const [checking, setChecking] = useState(false);
+  const [recoveryPersonId, setRecoveryPersonId] = useState('');
   const validatedSteps = useRef({});
   const lookupVersion = useRef(0);
   const receiptEmailCopied = useRef(false);
@@ -81,6 +83,8 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
     onPeopleChange(people.map((candidate) => {
       if (candidate.id !== id) return candidate;
       const updated = change(candidate);
+      if (candidate.recoveryToken && updated.recoveryToken === candidate.recoveryToken
+        && (updated.dob !== candidate.dob || updated.firstName !== candidate.firstName || updated.lastName !== candidate.lastName)) updated.recoveryToken = '';
       return candidate.returning && updated.returning && (updated.dob !== candidate.dob || updated.firstName !== candidate.firstName || updated.lastName !== candidate.lastName
         || updated.email !== candidate.email || updated.guardian.email !== candidate.guardian.email)
         ? invalidatePersonVerification(updated) : updated;
@@ -279,6 +283,18 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
       </>
     );
 
+  const recoveryControl = (candidate) => <details className="CheckoutRecovery" onToggle={(event) => setRecoveryPersonId(event.currentTarget.open ? candidate.id : '')}>
+    <summary onClick={(event) => { if (checking) event.preventDefault(); }}>Find my membership</summary>
+    {recoveryPersonId === candidate.id && <MembershipRecovery key={`${candidate.id}-${candidate.recoveryToken ? 'verified' : 'new'}`} person={candidate}
+      junior={resolvedKind(candidate, people, lines) === 'junior'} contactEmail={email}
+      onBusyChange={setChecking} onClear={() => update(candidate.id, (currentPerson) => ({ ...currentPerson, recoveryToken: '' }))} onVerified={(recovered) => {
+      update(candidate.id, (currentPerson) => ({ ...currentPerson, firstName: recovered.firstName, lastName: recovered.lastName,
+        dob: recovered.dob, recoveryToken: recovered.recoveryToken,
+        ...(resolvedKind(currentPerson, people, lines) === 'junior'
+          ? { guardian: { ...currentPerson.guardian, email: recovered.email } } : { email: recovered.email }) }));
+    }} />}
+  </details>;
+
   return (
     <div className="CheckoutPage PageFadeIn">
       <div className="CheckoutPageTop">
@@ -373,6 +389,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                     </select>
                   </label>
                 </div>
+                {recoveryControl(person)}
                 <label className="FormLabel">Medical conditions or notes<textarea className="FormInput" rows="2" maxLength={1000} value={person.medical} onChange={field('medical')} /></label>
                 {role === 'member' ? (
                   <p className="CartItemMeta">{minor ? 'Parents are their emergency contact.' : 'Shares the family contact details and family emergency contact.'}</p>
@@ -435,6 +452,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                         </select>
                       </label>
                     </div>
+                    {recoveryControl(member)}
                     <label className="FormLabel">Medical conditions or notes<textarea className="FormInput" rows="2" maxLength={1000} value={member.medical} onChange={memberField(member.id, 'medical')} /></label>
                     <p className="CartItemMeta">{member.junior ? 'Parents are their emergency contact.' : 'Shares the family contact details and family emergency contact.'}</p>
                     </>}

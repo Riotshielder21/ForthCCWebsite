@@ -60,7 +60,7 @@ import { applyReplacementVolunteerPrice, applyVolunteerBenefits, volunteerPrivil
 import { allocateMemberIds } from './src/utils/memberIds.js';
 import { allocateRecordIds, reserveRecordIds } from './src/utils/recordIds.js';
 import { registerEmailCodeRoutes } from './src/server/emailCodes.js';
-import { registerMyDetailsRoutes } from './src/server/myDetails.js';
+import { registerMyDetailsRoutes, verifiedRecoveryRecord } from './src/server/myDetails.js';
 import { claimReplacement, completeReplacement, releaseReplacement, releaseUncertainReplacementCheckout, replacementDetails, replacementOffer, resolveErasedReplacement } from './src/server/subscriptionReplacement.js';
 import { sendReplacementVolunteerReminders } from './src/server/replacementVolunteerReminders.js';
 import { applyReplacementCredit } from './src/server/replacementCredit.js';
@@ -426,6 +426,14 @@ const toMembershipRecord = (document) => {
   };
 };
 
+const membershipMatchSummary = (match, now) => {
+  if (!match) return null;
+  const activity = membershipActivity(match, now);
+  return { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
+    active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil,
+    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly };
+};
+
 const findMembership = async (person, now = new Date()) => {
   const memberships = adminDb.collection('memberships');
   const [byNumber, byEmail, households] = await Promise.all([
@@ -461,12 +469,10 @@ const findMembership = async (person, now = new Date()) => {
     byEmail: [...recordsById.values()]
   });
   const match = result.match;
-  const activity = match ? membershipActivity(match, now) : 'inactive';
   return {
     conflict: result.conflict, reason: result.reason,
     contactHouseholdId: matchingHouseholds.length === 1 ? matchingHouseholds[0].id : '',
-    existing: match ? { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
-      active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil, lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly } : null
+    existing: membershipMatchSummary(match, now)
   };
 };
 
@@ -2060,7 +2066,7 @@ const { sendDueRosters, canViewEventRosters } = registerEventRosterRoutes(app, {
   loadCatalogue: shopCatalogue });
 registerClubNightRoutes(app, { requireAdmin, db: () => adminDb, emailCodes, requestNow, live: () => isLive(), canViewEventRosters,
   loadCatalogue: allProducts });
-registerAttentionRoutes(app, { requireAdmin, db: () => adminDb, retry: attentionRetry,
+registerAttentionRoutes(app, { requireAdmin, db: () => adminDb, retry: attentionRetry, emailCodes,
   reconcileReplacementCheckout: async (entry, admin) => {
     if (entry.data?.checkoutSessionNeedsReview) {
       const sessionId = entry.data.checkoutSessionId;
@@ -2699,8 +2705,17 @@ const startCheckout = async (req, res, credit = null) => {
     const membershipLines = lines.filter((line) => !replacementExempt.has(line.lineId));
     const nextYearEnd = clubYearDates(clubYearOf(now) + 1).end.getTime();
     const storedPeople = [];
-    for (const { sex, ...person } of withFamilyContacts(linePeople, lines)) {
-      const { existing, conflict, reason, contactHouseholdId } = await findMembership(person, now);
+    for (const { sex, recoveryToken, ...person } of withFamilyContacts(linePeople, lines)) {
+      let { existing, conflict, reason, contactHouseholdId } = await findMembership(person, now);
+      if (recoveryToken) {
+        const recovered = await verifiedRecoveryRecord(adminDb, recoveryToken, person);
+        if (!recovered) return res.status(409).json({ code: 'recovery_expired', personIds: [person.id], error: 'Your membership verification has expired or changed. Verify it again or request help.' });
+        if ((existing && existing.id !== recovered.id) || (conflict && conflict.id !== recovered.id)) {
+          return res.status(409).json({ code: 'identity_conflict', personIds: [person.id], error: 'These details match more than one record. Please request help before continuing.' });
+        }
+        existing = membershipMatchSummary({ ...toMembershipRecord(recovered), contactOnly: recovered.data().contactOnly === true }, now);
+        conflict = null;
+      }
       if (conflict) {
         return res.status(409).json({
           code: 'identity_conflict', personIds: [person.id],
