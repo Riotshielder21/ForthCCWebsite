@@ -243,7 +243,7 @@ async function main() {
       const details = shown ? shown.lines : ['The link shows your credit and the new prices.'];
       if (mode === '--preview-live') {
         preview = subscriptionReplacementEmail({ names: targets.map(target => target.name),
-          link: 'https://example.invalid/membership#replace=PREVIEW-ONLY', testOnly: false, yearly: plan.interval === 'year',
+          link: 'https://example.invalid/membership#replace=PREVIEW-ONLY', testOnly: false,
           details, volunteerHours: targets[0].volunteerHours,
           volunteerYear: targets[0].volunteerHours ? clubYearOf(new Date()) : null,
           volunteeringUrl: 'https://example.invalid/volunteering' });
@@ -275,7 +275,7 @@ async function main() {
       link.hash = new URLSearchParams({ replace: token, ...(productIds.length === 1 ? { item: productIds[0] } : {}),
         ...(plan.interval === 'year' ? { billing: 'annual' } : {}) }).toString();
       await sendSettings.mailer.send({ email, ...subscriptionReplacementEmail({ names: targets.map(target => target.name), link: link.href,
-        testOnly: mode !== '--send-live', yearly: plan.interval === 'year', details, volunteerHours, volunteerYear,
+        testOnly: mode !== '--send-live', details, volunteerHours, volunteerYear,
         volunteeringUrl: new URL('/volunteering', sendSettings.site).href }) });
       await ref.update({ sent: true });
       report.sent++;
