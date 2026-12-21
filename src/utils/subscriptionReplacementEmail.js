@@ -35,3 +35,15 @@ ${volunteerSignup ? `<p>To find out about volunteering and sign up, <a href="${e
 <p>Kind regards,<br><strong>Forth Canoe Club</strong></p>`;
   return { subject, body, html: welcomeEmailHtml(content, subject) };
 }
+
+// To the invitation's billing email when the replacement was completed with a different email.
+export function replacementNewEmailNotice({ newEmail }) {
+  const subject = 'Your Forth Canoe Club subscription was replaced';
+  const lines = [`Your old subscription has been replaced on the club website using a different email: ${newEmail}. Receipts and the new subscription go to that address.`,
+    'If this was not you or anyone you know, please contact treasurer@forthcanoeclub.co.uk straight away.'];
+  const body = ['Dear subscriber,', ...lines, 'Kind regards,\nForth Canoe Club'].join('\n\n');
+  const content = `<h1 style="font-size:24px;line-height:1.3;margin:0 0 24px">${subject}</h1>
+<p>Dear subscriber,</p>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}
+<p>Kind regards,<br><strong>Forth Canoe Club</strong></p>`;
+  return { subject, body, html: welcomeEmailHtml(content, subject) };
+}

@@ -1470,7 +1470,7 @@ const completeCheckout = async (session) => {
   await linkResumedPayment(orderRef).catch(() => console.error('Could not close the payment link for a replaced order.'));
   // Monthly payments go first: a receipt email failing must not stop them being set up.
   const setup = await setUpSubscriptions(orderRef);
-  if (setup.done) await completeReplacement(adminDb, orderRef, { destination: stripeRequest, attention })
+  if (setup.done) await completeReplacement(adminDb, orderRef, { destination: stripeRequest, attention, sendEmail: (message) => sendEmail(message) })
     .catch(() => console.error('Old subscription cancellation needs staff review.'));
   if (fields) {
     try {
@@ -1497,13 +1497,13 @@ const attentionRetry = {
     const plan = (await adminDb.collection('orders').doc(entry.orderRef).get()).data()?.subscriptionPlan;
     if (result.retryLater) throw failWith(503, `Stripe is not responding (${plan?.error || 'try again shortly'}).`);
     if (result.failed) throw failWith(409, plan?.error || 'Stripe refused the setup.');
-    await completeReplacement(adminDb, entry.orderRef, { destination: stripeRequest, attention });
+    await completeReplacement(adminDb, entry.orderRef, { destination: stripeRequest, attention, sendEmail: (message) => sendEmail(message) });
     return 'Monthly payments set up.';
   },
   'subscription-replacement': async (entry) => {
     if (entry.data?.erasureReconciliation) throw failWith(409, 'Reconcile the checkout and Stripe billing manually before completing this erased replacement.');
     if (entry.data?.checkoutNeedsReconciliation) throw failWith(409, 'Check Stripe for the order before retrying or releasing the invitation.');
-    await completeReplacement(adminDb, entry.orderRef, { destination: stripeRequest, attention });
+    await completeReplacement(adminDb, entry.orderRef, { destination: stripeRequest, attention, sendEmail: (message) => sendEmail(message) });
     return 'Old subscription stopped.';
   },
   'receipt-email': async (entry) => {
@@ -2556,12 +2556,12 @@ app.post('/api/subscription-replacement/offer', rateLimit(10, 60 * 1000), async 
   const email = normalizeEmail(req.body?.email);
   if (!isValidEmail(email)) return res.status(400).json({ error: 'Enter the billing email from your invitation.' });
   try {
-    const { invite } = await replacementOffer(adminDb, { token: req.body?.token, email });
+    const { invite, newEmail } = await replacementOffer(adminDb, { token: req.body?.token, email, confirmNewEmail: req.body?.confirmNewEmail === true });
     res.set('Cache-Control', 'no-store');
-    return res.json({ productId: invite.productIds?.[0] || '', interval: invite.interval === 'year' ? 'year' : 'month',
+    return res.json({ productId: invite.productIds?.[0] || '', interval: invite.interval === 'year' ? 'year' : 'month', newEmail,
       ...(invite.volunteerHours ? { hours: invite.volunteerHours, year: invite.volunteerYear } : {}) });
   } catch (error) {
-    if (error.status === 409) return res.status(409).json({ error: error.message });
+    if (error.status === 409) return res.status(409).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     console.error('Could not check the replacement offer:', error.message);
     return res.status(503).json({ error: 'The replacement offer could not be checked. Please try again.' });
   }
@@ -2847,7 +2847,7 @@ const startCheckout = async (req, res, credit = null) => {
     let replacementTerms = null;
     const replacementLineId = !credit && typeof req.body.replacementLineId === 'string' ? req.body.replacementLineId : '';
     if (!credit && req.body.replacementToken) {
-      const { invite } = await replacementOffer(adminDb, { token: req.body.replacementToken, email });
+      const { invite } = await replacementOffer(adminDb, { token: req.body.replacementToken, email, confirmNewEmail: req.body.replacementConfirmNewEmail === true });
       if (replacementLineId && storedPeople.filter((person) => person.lineIds.includes(replacementLineId)).length !== 1) {
         return res.status(409).json({ error: 'Choose one person for the subscription in your replacement invitation.' });
       }
@@ -2926,7 +2926,7 @@ const startCheckout = async (req, res, credit = null) => {
     let replacementCredit = null;
     if (!credit && req.body.replacementToken) {
       const claimed = await claimReplacement(adminDb, {
-        token: req.body.replacementToken, email, orderRef, items, subscriptionPlan, destination: stripeRequest,
+        token: req.body.replacementToken, email, confirmNewEmail: req.body.replacementConfirmNewEmail === true, orderRef, items, subscriptionPlan, destination: stripeRequest,
         expectedVolunteerTerms: replacementTerms, replacementLineId
       });
       replacementInvite = claimed.id;

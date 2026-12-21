@@ -245,7 +245,10 @@ export default function App() {
   const [replacementOfferState, setReplacementOfferState] = useState(null);
   const [replacementOfferRetry, setReplacementOfferRetry] = useState(0);
   const [replacementLineChoice, setReplacementLineChoice] = useState('');
+  // The email the subscriber has ticked to use instead of the invitation's billing email.
+  const [replacementNewEmail, setReplacementNewEmail] = useState('');
   const replacementEmail = checkoutEmail.trim().toLowerCase();
+  const replacementConfirmNewEmail = Boolean(replacementEmail) && replacementNewEmail === replacementEmail;
   const replacementOffer = replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken
     ? replacementOfferState.offer : null;
   const replacementCandidates = replacementOffer?.productId
@@ -261,17 +264,17 @@ export default function App() {
       try {
         const response = await apiFetch(apiUrl('/api/subscription-replacement/offer'), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: replacementToken, email: replacementEmail })
+          body: JSON.stringify({ token: replacementToken, email: replacementEmail, confirmNewEmail: replacementConfirmNewEmail })
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not check your replacement invitation.');
+        if (!response.ok) throw Object.assign(new Error(result.error || 'Could not check your replacement invitation.'), { code: result.code });
         if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, offer: result });
       } catch (error) {
-        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, error: error.message });
+        if (active) setReplacementOfferState({ email: replacementEmail, token: replacementToken, error: error.message, newEmail: error.code === 'new-email' });
       }
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [replacementToken, replacementEmail, currentPage, replacementOfferRetry]);
+  }, [replacementToken, replacementEmail, replacementConfirmNewEmail, currentPage, replacementOfferRetry]);
   // The failed order or stopped subscription this basket pays for again, from an emailed link.
   const [resumeLink, setResumeLink] = useState(initialDraft?.resumeLink || null);
 
@@ -550,7 +553,7 @@ export default function App() {
           billingMode: annualBilling ? 'annual' : 'monthly',
           membershipAutoRenew,
           ...(resumeLink || {}),
-          ...(replacementToken ? { replacementToken, replacementLineId } : {}),
+          ...(replacementToken ? { replacementToken, replacementLineId, replacementConfirmNewEmail } : {}),
           noticeVersions,
           wording: checkoutWording()
         })
@@ -748,9 +751,11 @@ export default function App() {
           replacementToken={replacementToken}
           replacementOffer={replacementOffer}
           replacementOfferError={replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken ? replacementOfferState.error : ''}
+          replacementNeedsNewEmail={replacementOfferState?.email === replacementEmail && replacementOfferState?.token === replacementToken && replacementOfferState.newEmail === true}
+          onReplacementConfirmNewEmail={() => setReplacementNewEmail(replacementEmail)}
           replacementCandidates={replacementCandidates}
           replacementLineId={replacementLineId}
-          replacementCreditText={linkView?.replacement?.text || []}
+          replacementCreditText={linkView?.replacement?.lines || []}
           onReplacementLineChange={setReplacementLineChoice}
           onReplacementOfferRetry={() => setReplacementOfferRetry((value) => value + 1)}
         />

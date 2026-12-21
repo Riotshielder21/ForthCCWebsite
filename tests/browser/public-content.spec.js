@@ -49,9 +49,9 @@ test('a migration volunteer rate follows one chosen household subscription on a 
     window.sessionStorage.setItem('fcc-checkout-draft', JSON.stringify(draft));
   }, { token, draft });
   await page.route('**/api/volunteer-benefits', (route) => route.fulfill({ json: { tiers: DEFAULT_VOLUNTEER_BENEFITS } }));
-  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill({
-    json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026 }
-  }));
+  await page.route('**/api/subscription-replacement/offer', (route) => route.fulfill(route.request().postDataJSON().confirmNewEmail
+    ? { json: { productId: 'gold-sub', interval: 'month', hours: 40, year: 2026, newEmail: true } }
+    : { status: 409, json: { error: 'This is not the email your invitation was sent to.', code: 'new-email' } }));
   await page.goto('/checkout');
   await expect(page.getByRole('heading', { name: 'Your receipt email' })).toBeVisible();
   await expect(page.getByText('Step 1 of 5')).toBeVisible();
@@ -63,6 +63,9 @@ test('a migration volunteer rate follows one chosen household subscription on a 
   }
   await expect(page.getByRole('heading', { name: 'Who are the add-ons for?' })).toBeVisible();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('This is not the email your invitation was sent to.')).toBeVisible();
+  await page.getByLabel(/I am the subscriber and want to use payer@example\.test/).check();
+  await expect(page.getByText('Using payer@example.test for your new subscription. We will let the original billing email know.')).toBeVisible();
   const select = page.getByLabel('Apply the replacement to');
   await expect(select).toBeVisible();
   await expect(page.getByText(/does not sign them up as a volunteer/)).toBeVisible();

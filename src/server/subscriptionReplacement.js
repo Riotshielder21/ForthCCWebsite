@@ -4,6 +4,7 @@ import { emailBlockId, normalEmailBlocked } from './emailSuppression.js';
 import { replacementCredit } from './replacementCredit.js';
 import { isRecurringLine } from '../utils/subscriptions.js';
 import { stripeMode } from '../utils/live.js';
+import { replacementNewEmailNotice } from '../utils/subscriptionReplacementEmail.js';
 
 export const replacementInvites = 'subscriptionReplacementInvites';
 export const replacementTokenId = (token) => typeof token === 'string' && /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(token) ? token.slice(0, 64) : '';
@@ -137,9 +138,18 @@ export async function replacementDetails(db, { token }) {
       ...(Number.isSafeInteger(plan.gapDays) ? { gapDays: plan.gapDays } : {}) } } : {}) };
 }
 
-export async function replacementOffer(db, { token, email }) {
+/**
+ * The offer for a link and email. An email other than the invitation's billing email is refused with
+ * `code: 'new-email'` unless the subscriber has ticked to confirm it (`confirmNewEmail`); the original billing email
+ * is then told once the replacement completes.
+ */
+export async function replacementOffer(db, { token, email, confirmNewEmail = false }) {
   const { id, invite } = await openInvite(db, token);
-  if (invite.emailHash !== emailBlockId(email) || await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
+  const newEmail = invite.emailHash !== emailBlockId(email);
+  if (newEmail && !confirmNewEmail) {
+    throw Object.assign(refused('This is not the email your invitation was sent to.'), { code: 'new-email' });
+  }
+  if (await normalEmailBlocked(db, email, { subscriptionId: invite.sourceId })) {
     throw refused('Use the billing email that received your replacement invitation, or contact the club.');
   }
   if (invite.volunteerHours !== undefined && (![20, 40].includes(invite.volunteerHours) ||
@@ -147,11 +157,11 @@ export async function replacementOffer(db, { token, email }) {
     invite.productIds.length !== 1 || !['blue-sub', 'gold-sub'].includes(invite.productIds[0]))) {
     throw refused('This replacement offer needs staff review before it can be used.');
   }
-  return { id, invite };
+  return { id, invite, newEmail };
 }
 
-export async function claimReplacement(db, { token, email, orderRef, items, subscriptionPlan, destination, expectedVolunteerTerms, replacementLineId }) {
-  const { id, invite } = await replacementOffer(db, { token, email });
+export async function claimReplacement(db, { token, email, confirmNewEmail = false, orderRef, items, subscriptionPlan, destination, expectedVolunteerTerms, replacementLineId }) {
+  const { id, invite } = await replacementOffer(db, { token, email, confirmNewEmail });
   const ref = db.collection(replacementInvites).doc(id);
   if (expectedVolunteerTerms !== undefined && (invite.volunteerHours !== expectedVolunteerTerms?.hours ||
     invite.volunteerYear !== expectedVolunteerTerms?.year ||
@@ -183,7 +193,7 @@ export async function claimReplacement(db, { token, email, orderRef, items, subs
         throw refused('A checkout has already started for this link. Check its status before paying again.');
       }
     }
-    tx.update(ref, { orderRef });
+    tx.update(ref, { orderRef, claimEmailHash: emailBlockId(email) });
   });
   return { id, productIds: invite.productIds || [], plan };
 }
@@ -240,7 +250,7 @@ async function verifyNewSubscription({ order, orderRef, invite, source, destinat
   const mode = replacementMode(invite);
   if (invite.erasurePending) throw new Error('The invitation was erased and needs staff reconciliation.');
   if (invite.orderRef !== orderRef || order.status !== 'paid' || order.stripe?.mode !== mode ||
-    invite.emailHash !== emailBlockId(order.email) || !subId(invite.sourceId) ||
+    ![invite.emailHash, invite.claimEmailHash].includes(emailBlockId(order.email)) || !subId(invite.sourceId) ||
     order.subscriptionPlan?.status !== 'active' || !replacementItems(invite, order)) {
     throw new Error('The paid replacement subscription has not been verified.');
   }
@@ -313,12 +323,32 @@ async function carryForwardCredit(db, orderRefDoc, orderRef, order, destination)
   await orderRefDoc.update({ 'replacementCredit.carriedForwardAt': Timestamp.now() });
 }
 
-export async function completeReplacement(db, orderRef, { destination, attention }) {
+/**
+ * When checkout used a different email from the invitation's, tells the old subscription's billing email, once.
+ * A failure is raised for staff and does not undo the replacement.
+ */
+async function noticeOriginalEmail(orderRefDoc, orderRef, order, invite, sendEmail, attention) {
+  if (!sendEmail || invite.previewOnly || order.replacementNoticeAt || emailBlockId(order.email) === invite.emailHash) return;
+  try {
+    const original = await replacementSource(`subscriptions/${invite.sourceId}?expand%5B%5D=customer`);
+    const to = original?.id === invite.sourceId && emailBlockId(original.customer?.email) === invite.emailHash ? original.customer.email : '';
+    if (!to) throw new Error('The old billing email could not be confirmed.');
+    await sendEmail({ to, ...replacementNewEmailNotice({ newEmail: order.email }), record: { kind: 'subscription-replacement-notice', orderRef } });
+    await orderRefDoc.update({ replacementNoticeAt: Timestamp.now() });
+  } catch (error) {
+    await attention.raise('subscription-replacement-notice', orderRef, { orderRef, subscriptionId: invite.sourceId, alert: false,
+      detail: `The replacement used a different email, but the original billing email was not told: ${error.message} Tell them directly.` });
+  }
+}
+
+export async function completeReplacement(db, orderRef, { destination, attention, sendEmail }) {
   const orderRefDoc = db.collection('orders').doc(orderRef);
   const order = (await orderRefDoc.get()).data();
   if (order?.replacementStatus === 'erasure-reconciled') return attention.settle('subscription-replacement', orderRef);
   if (!order?.replacementInvite || order.replacementStatus === 'preview-complete') return;
   if (order.replacementStatus === 'stopped') {
+    const invite = (await db.collection(replacementInvites).doc(order.replacementInvite).get()).data();
+    if (invite) await noticeOriginalEmail(orderRefDoc, orderRef, order, invite, sendEmail, attention);
     await carryForwardCredit(db, orderRefDoc, orderRef, order, destination);
     await attention.settle('subscription-replacement', orderRef);
     return;
@@ -351,6 +381,7 @@ export async function completeReplacement(db, orderRef, { destination, attention
     throw error;
   }
   if (invite.previewOnly) return attention.settle('subscription-replacement', orderRef);
+  await noticeOriginalEmail(orderRefDoc, orderRef, order, invite, sendEmail, attention);
   try {
     await carryForwardCredit(db, orderRefDoc, orderRef, order, destination);
     await attention.settle('subscription-replacement', orderRef);

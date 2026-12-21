@@ -256,8 +256,10 @@ delete the invitation or ask the subscriber to pay again until its outcome is kn
 Before sending any live invitation:
 
 1. Publish the approved privacy and data-retention notices. Version 1 covers the data collected and its
-   storage terms. The invitation and any checkout must use the exact billing email already on the Source
-   subscription.
+   storage terms. The invitation goes to the exact billing email already on the Source subscription.
+   Checkout normally uses it too; a different email works only after the subscriber ticks to confirm it, and
+   the original billing email is then told once the old subscription stops (a failed notice is raised in
+   **Needs attention**).
 2. Verify the approved old-price-to-website-product mapping and both Stripe account IDs. The live Source
    key must be restricted to the required account/subscription/invoice reads and subscription cancellation.
    The production Destination API must use its normal live Stripe key and webhook.
@@ -290,7 +292,8 @@ Before sending any live invitation:
    enumerate other Source subscriptions. The emailed link opens a full-screen link basket with the mapped
    replacement subscription fixed, billing locked to the link, and the old subscription's paid-until date
    and credit (from `POST /api/subscription-replacement/details`, using the token alone). Other shop items
-   can be added; checkout starts only from the link basket and still verifies the token and billing email.
+   can be added; checkout starts only from the link basket and still verifies the token and billing email (or a
+   different email the subscriber has ticked to confirm).
    Once the old subscription is stopped (or a local preview completes) the link is refused. Renewal, retry
    and restart links use the same full-screen basket with club year and billing fixed by the link.
    Each link item lists short points: its old price (the current subscription; last year's payment and full

@@ -21,7 +21,7 @@ import { SEX_OPTIONS } from '../utils/sex';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function CheckoutPage({ lines, people, onPeopleChange, email, onEmailChange, serverErrors, focusPersonId, busy, total, pricedItems = [], tripDiscounts = [], membershipAutoRenew = true, onMembershipAutoRenewChange, onBack, onReset, onPay, makeId, labels = {},
-  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', replacementCreditText = [], onReplacementLineChange, onReplacementOfferRetry }) {
+  replacementToken = '', replacementOffer = null, replacementOfferError = '', replacementCandidates = [], replacementLineId = '', replacementCreditText = [], replacementNeedsNewEmail = false, onReplacementConfirmNewEmail, onReplacementLineChange, onReplacementOfferRetry }) {
   const { disclaimer: DISCLAIMER, photoVideo: PHOTO_CONSENT } = useConsentWording();
   const text = { back: 'Back to basket', review: 'Review and pay', submit: 'Continue to payment', submitting: 'Starting payment…', ...labels };
   const addOnLines = lines.filter((line) => needsPerson(line) && !isMembership(line));
@@ -486,10 +486,18 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
             <p className="text_container">Receipt email: <strong>{email}</strong></p>
             {replacementToken && <div className="CheckoutSection">
               <h2 className="CartItemTitle">Your replacement subscription</h2>
-              {replacementOfferError ? <p role="alert" className="StatusText StatusTextError">{replacementOfferError}{' '}
+              {replacementNeedsNewEmail ? <div role="alert">
+                <p className="CartItemMeta">This is not the email your invitation was sent to.</p>
+                <label className="CheckoutCheck">
+                  <input type="checkbox" onChange={(event) => event.target.checked && onReplacementConfirmNewEmail()} />
+                  {' '}I am the subscriber and want to use <strong>{email}</strong> for my new subscription and receipts. We will let the original billing email know.
+                </label>
+              </div>
+                : replacementOfferError ? <p role="alert" className="StatusText StatusTextError">{replacementOfferError}{' '}
                 <button type="button" className="EditorCommand" onClick={onReplacementOfferRetry}>Retry</button></p>
                 : !replacementOffer ? <p className="CartItemMeta" role="status">Checking your invitation…</p>
                   : <>
+                    {replacementOffer.newEmail && <p className="CartItemMeta">Using {email} for your new subscription. We will let the original billing email know.</p>}
                     {replacementOffer.productId && <label className="FormLabel">Apply the replacement to
                       <select className="FormInput" value={replacementLineId} onChange={(event) => onReplacementLineChange(event.target.value)}>
                         <option value="">Choose one subscription and person…</option>

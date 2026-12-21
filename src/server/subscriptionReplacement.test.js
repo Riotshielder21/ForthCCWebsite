@@ -572,7 +572,7 @@ test('volunteer invitation explains its expiry and signup without claiming regis
   }
 });
 
-test('a migration offer requires the original email, valid unexpired token and supported volunteer terms', async t => {
+test('a migration offer requires the original email or a confirmed new one, valid unexpired token and supported volunteer terms', async t => {
   const previous = process.env.STRIPE_REPLACEMENT_ENABLED;
   process.env.STRIPE_REPLACEMENT_ENABLED = 'true';
   t.after(() => { if (previous === undefined) delete process.env.STRIPE_REPLACEMENT_ENABLED; else process.env.STRIPE_REPLACEMENT_ENABLED = previous; });
@@ -586,7 +586,9 @@ test('a migration offer requires the original email, valid unexpired token and s
   await assert.rejects(claimReplacement(db, { token, email, expectedVolunteerTerms: null }), /offer changed/);
   await assert.rejects(claimReplacement(db, { token, email,
     expectedVolunteerTerms: { productId: 'gold-sub', hours: 20, year: 2026 } }), /offer changed/);
-  await assert.rejects(replacementOffer(db, { token, email: 'other@example.test' }), /billing email/);
+  await assert.rejects(replacementOffer(db, { token, email: 'other@example.test' }), error => error.code === 'new-email');
+  assert.equal((await replacementOffer(db, { token, email: 'other@example.test', confirmNewEmail: true })).newEmail, true,
+    'a different email works once the subscriber ticks to confirm it');
   await assert.rejects(replacementOffer(db, { token: `${'a'.repeat(64)}.${'c'.repeat(64)}`, email }), /unavailable/);
   invite.volunteerHours = 60;
   await assert.rejects(replacementOffer(db, { token, email }), /staff review/);
@@ -636,4 +638,40 @@ test('credit left after the first payment is added once to the new subscription\
   order.replacementCredit.carriedForwardAt = 'set';
   await completeReplacement(db, 'order', { destination, attention });
   assert.equal(posted.length, 1, 'a retry does not add the credit twice');
+});
+
+test('a replacement claimed with a confirmed new email completes and tells the original billing email once', async t => {
+  const { params } = fixture();
+  const env = { STRIPE_REPLACEMENT_ENABLED: 'true', STRIPE_REPLACEMENT_SOURCE_KEY: 'sk_test_source' };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = String(url).replace('https://api.stripe.com/v1/', '');
+    return { ok: true, json: async () => params.source(path, init.method, init.body && Object.fromEntries(init.body)) };
+  });
+  const order = { ...params.order, email: 'new@example.test', replacementInvite: 'invite', replacementStatus: 'pending' };
+  await assert.rejects(stopReplacedSubscription({ ...params, order }), /not been verified/, 'an unclaimed different email cannot stop the old one');
+  const invite = { ...params.invite, claimEmailHash: emailBlockId('new@example.test') };
+  const reference = collection => ({
+    get: async () => ({ data: () => collection === 'orders' ? order : invite }),
+    update: async (fields) => { if (collection === 'orders') Object.assign(order, fields); }
+  });
+  const db = {
+    collection: collection => ({ doc: () => reference(collection) }),
+    getAll: async (...refs) => refs.map(() => ({ exists: false, data: () => undefined })),
+    runTransaction: async action => action({ get: ref => ref.get(), update: () => {} }),
+    batch: () => ({ update: (ref, fields) => { if (fields.replacementStatus) Object.assign(order, fields); }, commit: async () => {} })
+  };
+  const sent = [];
+  const sendEmail = async message => { sent.push(message); return true; };
+  const attention = { settle: async () => {}, raise: () => assert.fail('Unexpected warning') };
+  await completeReplacement(db, 'order', { destination: params.destination, attention, sendEmail });
+  assert.equal(order.replacementStatus, 'stopped');
+  assert.deepEqual(sent.map(message => message.to), ['subscriber@example.test']);
+  assert.match(sent[0].body, /using a different email: new@example\.test/);
+  await completeReplacement(db, 'order', { destination: params.destination, attention, sendEmail });
+  assert.equal(sent.length, 1, 'a retry does not send the notice twice');
 });
