@@ -4,7 +4,9 @@ import crypto from 'node:crypto';
 export const EMAIL_CODE_PURPOSES = {
   details: { sessionMs: 30 * 60 * 1000 },
   volunteer: { sessionMs: 12 * 60 * 60 * 1000 },
-  'email-change': { sessionMs: 0 }
+  'email-change': { sessionMs: 0 },
+  'membership-recovery': { sessionMs: 0 },
+  'membership-recovery-admin': { sessionMs: 0 }
 };
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const RESEND_AFTER_MS = 60 * 1000;
@@ -15,6 +17,10 @@ const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 export const normaliseCodeEmail = (value) => typeof value === 'string' ? value.trim().toLowerCase() : '';
 export const isCodeEmail = (email) => email.length <= 254 && EMAIL.test(email);
 export const isCodePurpose = (purpose) => Object.hasOwn(EMAIL_CODE_PURPOSES, purpose);
+export const maskedRecoveryEmail = (email) => {
+  const [local, domain] = email.split('@');
+  return `${local.slice(0, 1)}***@${domain}`;
+};
 
 export const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 export const codeDocumentId = (purpose, email) => sha256(`${purpose}|${email}`);
@@ -53,7 +59,9 @@ export const checkCode = (record, code, now) => {
 
 export const codeEmail = (code, purpose) => {
   const reason = purpose === 'volunteer' ? 'sign in to club-night check-in'
-    : purpose === 'email-change' ? 'confirm this new contact email address' : 'view or update your Forth Canoe Club details';
+    : purpose === 'email-change' ? 'confirm this new contact email address'
+      : purpose === 'membership-recovery' || purpose === 'membership-recovery-admin' ? 'verify your Forth Canoe Club membership email'
+        : 'view or update your Forth Canoe Club details';
   const intro = `Your code to ${reason} is ${code}.`;
   const expiry = 'It expires in 10 minutes. If you did not ask for it, you can ignore this email.';
   const htmlIntro = intro.replace(/[&<>"']/g, (character) => ({

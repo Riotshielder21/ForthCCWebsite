@@ -4,13 +4,12 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
-// `yearly` for a yearly subscription, replaced by a yearly one; `details` are short points about the current subscription,
-// its credit and the new price, as the link shows them.
-export function subscriptionReplacementEmail({ names = [], link, testOnly = true, yearly = false, details = [], volunteerHours, volunteerYear, volunteeringUrl = '' }) {
+// `details` are short points about the current subscription, its credit and the new price, as the link shows them.
+export function subscriptionReplacementEmail({ names = [], link, testOnly = true, details = [], volunteerHours, volunteerYear, volunteeringUrl = '' }) {
   const heading = 'Update your Forth Canoe Club subscription';
   const subject = `${testOnly ? '[TEST ONLY] ' : ''}${heading}`;
   const intro = 'We are moving subscription payments to the Forth Canoe Club website. Please use the link below to review your subscription and set up your payments on the new system.';
-  const instructions = `Select your replacement items, choose ${yearly ? 'yearly' : 'monthly'} payments and enter your details at checkout. The website will show the current prices and payment dates before you confirm.`;
+  const instructions = 'Your replacement subscription and billing frequency are already set in your basket. Open your link to review the price, any credit and your payment dates, then continue to checkout to confirm.';
   const existing = 'Your existing subscription remains in place unless a replacement has been confirmed and its cancellation has been verified. Please do not cancel it yourself or make a second payment if you are unsure whether checkout has completed.';
   const help = 'If you need assistance, please contact treasurer@forthcanoeclub.co.uk.';
   const volunteerText = volunteerHours ? `Your invitation includes the ${volunteerHours}-hour volunteer rate for one person until 1 March ${volunteerYear + 1}. After that, the normal price applies unless they qualify for a new volunteer benefit. This offer does not sign anyone up as a volunteer.` : '';

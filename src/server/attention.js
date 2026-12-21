@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { rateLimit } from './rateLimit.js';
 import { staffCancellationAlertEmail } from '../utils/subscriptionCancellationEmails.js';
+import { isCodeEmail, maskedRecoveryEmail, normaliseCodeEmail, sha256 } from '../utils/emailCodes.js';
 
 // What each kind of problem means for staff, and whether the website can safely redo it.
 export const ATTENTION_KINDS = {
@@ -16,6 +17,7 @@ export const ATTENTION_KINDS = {
   'cancel-request': { title: 'Member asked to cancel monthly payments', retry: false },
   'discount-reused': { title: 'Single-use code used twice', retry: false },
   'membership-renewal-grace': { title: 'Membership renewal grace period needs attention', retry: false },
+  'membership-recovery': { title: 'Member needs help accessing their record', retry: false },
   'welcome-email': { title: 'Welcome email not sent', retry: false }
 };
 
@@ -63,7 +65,7 @@ export const createAttention = ({ db, sendEmail, alertEmail }) => {
   return { raise, settle };
 };
 
-export const registerAttentionRoutes = (app, { requireAdmin, db, retry, reconcileReplacementCheckout, resolveReplacementErasure }) => {
+export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCodes, reconcileReplacementCheckout, resolveReplacementErasure }) => {
   const view = (document) => {
     const data = document.data();
     const time = (value) => value?.toDate ? value.toDate().toISOString() : null;
@@ -110,11 +112,66 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, reconcil
         if (!resolveReplacementErasure) return res.status(503).json({ error: 'Replacement erasure reconciliation is not configured.' });
         await resolveReplacementErasure(loaded.entry, loaded.admin);
       }
+      if (loaded.entry.kind === 'membership-recovery' && !note) return res.status(400).json({ error: 'Record how the identity was checked and what was done.' });
       await loaded.reference.update({ open: false, resolvedAt: Timestamp.now(), resolvedBy: loaded.admin.email || loaded.admin.uid, resolutionNote: note });
       res.json({ success: true });
     } catch (error) {
       console.error('Could not resolve needs-attention entry:', error.message);
       res.status(500).json({ error: 'Could not mark the entry resolved.' });
+    }
+  });
+
+  app.post('/api/admin/attention/:id/membership-code', rateLimit(5, 60 * 1000), async (req, res) => {
+    try {
+      const loaded = await load(req, res);
+      if (!loaded) return;
+      if (loaded.entry.kind !== 'membership-recovery' || !emailCodes) return res.status(400).json({ error: 'Choose a membership recovery request.' });
+      const memberId = typeof req.body?.memberId === 'string' ? req.body.memberId.trim() : '';
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(memberId)) return res.status(400).json({ error: 'Enter the website member record ID.' });
+      const member = await db().collection('memberships').doc(memberId).get();
+      const householdId = member.data()?.householdId;
+      if (!member.exists || !/^[A-Za-z0-9_-]{1,128}$/.test(householdId || '')) return res.status(404).json({ error: 'Member or household not found.' });
+      const household = await db().collection('households').doc(householdId).get();
+      const email = normaliseCodeEmail(household.data()?.email);
+      if (!household.exists || !isCodeEmail(email)) return res.status(409).json({ error: 'No valid email is on this household. Verify identity with the member manually.' });
+      const sent = await emailCodes.sendCode('membership-recovery-admin', email, { attentionId: req.params.id, memberId, householdId });
+      if (!sent) return res.status(429).json({ error: 'A code could not be sent. Try again later.' });
+      await loaded.reference.update({ 'data.recoveryVerification': { memberId, householdId, emailHash: sha256(email), state: 'code-sent',
+        sentBy: loaded.admin.email || loaded.admin.uid, sentAt: Timestamp.now() } });
+      res.set('Cache-Control', 'no-store');
+      return res.json({ success: true, hint: maskedRecoveryEmail(email) });
+    } catch (error) {
+      console.error('Could not send membership recovery code:', error.message);
+      return res.status(500).json({ error: 'Could not send the verification code.' });
+    }
+  });
+
+  app.post('/api/admin/attention/:id/membership-code/verify', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const loaded = await load(req, res);
+      if (!loaded) return;
+      const verification = loaded.entry.data?.recoveryVerification;
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      if (loaded.entry.kind !== 'membership-recovery' || !verification || verification.state !== 'code-sent' || !emailCodes || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: 'Send a code and enter its six digits.' });
+      }
+      const member = await db().collection('memberships').doc(verification.memberId).get();
+      const household = await db().collection('households').doc(verification.householdId).get();
+      const email = normaliseCodeEmail(household.data()?.email);
+      if (!member.exists || member.data().householdId !== verification.householdId || !household.exists
+          || !isCodeEmail(email) || sha256(email) !== verification.emailHash) {
+        return res.status(409).json({ error: 'The member or contact email changed. Check the record and send a new code.' });
+      }
+      const codeRecord = await emailCodes.consumeCode('membership-recovery-admin', email, code);
+      if (!codeRecord || codeRecord.attentionId !== req.params.id || codeRecord.memberId !== verification.memberId
+          || codeRecord.householdId !== verification.householdId) return res.status(400).json({ error: 'That code is wrong or has expired.' });
+      await loaded.reference.update({ 'data.recoveryVerification.state': 'verified', 'data.recoveryVerification.verifiedAt': Timestamp.now(),
+        'data.recoveryVerification.verifiedBy': loaded.admin.email || loaded.admin.uid });
+      res.set('Cache-Control', 'no-store');
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Could not verify membership recovery code:', error.message);
+      return res.status(500).json({ error: 'Could not verify the code.' });
     }
   });
 

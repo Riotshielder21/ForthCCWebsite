@@ -111,6 +111,23 @@ in both paths to avoid a second read on a transaction that contention has alread
 Checkout, guest check-in and photo-consent updates use `loadCheckoutConsent` to validate the wording and retain
 the versions from the same read-only transaction snapshot. Do not fetch a newer version after validating older wording.
 
+Checkout membership recovery searches only website-held records using name and date of birth plus a membership number
+or the email on the household. A unique match receives a code at the recorded email; checkout accepts its short-lived
+recovery token only after rechecking the member and household. The token is not stored in an order. Ambiguous matches
+and inaccessible email addresses can be sent to Needs attention. Staff can send a separate code to the recorded address
+and record verification, or document a human identity check. These actions do not automatically change email addresses,
+merge records or link a person in JustGo. Keep recovery responses rate-limited and avoid logging personal data or codes.
+
+The member register can prepare an Excel workbook for queued or failed JustGo uploads using the supplied 22-column member-import
+template. It excludes processing, revoked and suspended cases; uncertain review cases are excluded until staff explicitly
+include them after reconciliation. Staff must pause automatic retries, complete missing fields, check shared usernames
+and verify the file with synthetic records in JustGo before live import. `Male`, `Female` and `Prefer not to say` map
+from the recorded Sex answer; `Other` and missing answers remain blank. The supplied template's dropdown lists only
+Male and Female, so acceptance of `Prefer not to say` still needs confirmation. Junior email/username fields are left
+blank for staff to confirm rather than substituting a guardian's email. The generated `Members` worksheet matches the
+template headings but has not yet been accepted by a JustGo import test; exporting never changes upload status or grants
+club membership coverage.
+
 Public page JSON is fetched on each visit. Only in-flight requests are shared; do not retain completed promises
 in the application. The service worker handles offline fallback after network failure or a four-second timeout.
 Pages do not poll for edits while someone is reading them.

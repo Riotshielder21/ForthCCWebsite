@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import writeExcelFile from 'write-excel-file/node';
+import { strFromU8, unzipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
-import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
+import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, justgoImportRows, justgoImportHeaders, justgoImportSheet, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
 
 test('membership status is one of No, Active, Awaiting renewal, Expired or Revoked, or a raw imported status', () => {
   const now = new Date('2026-10-10T12:00:00Z');
@@ -247,6 +249,59 @@ test('JustGo status follows the upload attempts, and the staff list holds only m
   assert.equal(rows.length, 1);
   assert.equal(rows[0].length, justgoUploadHeaders.length);
   assert.deepEqual([rows[0][0], rows[0][1], rows[0][10], rows[0][11], rows[0][12]], ['M3', 'Ann', 'PS123', 3, 'JustGo said no']);
+});
+
+test('JustGo import rows use the supplied template columns and omit unsafe queue states', () => {
+  const base = { firstName: 'Sam', lastName: 'Member', dob: '1990-01-02', email: 'sam@example.test', phone: '07123456789',
+    address: '1 Test Road', postcode: 'EH1 1AA', justgoSyncStatus: 'pending', sex: 'male', medical: 'private' };
+  const failed = membershipReport('M1', { ...base, justgoUpload: { status: 'failed', failures: 1 } });
+  const review = membershipReport('M2', { ...base, justgoUpload: { status: 'review', needsStaff: true } });
+  const processing = membershipReport('M3', { ...base, justgoUpload: { status: 'processing', needsStaff: true } });
+  const revoked = membershipReport('M4', { ...base, justgoUpload: { status: 'revoked', needsStaff: true } });
+  const suspended = membershipReport('M7', { ...base, justgoProfile: { suspended: true }, justgoUpload: { status: 'review' } });
+  const queued = membershipReport('M8', { ...base, email: 'queued@example.test' });
+  const rows = justgoImportRows([failed, review, processing, revoked, suspended, queued]);
+  assert.deepEqual(rows.map(({ id, review: needsReview }) => [id, needsReview]), [['M1', false], ['M2', true], ['M8', false]]);
+  assert.equal(rows[0].values.length, justgoImportHeaders.length);
+  assert.deepEqual(rows[0].values.slice(0, 6), ['Sam', 'Member', 'sam@example.test', '1990-01-02', 'sam@example.test', 'Male']);
+  assert.equal(rows[0].values.includes('private'), false);
+  assert.equal(rows[0].values[7], '1 Test Road');
+  assert.ok(rows[0].issues.some((issue) => /multiple rows/.test(issue)));
+  assert.ok(rows[1].issues.some((issue) => /Reconcile/.test(issue)));
+  assert.ok(rows[2].issues.some((issue) => /Awaiting automatic upload/.test(issue)));
+  for (const [sex, expected] of [['female', 'Female'], ['prefer-not-to-say', 'Prefer not to say'], ['other', ''], ['', '']]) {
+    const record = membershipReport('M5', { ...base, sex, justgoUpload: { status: 'failed' } });
+    assert.equal(justgoImportRows([record])[0].values[5], expected);
+  }
+  const junior = membershipReport('M6', { ...base, dob: '2015-01-02', membershipTier: 'junior', sex: 'female',
+    justgoUpload: { status: 'failed' } }, new Date('2026-01-01'), { contactName: 'Pat Parent', email: 'parent@example.test' });
+  const child = justgoImportRows([junior])[0];
+  assert.equal(child.values[2], '');
+  assert.equal(child.values[4], '');
+  assert.deepEqual(child.values.slice(19), ['Pat', 'Parent', 'parent@example.test']);
+  assert.ok(child.issues.some((issue) => /child email/.test(issue)));
+  assert.ok(child.issues.some((issue) => /EmailAddress, Username/.test(issue)));
+  const invalidEmail = membershipReport('M9', { ...base, email: 'not-an-email', justgoUpload: { status: 'failed' } });
+  assert.ok(justgoImportRows([invalidEmail])[0].issues.some((issue) => /Check the email address/.test(issue)));
+  const sheet = justgoImportSheet(rows);
+  assert.deepEqual(sheet[0], justgoImportHeaders);
+  assert.equal(sheet[1][3].toISOString(), '1990-01-02T00:00:00.000Z');
+  assert.equal(justgoImportSheet([{ values: ['', '', '', '2026-02-31'] }])[1][3], null);
+});
+
+test('JustGo workbook uses the Members sheet, Excel dates and text rather than formulas', async () => {
+  const values = ['=1+1', 'Member', 'sam@example.test', '1990-01-02', 'sam@example.test', 'Male', ...Array(16).fill('')];
+  const workbook = await writeExcelFile(justgoImportSheet([{ values }]), { sheet: 'Members', dateFormat: 'dd/mm/yyyy' }).toBuffer();
+  const files = unzipSync(new Uint8Array(workbook));
+  const workbookXml = strFromU8(files['xl/workbook.xml']);
+  const sheetXml = strFromU8(files['xl/worksheets/sheet1.xml']);
+  const stringsXml = strFromU8(files['xl/sharedStrings.xml']);
+  assert.match(workbookXml, /name="Members"/);
+  assert.match(stringsXml, /Firstname\*/);
+  assert.match(stringsXml, /EmailAddress\*/);
+  assert.match(stringsXml, /=1\+1/);
+  assert.doesNotMatch(sheetXml, /<f(?:\s|>)/);
+  assert.match(sheetXml, /r="D2"[^>]*><v>32875<\/v>/);
 });
 
 test('the JustGo profile shows suspensions, unlinks and unverified emails', () => {

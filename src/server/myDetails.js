@@ -2,7 +2,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { rateLimit } from './rateLimit.js';
 import { membershipActivity } from '../utils/membership.js';
 import { memberIsJunior } from '../utils/households.js';
-import { isCodeEmail, normaliseCodeEmail } from '../utils/emailCodes.js';
+import { CODE_TTL_MS, createSessionToken, isCodeEmail, maskedRecoveryEmail, normaliseCodeEmail, sha256 } from '../utils/emailCodes.js';
 import { validateDetailsUpdate, changedFields, managedByJustgo } from '../utils/myDetails.js';
 import { buildLinkedReceipt } from '../utils/receipt.js';
 import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
@@ -14,9 +14,72 @@ import { noticeVersionMap } from '../utils/notices.js';
 import { noticeVersionEntries, photoConsentRecord, photoHistoryAdditions, wordingMatches } from '../utils/consents.js';
 import { cancellationRequestEmail } from '../utils/subscriptionCancellationEmails.js';
 import { isSexOption } from '../utils/sex.js';
+import { isValidPersonName, normaliseName } from '../utils/personalDetails.js';
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_-]+$/;
+
+export const recoveryIdentity = (body = {}) => {
+  const firstName = normaliseName(body.firstName);
+  const lastName = normaliseName(body.lastName);
+  const dob = typeof body.dob === 'string' ? body.dob.trim() : '';
+  const number = typeof body.number === 'string' ? body.number.trim().toUpperCase() : '';
+  const email = normaliseCodeEmail(body.email);
+  if (!isValidPersonName(firstName) || !isValidPersonName(lastName) || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) return null;
+  if (number.length > 40) return null;
+  if (number && !/^(?:M\d{4,}|(?:FCC-)?\d{1,8})$/.test(number)) return null;
+  if (email && !isCodeEmail(email)) return null;
+  if (!number && !email) return null;
+  return { firstName, lastName, dob, number, email };
+};
+
+export const recoveryPersonMatches = (person, identity) => normaliseName(person.firstName).toLowerCase() === identity.firstName.toLowerCase()
+  && normaliseName(person.lastName).toLowerCase() === identity.lastName.toLowerCase() && person.dob === identity.dob;
+
+export const recoveryNumberMatches = (person, id, number) => !number || (number.startsWith('M')
+  ? id.toUpperCase() === number : String(person.affiliationNumber || '') === number.replace(/^FCC-/, ''));
+
+export const findRecoveryCandidate = async (database, identity) => {
+  const memberships = database.collection('memberships');
+  const households = database.collection('households');
+  let candidates = [];
+  if (identity.number.startsWith('M')) {
+    const document = await memberships.doc(identity.number).get();
+    if (document.exists) candidates = [document];
+  } else if (identity.number) {
+    candidates = (await memberships.where('affiliationNumber', '==', identity.number.replace(/^FCC-/, '')).limit(3).get()).docs;
+    if (candidates.length > 1) return null;
+  } else {
+    const householdDocs = (await households.where('email', '==', identity.email).limit(11).get()).docs;
+    if (householdDocs.length > 10) return null;
+    for (const household of householdDocs) {
+      const members = (await memberships.where('householdId', '==', household.id).limit(21).get()).docs;
+      if (members.length > 20) return null;
+      candidates.push(...members);
+    }
+  }
+  candidates = candidates.filter((document) => recoveryPersonMatches(document.data(), identity)
+    && recoveryNumberMatches(document.data(), document.id, identity.number));
+  if (candidates.length !== 1) return null;
+  const member = candidates[0];
+  const householdId = member.data().householdId;
+  if (!ID.test(householdId || '')) return null;
+  const household = await households.doc(householdId).get();
+  const email = normaliseCodeEmail(household.data()?.email);
+  if (!household.exists || !isCodeEmail(email) || (!identity.number && email !== identity.email)) return null;
+  return { memberId: member.id, householdId, email };
+};
+
+export const verifiedRecoveryRecord = async (database, token, person) => {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const session = (await database.collection('emailSessions').doc(sha256(token)).get()).data();
+  if (!session || session.purpose !== 'membership-recovery' || !session.verifiedAt || session.expiresAt <= Date.now()
+      || !recoveryPersonMatches(person, session.identity)) return null;
+  const candidate = await findRecoveryCandidate(database, session.identity);
+  if (!candidate || candidate.memberId !== session.memberId || candidate.householdId !== session.householdId || candidate.email !== session.email) return null;
+  const member = await database.collection('memberships').doc(session.memberId).get();
+  return member.exists ? member : null;
+};
 
 export const updateStripeCustomerEmails = async (request, subscriptions, email) => {
   const customerIds = new Set();
@@ -46,6 +109,81 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     }
     return false;
   }, 'The email address and/or date of birth do not match a membership or purchase record. Use the email you joined or bought with, and your date of birth or the attendee’s (for example your child’s).');
+
+  app.post('/api/membership-recovery', rateLimit(5, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Membership recovery is unavailable.' });
+      const identity = recoveryIdentity(req.body);
+      if (!identity) return res.status(400).json({ error: 'Enter the name, date of birth and membership number or email.' });
+      res.set('Cache-Control', 'no-store');
+      const candidate = await findRecoveryCandidate(db(), identity);
+      if (!candidate) return res.json({ found: false });
+      const token = createSessionToken();
+      const sent = await emailCodes.sendCode('membership-recovery', candidate.email);
+      if (!sent) return res.status(429).json({ error: 'A code could not be sent. Try again later or request help.' });
+      const expiresAt = Date.now() + CODE_TTL_MS;
+      await db().collection('emailSessions').doc(sha256(token)).set({ purpose: 'membership-recovery', ...candidate, identity,
+        expiresAt, ttlAt: Timestamp.fromMillis(expiresAt) });
+      return res.json({ found: true, hint: maskedRecoveryEmail(candidate.email), token });
+    } catch (error) {
+      console.error('Membership recovery could not start:', error.message);
+      return res.status(500).json({ error: 'Membership recovery is unavailable. Please try again.' });
+    }
+  });
+
+  app.post('/api/membership-recovery/verify', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Membership recovery is unavailable.' });
+      const token = typeof req.body?.token === 'string' ? req.body.token : '';
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      if (!/^[a-f0-9]{64}$/.test(token) || !/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the six-digit code.' });
+      res.set('Cache-Control', 'no-store');
+      const reference = db().collection('emailSessions').doc(sha256(token));
+      const session = (await reference.get()).data();
+      if (!session || session.purpose !== 'membership-recovery' || session.verifiedAt || session.expiresAt <= Date.now()) {
+        return res.status(400).json({ error: 'That request has expired. Start again.' });
+      }
+      const candidate = await findRecoveryCandidate(db(), session.identity);
+      if (!candidate || candidate.memberId !== session.memberId || candidate.householdId !== session.householdId || candidate.email !== session.email) {
+        await reference.delete();
+        return res.status(409).json({ error: 'The membership details changed. Start again or request help.' });
+      }
+      if (!await emailCodes.consumeCode('membership-recovery', session.email, code)) return res.status(400).json({ error: 'That code is wrong or has expired.' });
+      const verifiedAt = Date.now();
+      const expiresAt = verifiedAt + 30 * 60 * 1000;
+      await reference.update({ verifiedAt, expiresAt, ttlAt: Timestamp.fromMillis(expiresAt) });
+      return res.json({ success: true, email: session.email, recoveryToken: token });
+    } catch (error) {
+      console.error('Membership recovery verification failed:', error.message);
+      return res.status(500).json({ error: 'Could not verify the code. Please try again.' });
+    }
+  });
+
+  app.post('/api/membership-recovery/help', rateLimit(3, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Membership help is unavailable.' });
+      const contactEmail = normaliseCodeEmail(req.body?.contactEmail);
+      const firstName = normaliseName(req.body?.firstName);
+      const lastName = normaliseName(req.body?.lastName);
+      const number = typeof req.body?.number === 'string' ? req.body.number.trim().toUpperCase() : '';
+      if (!isValidPersonName(firstName) || !isValidPersonName(lastName) || !isCodeEmail(contactEmail)
+          || number.length > 40 || (number && !/^(?:M\d{4,}|(?:FCC-)?\d{1,8})$/.test(number))) {
+        return res.status(400).json({ error: 'Enter the name, a valid contact email and, if known, a valid membership number.' });
+      }
+      const identity = recoveryIdentity({ ...req.body, email: contactEmail });
+      const candidate = identity ? await findRecoveryCandidate(db(), identity) : null;
+      await raiseAttention('membership-recovery', createSessionToken().slice(0, 32), {
+        detail: `Unverified request from ${firstName} ${lastName}${number ? `, membership number ${number}` : ''}. Contact the person and verify their identity before changing or linking records.`,
+        email: contactEmail,
+        data: candidate ? { memberId: candidate.memberId } : {}
+      });
+      res.set('Cache-Control', 'no-store');
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Membership recovery help request failed:', error.message);
+      return res.status(500).json({ error: 'Could not request help. Please try again.' });
+    }
+  });
   /** Paid orders with this email since renewals opened for the current club year, as the same limited receipt the emailed link shows. */
   const purchasesFor = async (email) => {
     const start = clubYearDates(clubYearOf() - 1).renewalOpens;

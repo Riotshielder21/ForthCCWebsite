@@ -432,7 +432,8 @@ test('live invitation preview reads only the named subscription and never sends 
       const preview = JSON.parse(result.stdout);
       assert.equal(preview.previewOnly, true);
       assert.doesNotMatch(preview.subject, /TEST ONLY/);
-      assert.match(preview.body, /Monthly Club Subscription/);
+      assert.match(preview.body, /Monthly Club Subscription\n\nYour replacement subscription and billing frequency are already set in your basket\..*continue to checkout to confirm\.\n\n- Original cost:/);
+      assert.match(preview.html, /Monthly Club Subscription<\/li><\/ul>\s*<p>Your replacement subscription and billing frequency are already set in your basket\..*continue to checkout to confirm\.<\/p><ul><li>Original cost:/);
       assert.match(preview.body, /- Original cost: £30\.00 a month\n- Paid until .*: (\d+) days remaining\n- Credit: £\d+\.\d\d \(\1 days at £35\.00 a month\)/);
       assert.match(preview.body, /- Up £5\.00 a month from your current £30\.00 a month/);
       assert.match(preview.body, /replace=PREVIEW-ONLY/);

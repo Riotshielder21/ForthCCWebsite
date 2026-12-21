@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw, RotateCcw, Check } from 'lucide-react';
+import { AlertTriangle, RefreshCw, RotateCcw, Check, Mail } from 'lucide-react';
 import { apiUrl, apiFetch } from '../utils/api';
 
 const when = (value) => value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -16,6 +16,10 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
   const [confirmedNoSession, setConfirmedNoSession] = useState(false);
   const [confirmedReplacementReconciliation, setConfirmedReplacementReconciliation] = useState(false);
   const [note, setNote] = useState('');
+  const [recovering, setRecovering] = useState(null);
+  const [memberId, setMemberId] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryHint, setRecoveryHint] = useState('');
   const [open, setOpen] = useState(true);
 
   const request = useCallback(async (path, method = 'GET', body) => {
@@ -82,6 +86,25 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
     finally { setBusy(''); }
   };
 
+  const sendRecoveryCode = async (event) => {
+    event.preventDefault(); setBusy(recovering.id); setError(''); setMessage('');
+    try {
+      const result = await request(`/api/admin/attention/${encodeURIComponent(recovering.id)}/membership-code`, 'POST', { memberId });
+      setRecoveryHint(result.hint); setRecoveryCode(''); setRecovering({ ...recovering, sent: true });
+      await load();
+    } catch (sendError) { setError(sendError.message); }
+    finally { setBusy(''); }
+  };
+  const verifyRecoveryCode = async (event) => {
+    event.preventDefault(); setBusy(recovering.id); setError('');
+    try {
+      await request(`/api/admin/attention/${encodeURIComponent(recovering.id)}/membership-code/verify`, 'POST', { code: recoveryCode });
+      setRecovering(null); setRecoveryCode(''); setMessage('The existing membership email was verified.');
+      await load();
+    } catch (verifyError) { setError(verifyError.message); }
+    finally { setBusy(''); }
+  };
+
   return <section className="NeedsAttention" aria-labelledby="needs-attention-heading">
     <header className="NeedsAttentionHeader">
       <button type="button" className="NeedsAttentionToggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -99,14 +122,28 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
           <strong>{entry.title}</strong>{entry.occurrences > 1 && <span className="ReportWarning">seen {entry.occurrences} times</span>}
           <p>{entry.detail}</p>
           {entry.data?.checkoutSessionId && <p className="NeedsAttentionMeta">Stripe Checkout Session: {entry.data.checkoutSessionId}</p>}
+          {entry.kind === 'membership-recovery' && entry.data?.recoveryVerification?.state === 'verified'
+            && <p className="StatusTextSuccess">Existing email verified for member {entry.data.recoveryVerification.memberId}.</p>}
           <p className="NeedsAttentionMeta">{when(entry.createdAt)}
             {entry.orderRef && <> · Order {onOpenRecord ? <button type="button" className="ContentLink" onClick={() => onOpenRecord('orders', entry.orderRef)}>{entry.orderRef}</button> : entry.orderRef}</>}
             {entry.subscriptionId && <> · {entry.subscriptionId}</>}
             {entry.email && <> · {entry.email}</>}</p>
         </div>
-        {resolving?.id === entry.id
+        {recovering?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={recovering.sent ? verifyRecoveryCode : sendRecoveryCode}>
+          {!recovering.sent ? <label className="FormLabel">Website member record ID
+            <input className="FormInput" required maxLength={128} value={memberId} onChange={(event) => setMemberId(event.target.value)} />
+          </label> : <>
+            {recoveryHint && <p>Code sent to {recoveryHint}.</p>}
+            <label className="FormLabel">Code read back by the member
+              <input className="FormInput" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={recoveryCode}
+                onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, ''))} />
+            </label>
+          </>}
+          <button className="EditorCommand" type="submit" disabled={Boolean(busy)}>{recovering.sent ? <Check size={18} /> : <Mail size={18} />}{recovering.sent ? 'Verify code' : 'Send code to email on record'}</button>
+          <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => setRecovering(null)}>Cancel</button>
+        </form> : resolving?.id === entry.id
           ? <form className="NeedsAttentionResolve" onSubmit={resolve}>
-            <label className="FormLabel">What was done<input className="FormInput" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} required autoFocus /></label>
+            <label className="FormLabel">{entry.kind === 'membership-recovery' ? 'How identity was checked and what was done' : 'What was done'}<input className="FormInput" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} required autoFocus /></label>
             {entry.data?.erasureReconciliation && <label className="CheckoutCheck">
               <input type="checkbox" checked={confirmedReplacementReconciliation} onChange={(event) => setConfirmedReplacementReconciliation(event.target.checked)} />
               <span>I reconciled the checkout, old subscription and any outstanding credit in Stripe without contacting the erased member.</span>
@@ -132,6 +169,10 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
                 : entry.data?.checkoutNeedsReconciliation
               ? <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setReconciling(entry); setConfirmedNoSession(false); }}>Reconcile checkout…</button>
               : entry.retry && <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => retry(entry)}><RotateCcw size={18} /> {busy === entry.id ? 'Retrying…' : 'Retry'}</button>}
+            {entry.kind === 'membership-recovery' && <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => {
+              setMemberId(entry.data?.recoveryVerification?.memberId || entry.data?.memberId || '');
+              setRecoveryCode(''); setRecoveryHint(''); setRecovering({ id: entry.id, sent: entry.data?.recoveryVerification?.state === 'code-sent' });
+            }}><Mail size={18} /> Verify existing email…</button>}
             <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); }}><Check size={18} /> Resolve…</button>
           </div>}
       </li>)}
