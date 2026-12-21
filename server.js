@@ -2689,6 +2689,14 @@ const startCheckout = async (req, res, credit = null) => {
     const linePeople = expandPeopleLines(people, selected);
     const lines = withMembershipAutoRenew(expandClubYearLines(selected), linePeople, membershipAutoRenew, now);
     const getsMembership = new Set(peopleGrantedMembership(lines, linePeople).map((person) => person.id));
+    // A replacement link's own subscription line carries on an existing subscription, so it needs no membership.
+    const replacementExempt = new Set();
+    if (!credit && req.body.replacementToken) {
+      const { invite } = await replacementOffer(adminDb, { token: req.body.replacementToken, email, confirmNewEmail: req.body.replacementConfirmNewEmail === true });
+      const chosen = typeof req.body.replacementLineId === 'string' ? req.body.replacementLineId : '';
+      for (const line of lines) if (invite.productIds?.includes(line.id) && (!chosen || line.lineId === chosen)) replacementExempt.add(line.lineId);
+    }
+    const membershipLines = lines.filter((line) => !replacementExempt.has(line.lineId));
     const nextYearEnd = clubYearDates(clubYearOf(now) + 1).end.getTime();
     const storedPeople = [];
     for (const { sex, ...person } of withFamilyContacts(linePeople, lines)) {
@@ -2719,7 +2727,7 @@ const startCheckout = async (req, res, credit = null) => {
       const coversThisYear = Boolean(existing?.active && (existing.lifetime || !heldYears.length || heldYears.some((year) => year <= currentClubYear)
         || (coversNextYear && now >= clubYearDates(currentClubYear).membershipSaleEnds)));
       const covers = (part) => part === 'this' ? coversThisYear : coversNextYear;
-      const neededParts = membershipPartsNeeded(lines, person, now).filter((part) => !covers(part));
+      const neededParts = membershipPartsNeeded(membershipLines, person, now).filter((part) => !covers(part));
       // From 1 March every JustGo member is inactive until the weekly sync confirms their direct-debit renewal.
       if (existing?.awaitingRenewal && renewalConfirmationOpen(now) && (buysMembership || neededParts.length || getsMembership.has(person.id))) {
         return res.status(409).json({

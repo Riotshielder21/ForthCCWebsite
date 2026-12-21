@@ -487,10 +487,10 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
             {replacementToken && <div className="CheckoutSection">
               <h2 className="CartItemTitle">Your replacement subscription</h2>
               {replacementNeedsNewEmail ? <div role="alert">
-                <p className="CartItemMeta">This is not the email your invitation was sent to.</p>
+                <p className="StatusText">This is not the email your invitation was sent to.</p>
                 <label className="CheckoutCheck">
                   <input type="checkbox" onChange={(event) => event.target.checked && onReplacementConfirmNewEmail()} />
-                  {' '}I am the subscriber and want to use <strong>{email}</strong> for my new subscription and receipts. We will let the original billing email know.
+                  <span>I am the subscriber and want to use <strong>{email}</strong> for my new subscription and receipts. We will let the original billing email know.</span>
                 </label>
               </div>
                 : replacementOfferError ? <p role="alert" className="StatusText StatusTextError">{replacementOfferError}{' '}
