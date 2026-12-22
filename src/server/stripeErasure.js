@@ -63,7 +63,7 @@ export const eraseStripeDetails = async (request, { subscriptionIds, emails, cus
     if (live.some((subscription) => !knownIds.has(subscription.id))) {
       throw new Error('Stripe has an unlinked active subscription for this customer. Import and reconcile it before erasure so their billing can be stopped without cancelling other members.');
     }
-    const fields = ['name', 'email', 'phone', 'address', 'shipping', 'description', 'metadata',
+    const fields = ['name', 'individual_name', 'email', 'phone', 'address', 'shipping', 'description', 'metadata',
       'invoice_settings[footer]', 'invoice_settings[custom_fields]'].map((field) => [field, '']);
     await request(`customers/${encodeURIComponent(customer.id)}`, { method: 'POST', body: new URLSearchParams(fields) });
     if (!live.length) {

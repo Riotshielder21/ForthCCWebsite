@@ -325,6 +325,65 @@ test('published discipline, About and sponsorship actions lead to their next ste
   await expect(page.locator('[data-link-field="donateUrl"]')).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
 });
 
+test('a discipline label image replaces only its own tile label with a full-width 16:9 crop', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const imageUrl = '/crest-blue-logo.png';
+  await page.route('**/content/pages/disciplines.json', (route) => route.fulfill({ json: { tileLayout: [
+    { id: 'slalom', group: 'tiles', type: 'existing', imageUrl, alt: 'Slalom gates' },
+    { id: 'polo', group: 'tiles', type: 'existing' }
+  ] } }));
+  await page.goto('/disciplines');
+
+  const slalom = page.locator('[data-tile-id="slalom"]');
+  const image = slalom.getByRole('img', { name: 'Slalom gates' });
+  const title = slalom.getByRole('heading', { name: 'Slalom' });
+  await expect(image).toHaveAttribute('src', imageUrl);
+  await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await expect(image).toHaveCSS('object-fit', 'cover');
+  await expect(slalom.getByText('Discipline', { exact: true })).toHaveCount(0);
+  await expect(slalom.getByRole('link', { name: 'See timetable' })).toBeVisible();
+  await expect(page.locator('[data-tile-id="polo"]').getByText('Discipline', { exact: true })).toBeVisible();
+
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const cardBox = await slalom.locator('.main_tile').boundingBox();
+    const imageBox = await image.boundingBox();
+    const titleBox = await title.boundingBox();
+    expect(imageBox.width).toBeCloseTo(cardBox.width - 2, 0);
+    expect(imageBox.width / imageBox.height).toBeCloseTo(16 / 9, 2);
+    expect(imageBox.y).toBeCloseTo(cardBox.y + 1, 0);
+    expect(imageBox.y + imageBox.height).toBeLessThan(titleBox.y);
+    expect(titleBox.x).toBeGreaterThan(imageBox.x);
+  }
+});
+
+test('public page headings wrap between words on narrow phones', async ({ page }) => {
+  for (const width of [280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [path, title] of [['/beginners', 'Beginners'], ['/membership', 'Membership and Events']]) {
+      await page.goto(path);
+      const heading = page.getByRole('heading', { level: 1, name: title, exact: true });
+      await expect(heading).toBeVisible();
+      const { linesPerWord, fits } = await heading.evaluate((element) => {
+        const text = element.firstChild;
+        const bounds = element.getBoundingClientRect();
+        const range = element.ownerDocument.createRange();
+        const words = Array.from(text.textContent.matchAll(/\S+/g), ({ 0: word, index }) => {
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          return Array.from(range.getClientRects());
+        });
+        return {
+          linesPerWord: words.map((rects) => rects.length),
+          fits: words.flat().every((rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
+        };
+      });
+      expect(linesPerWord, `${title} at ${width}px`).toEqual(title.split(' ').map(() => 1));
+      expect(fits, `${title} fits at ${width}px`).toBe(true);
+    }
+  }
+});
+
 test('the Everything Else heading fits on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 280, height: 800 });
   await page.goto('/everything-else');
