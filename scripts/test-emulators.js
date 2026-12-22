@@ -36,7 +36,7 @@ const port = 3003;
 const mockStripe = `
 const originalFetch = globalThis.fetch;
 let sessionNumber = 0;
-const customers = new Map();
+const customers = new Map([['event@example.com', { id: 'cus_existing_payer', email: 'event@example.com', name: 'Existing Payer' }]]);
 let subscription = { id: 'sub_legacy', customer: { id: 'cus_legacy', name: 'Legacy member', email: 'legacy@example.com' }, status: 'active',
   items: { data: [{ price: { id: 'price_local', nickname: 'Monthly test', currency: 'gbp', unit_amount: 2000, recurring: { interval: 'month' } } }] },
   latest_invoice: { payment_intent: { latest_charge: { refunded: false, disputed: false, amount_refunded: 0 } } } };
@@ -55,7 +55,10 @@ globalThis.fetch = async (url, options) => {
   if (parsed.pathname === '/v1/checkout/sessions') {
     const body = new URLSearchParams(options.body);
     if (body.get('mode') !== 'payment' || body.has('line_items[0][price_data][recurring][interval]')) throw new Error('These purchases must be one-off payments');
-    if (body.has('customer_email') || ![...customers.values()].some((customer) => customer.id === body.get('customer'))) throw new Error('Checkout must use the customer looked up or created for the payer');
+    if (body.has('customer_email') || body.get('customer') !== 'cus_existing_payer'
+      || body.has('name_collection[individual][enabled]') || body.has('customer_update[name]')) {
+      throw new Error('Checkout must reuse the named payer without changing their Stripe name');
+    }
     return Response.json({ id: 'cs_event_fixture_' + ++sessionNumber, url: 'https://checkout.stripe.com/test-fixture?success_url=' + encodeURIComponent(body.get('success_url')) });
   }
   if (parsed.pathname === '/v1/subscriptions') return Response.json({ data: [subscription], has_more: false });

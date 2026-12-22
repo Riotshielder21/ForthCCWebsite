@@ -372,7 +372,10 @@ app.use(appCheckMiddleware({
   verifyToken: (token) => getAppCheck(getApps()[0] || initializeAdminApp()).verifyToken(token)
 }));
 
-const stripeRequest = async (path, params, method = 'POST', { idempotencyKey } = {}) => {
+// Use a version that supports Checkout name collection and the Customer's individual_name field.
+const stripeCustomerNameVersion = '2025-11-17.clover';
+
+const stripeRequest = async (path, params, method = 'POST', { idempotencyKey, apiVersion } = {}) => {
   const secretKey = stripeKey('STRIPE_SECRET_KEY');
   if (!secretKey) throw new Error(`Stripe is not configured: STRIPE_SECRET_KEY must be a ${stripeMode()}-mode key.`);
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
@@ -380,6 +383,7 @@ const stripeRequest = async (path, params, method = 'POST', { idempotencyKey } =
     headers: {
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/x-www-form-urlencoded',
+      ...(apiVersion ? { 'Stripe-Version': apiVersion } : {}),
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
     },
     ...(method === 'GET' || !params ? {} : { body: new URLSearchParams(params) })
@@ -395,7 +399,7 @@ const stripeRequest = async (path, params, method = 'POST', { idempotencyKey } =
 // and subscriptions cannot end up under a different address from the order.
 const stripeCustomerFor = async (email) => {
   const existing = await stripeRequest(`customers?${new URLSearchParams({ email, limit: '1' })}`, null, 'GET');
-  return existing.data?.[0]?.id || (await stripeRequest('customers', [['email', email]])).id;
+  return existing.data?.[0] || stripeRequest('customers', [['email', email]]);
 };
 
 /** Only configured frontend origins may receive Stripe's success and cancel redirects. */
@@ -1011,7 +1015,7 @@ const setUpSubscriptions = async (orderRef, { force = false } = {}) => {
       : order.stripe?.setupIntentId ? await stripeRequest(`setup_intents/${encodeURIComponent(order.stripe.setupIntentId)}`, null, 'GET') : null;
     const paymentMethod = stripeId(intent?.payment_method);
     if (!paymentMethod) throw new Error('Stripe did not save a payment method at checkout.');
-    const customer = stripeId(intent.customer) || await stripeCustomerFor(order.email);
+    const customer = stripeId(intent.customer) || (await stripeCustomerFor(order.email)).id;
     const fingerprint = await paymentFingerprint(paymentMethod);
     for (const [index, original] of (plan.groups || []).entries()) {
       if (original.recorded) continue;
@@ -1700,7 +1704,8 @@ const memberCollection = () => adminDb.collection('memberships');
 const reportCollection = (kind) => kind === 'orders' ? adminDb.collection('orders') : kind === 'members' ? memberCollection() : null;
 
 const stripeReportRequest = (secret) => async (path, options = {}) => {
-  const headers = { Authorization: `Bearer ${secret}`, 'Stripe-Version': '2023-10-16' };
+  const erasingCustomer = options.method === 'POST' && path.startsWith('customers/');
+  const headers = { Authorization: `Bearer ${secret}`, 'Stripe-Version': erasingCustomer ? stripeCustomerNameVersion : '2023-10-16' };
   if (options.body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
@@ -3049,11 +3054,18 @@ const startCheckout = async (req, res, credit = null) => {
       [`line_items[${index}][quantity]`, '1']
     ]);
     stripeCheckoutAttempted = true;
+    const customer = await stripeCustomerFor(email);
+    const collectPayerName = !customer.name?.trim();
     const session = await stripeRequest('checkout/sessions', [
       ...lineItems,
       ['expires_at', String(Math.floor(Date.now() / 1000) + 3600)],
       ['mode', setupOnly ? 'setup' : 'payment'],
-      ['customer', await stripeCustomerFor(email)],
+      ['customer', customer.id],
+      ...(collectPayerName ? [
+        ['name_collection[individual][enabled]', 'true'],
+        ['name_collection[individual][optional]', 'false'],
+        ['customer_update[name]', 'auto']
+      ] : []),
       ...(setupOnly
         ? [['currency', 'gbp'], ['setup_intent_data[metadata][order_ref]', orderRef]]
         : [['payment_intent_data[metadata][order_ref]', orderRef],
@@ -3068,7 +3080,7 @@ const startCheckout = async (req, res, credit = null) => {
       ['metadata[order_ref]', orderRef],
       ['metadata[total]', String(toPounds(totalPence))],
       ['metadata[billing_mode]', hasRecurringItem ? 'monthly' : 'annual']
-    ], 'POST', { idempotencyKey: `${orderRef}-checkout` });
+    ], 'POST', { idempotencyKey: `${orderRef}-checkout`, ...(collectPayerName ? { apiVersion: stripeCustomerNameVersion } : {}) });
     createdSessionId = session.id;
     createdSessionMode = session.livemode ? 'live' : 'test';
     if (createdSessionMode !== stripeMode()) throw new Error('Stripe Checkout Session mode does not match the configured website mode.');
