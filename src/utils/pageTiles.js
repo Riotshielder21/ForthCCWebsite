@@ -32,6 +32,9 @@ export const PAGE_TILE_GROUPS = {
   contact: { hero: ['hero'], tiles: ['address', 'email', 'social'], support: ['support'] }
 };
 
+export const supportsDisciplineLabelImage = (pageId, tile) =>
+  pageId === 'disciplines' && tile.type === 'existing' && PAGE_TILE_GROUPS.disciplines.tiles.includes(tile.id);
+
 // Pages that can show a photo banner under the navigation. The shop (membership) has none.
 export const BANNER_PAGES = ['home', 'beginners', 'disciplines', 'about', 'access-project', 'contact'];
 export const BANNER_FOCUS = { top: '25%', center: '50%', bottom: '78%' };
@@ -124,12 +127,16 @@ export const validateTileLayout = (pageId, input) => {
     }
     seen.add(tile.id);
     const button = tile.button === undefined ? {} : { button: validateContentButton(tile.button) };
-    if (tile.type === 'existing') {
-      if (!existingIds.has(tile.id)) throw new Error('Unknown existing tile.');
-      return { id: tile.id, group: tile.group, type: tile.type, ...validatedPresentation(tile), ...button };
-    }
-    const result = { id: tile.id, group: tile.group, type: tile.type, ...validatedPresentation(tile), ...button };
-    for (const key of ['eyebrow', 'title', 'description', 'url', 'action', 'imageUrl', 'alt']) {
+    const base = { id: tile.id, group: tile.group, type: tile.type, ...validatedPresentation(tile), ...button };
+    const existing = tile.type === 'existing';
+    if (existing && !existingIds.has(tile.id)) throw new Error('Unknown existing tile.');
+    if (existing && !supportsDisciplineLabelImage(pageId, tile)) return base;
+
+    const result = { ...base };
+    const fields = existing
+      ? ['imageUrl', ...(tile.alt === undefined ? [] : ['alt'])]
+      : ['eyebrow', 'title', 'description', 'url', 'action', 'imageUrl', 'alt'];
+    for (const key of fields) {
       const value = tile[key] ?? '';
       if (typeof value !== 'string' || value.length > 20000) throw new Error(`Invalid tile ${key}.`);
       if ((key === 'url' || key === 'imageUrl') && value && !safeTileUrl(value, key === 'imageUrl')) {
@@ -137,7 +144,8 @@ export const validateTileLayout = (pageId, input) => {
       }
       result[key] = value;
     }
-    validateContentLinks(result.description);
+    if (existing && !result.imageUrl) return base;
+    if (!existing) validateContentLinks(result.description);
     return { ...result, ...validatedImageExtras(result.imageUrl, tile.imageSources, tile.imagePlaceholder, TILE_IMAGE_FIELDS) };
   });
 };

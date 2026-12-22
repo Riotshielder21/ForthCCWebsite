@@ -911,6 +911,15 @@
     @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6;
   }
 
+  .discipline_label_image {
+    display: block;
+    width: min(100%, 10rem);
+    height: 3rem;
+    object-fit: contain;
+    object-position: left center;
+  }
+  .discipline_label_image.ResponsiveImagePreview { background-position: left center; }
+
   .sponsor_grid {
     @apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3;
   }

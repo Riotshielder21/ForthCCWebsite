@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { usePageContent } from '../utils/PageContentContext';
+import { PAGE_TILE_GROUPS, safeTileUrl } from '../utils/pageTiles';
 import EditablePage from '../components/EditablePage';
+import ResponsiveImage from '../components/ResponsiveImage';
 import Timetable from '../components/Timetable';
 
 const scheduledDisciplines = new Set(['slalom', 'polo', 'sprint']);
@@ -10,11 +12,7 @@ export default function DisciplinesPage() {
   const copy = usePageContent('disciplines');
   const [whatsAppDialogOpen, setWhatsAppDialogOpen] = useState(false);
   const closeWhatsAppDialog = useRef(null);
-  const disciplines = ['slalom', 'polo', 'sprint', 'whitewater', 'touring', 'surf', 'canoe', 'paddleboarding'].map((id) => ({
-    id,
-    name: copy[`${id}Title`],
-    description: copy[`${id}Body`]
-  }));
+  const existingTiles = new Map(copy.tileLayout.filter((tile) => tile.type === 'existing').map((tile) => [tile.id, tile]));
 
   useEffect(() => {
     if (!whatsAppDialogOpen) return undefined;
@@ -50,16 +48,20 @@ export default function DisciplinesPage() {
 
       <div className="SectionBottom">
         <div className="discipline_tile_grid" data-tile-group="tiles">
-          {disciplines.map((d) => (
-            <div key={d.id} className="main_tile" data-tile-id={d.id}>
-              <span className="tile_eyebrow">Discipline</span>
-              <h3 className="tile_heading_bold_2" data-content-field={`${d.id}Title`}>{d.name}</h3>
-              <p className="text_container" data-content-field={`${d.id}Body`}>{d.description}</p>
-              {scheduledDisciplines.has(d.id)
+          {PAGE_TILE_GROUPS.disciplines.tiles.map((id) => {
+            const tile = existingTiles.get(id);
+            const imageUrl = safeTileUrl(tile?.imageUrl, true);
+            return <div key={id} className="main_tile" data-tile-id={id}>
+              {imageUrl
+                ? <ResponsiveImage className="discipline_label_image" src={imageUrl} sources={tile.imageSources} placeholder={tile.imagePlaceholder} alt={tile.alt || ''} fit="contain" />
+                : <span className="tile_eyebrow">Discipline</span>}
+              <h3 className="tile_heading_bold_2" data-content-field={`${id}Title`}>{copy[`${id}Title`]}</h3>
+              <p className="text_container" data-content-field={`${id}Body`}>{copy[`${id}Body`]}</p>
+              {scheduledDisciplines.has(id)
                 ? <a className="PrimaryActionButton" href="#timetable">See timetable</a>
                 : <button className="PrimaryActionButton" type="button" onClick={() => setWhatsAppDialogOpen(true)}>Join WhatsApp chat</button>}
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
         <div id="timetable">
           <Timetable emptyMessage="No regular sessions are currently listed. Get in touch to ask about upcoming sessions." />

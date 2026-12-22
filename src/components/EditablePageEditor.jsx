@@ -4,7 +4,7 @@ import { SortableContext, useSortable, sortableKeyboardCoordinates, rectSortingS
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Minus, Plus, Settings, Type, ImagePlus, Link, ExternalLink } from 'lucide-react';
 import { usePageContent, usePageEditor } from '../utils/PageContentContext';
-import { PAGE_TILE_GROUPS, moveTile, safeTileUrl, TILE_APPEARANCES, TILE_WIDTHS, tileAppearanceClass, tileIsWide } from '../utils/pageTiles';
+import { PAGE_TILE_GROUPS, moveTile, safeTileUrl, supportsDisciplineLabelImage, TILE_APPEARANCES, TILE_WIDTHS, tileAppearanceClass, tileIsWide } from '../utils/pageTiles';
 import { uploadPageImage } from '../utils/content';
 import ResponsiveImage from './ResponsiveImage';
 import { ContentText } from './ContentText';
@@ -122,9 +122,36 @@ function TilePresentationSettings({ tile, label, onChange, allowWidth = true }) 
   </div>;
 }
 
-function SortableTile({ tile, number, children, fullSpan, onDelete, settings, label = `Tile ${number}`, className = '', onPresentationChange, allowWidth = true }) {
+function useTileImageSettings(tile, onChange, options) {
+  const [uploadError, setUploadError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  if (!options) return null;
+  const { pageId, label = 'Image', preset } = options;
+  const optional = supportsDisciplineLabelImage(pageId, tile);
+  return <>
+    <label className="FormLabel">{label} URL<input className="FormInput" type="url" value={tile.imageUrl || ''} onChange={(event) => {
+      const imageUrl = event.target.value;
+      onChange({ ...(optional && !imageUrl ? { imageUrl: undefined, alt: undefined } : { imageUrl }), ...NO_TILE_IMAGE_SIZES });
+    }} /></label>
+    <label className="FormLabel">{label} description<input className="FormInput" value={tile.alt || ''} disabled={optional && !tile.imageUrl} onChange={(event) => onChange('alt', event.target.value)} /></label>
+    <label className="FormLabel">Upload {label.toLowerCase()}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading} onChange={async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      setUploadError('');
+      setUploading(true);
+      try { onChange(uploadedTileImage(await uploadPageImage(pageId, tile.id, file, preset))); }
+      catch (error) { setUploadError(error.message); }
+      finally { setUploading(false); }
+    }} /></label>
+    {uploading && <p role="status">Resizing and uploading…</p>}
+    {uploadError && <p className="EditorError" role="alert">{uploadError}</p>}
+  </>;
+}
+
+function SortableTile({ tile, number, children, fullSpan, onDelete, settings, imageSettings, label = `Tile ${number}`, className = '', onTileChange, allowWidth = true }) {
   const editor = usePageEditor();
   const [configuring, setConfiguring] = useState(false);
+  const imageControls = useTileImageSettings(tile, onTileChange, imageSettings);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tile.id, disabled: !editor.editMode });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
@@ -136,8 +163,9 @@ function SortableTile({ tile, number, children, fullSpan, onDelete, settings, la
         <button className="EditorIconButton TileRemove" title={`Remove ${label}`} aria-label={`Remove ${label}`} onClick={onDelete}><Minus size={20} /></button>
       </div>}
       {configuring && editor.editMode && <div className="tile_editor_settings" data-editor-control="true">
-        {onPresentationChange && <TilePresentationSettings tile={tile} label={label} onChange={onPresentationChange} allowWidth={allowWidth} />}
+        {onTileChange && <TilePresentationSettings tile={tile} label={label} onChange={onTileChange} allowWidth={allowWidth} />}
         {settings}
+        {imageControls}
       </div>}
       {children}
     </div>
@@ -167,7 +195,7 @@ function SupporterTile({ tile, number, updateTile, onDelete }) {
     {uploading && <span role="status">Resizing and uploading…</span>}
     {error && <span className="EditorError" role="alert">{error}</span>}
   </>;
-  return <SortableTile tile={tile} number={number} label={`Supporter ${number}`} className="sponsor_editor_tile" settings={settings} onDelete={onDelete} onPresentationChange={updateTile} allowWidth={false}>
+  return <SortableTile tile={tile} number={number} label={`Supporter ${number}`} className="sponsor_editor_tile" settings={settings} onDelete={onDelete} onTileChange={updateTile} allowWidth={false}>
     <a className="sponsor_subtile" href={safeTileUrl(tile.url) || undefined} target="_blank" rel="noreferrer" aria-label={imageUrl ? tile.name : undefined}>
       {imageUrl ? <>
         <ResponsiveImage className="sponsor_logo" src={imageUrl} sources={tile.imageSources} placeholder={tile.imagePlaceholder} alt={tile.alt || tile.name} fit="contain" />
@@ -216,8 +244,6 @@ export function SupporterTiles() {
 
 function CustomTile({ pageId, tile, number, updateTile, onDelete }) {
   const editor = usePageEditor();
-  const [uploadError, setUploadError] = useState('');
-  const [uploading, setUploading] = useState(false);
   const text = (key) => editor.editMode
     ? (key === 'description'
       ? <EditableContentText value={tile[key] || ''} label={`Tile ${number} description`} onChange={(value) => updateTile(key, value)} />
@@ -226,27 +252,13 @@ function CustomTile({ pageId, tile, number, updateTile, onDelete }) {
   const settings = <>
     <TileButtonSettings tile={tile} onChange={(value) => updateTile('button', value)} />
     <label className="FormLabel">Tile {number} type<select className="FormInput" value={tile.type} onChange={(event) => updateTile('type', event.target.value)}>{['text', 'image', 'link'].map((type) => <option key={type}>{type}</option>)}</select></label>
-    {tile.type === 'image' && <>
-      <label className="FormLabel">Image URL<input className="FormInput" type="url" value={tile.imageUrl || ''} onChange={(event) => updateTile({ imageUrl: event.target.value, ...NO_TILE_IMAGE_SIZES })} /></label>
-      <label className="FormLabel">Image description<input className="FormInput" value={tile.alt || ''} onChange={(event) => updateTile('alt', event.target.value)} /></label>
-      <label className="FormLabel">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading} onChange={async (event) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-        setUploadError('');
-        setUploading(true);
-        try { updateTile(uploadedTileImage(await uploadPageImage(pageId, tile.id, file))); }
-        catch (error) { setUploadError(error.message); }
-        finally { setUploading(false); }
-      }} /></label>
-      {uploading && <p role="status">Resizing and uploading…</p>}
-      {uploadError && <p className="EditorError" role="alert">{uploadError}</p>}
-    </>}
     {tile.type === 'link' && <label className="FormLabel">Link URL<input className="FormInput" value={tile.url || ''} onChange={(event) => updateTile('url', event.target.value)} /></label>}
   </>;
   const templateClass = pageId === 'home' && tile.group === 'quick' ? 'shop_product_tile'
     : ['hero', 'mission', 'supporters', 'location', 'ways'].includes(tile.group) ? 'main_tile main_tile_grey main_tile_flex'
       : 'main_tile main_tile_flex';
-  return <SortableTile tile={tile} number={number} onDelete={onDelete} settings={settings} onPresentationChange={updateTile}><div className={templateClass}>
+  return <SortableTile tile={tile} number={number} onDelete={onDelete} settings={settings} onTileChange={updateTile}
+    imageSettings={tile.type === 'image' ? { pageId } : undefined}><div className={templateClass}>
     {(tile.eyebrow || editor.editMode) && <span className="tile_eyebrow">{text('eyebrow')}</span>}
     <h3 className="tile_heading_bold_2">{text('title')}</h3>
     {tile.type === 'image' && (safeTileUrl(tile.imageUrl, true)
@@ -322,8 +334,9 @@ export default function EditablePage({ pageId, children }) {
       <TileButtonSettings tile={tile} onChange={(value) => updateTile('button', value)} />
       {[...fields].filter((key) => /url$/i.test(key)).map((key) => <label key={key} className="FormLabel">Tile {number} {fieldName(key)}<input className="FormInput" value={copy[key]} onChange={(event) => updateField(key, event.target.value)} /></label>)}
     </>;
+    const imageSettings = supportsDisciplineLabelImage(pageId, tile) ? { pageId, label: 'Discipline label image', preset: 'logo' } : undefined;
     return <SortableTile key={tile.id} tile={tile} number={number} onDelete={onDelete} settings={settings} fullSpan={original.props.className?.includes('tile_width_full')}
-      onPresentationChange={updateTile}>{content}</SortableTile>;
+      imageSettings={imageSettings} onTileChange={updateTile}>{content}</SortableTile>;
   };
   const render = (node) => {
     if (!React.isValidElement(node)) return node;
