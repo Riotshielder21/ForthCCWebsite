@@ -24,6 +24,9 @@ test('website members and unlinked purchases are active by their paid-until date
   const website = { status: 'active', renewalMethod: 'website', justgoSyncStatus: 'pending', validUntil: '2027-03-01' };
   assert.equal(membershipActivity(website, new Date(2026, 9, 11)), 'active');
   assert.equal(membershipActivity(website, new Date(2027, 2, 1, 0, 1)), 'expired');
+  assert.equal(membershipActivity({ ...website, justgoSyncStatus: 'synced', validUntil: '2028-03-01',
+    lastJustgoSync: new Date(2027, 1, 28) }, new Date(2027, 2, 1, 0, 1)), 'active',
+  'website-paid cover does not require a JustGo sync after 1 March');
 });
 
 test('an expired or cancelled record is never active, whatever the sync says', () => {

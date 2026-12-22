@@ -116,6 +116,9 @@ test('renewal email lists the basket, the link and the expiry date', () => {
   assert.match(email.body, /Renew Ann Lee: the link fills your basket with:/);
   assert.match(email.body, /- Adult membership \(Ann\)\n- Locker <rental> \(Ann\)/);
   assert.match(email.body, /works until 21 March 2028/);
+  assert.match(email.body, /If your FCC membership renews by Direct Debit through JustGo, you do not need to renew that membership on our website/);
+  assert.match(email.html, /If your FCC membership renews by Direct Debit through JustGo/);
+  assert.match(email.body, /Other services or subscriptions may still need your attention/);
   assert.match(email.html, /Locker &lt;rental&gt;/);
   assert.match(email.html, /href="https:\/\/example.test\/membership\?renew=abc"/);
   assert.match(renewalEmail({ renewalYear: 2028, reminder: true, basket: { ...basket, catalog: [{ id: 'membership-adult', category: 'MEMBERSHIP' }], link: 'x', expiresAt: renewalWindow(january).expiresAt } }).subject, /^Reminder: renew your/);

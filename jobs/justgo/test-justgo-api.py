@@ -181,6 +181,10 @@ requested = jg.member_snapshot(detail(memberships=[{"id": "m-2", "definitionId":
                                                     "startDate": "2026-06-14", "endDate": "2027-02-28"}]), CONFIG, TODAY)
 assert requested["status"] == "JustGo Pending" and requested["membershipStatus"] == "Pending", "a join request made on JustGo is visible"
 assert jg.member_snapshot(detail(memberships=[]), CONFIG, TODAY)["status"] == "No FCC membership"
+next_term = detail(memberships=[{"id": "m-next", "definitionId": ADULT, "name": "FCC Adult", "status": "Active",
+                                "startDate": "2027-03-01", "endDate": "2028-02-29"}])
+assert jg.member_snapshot(next_term, CONFIG, dt.date(2027, 2, 28))["status"] != "active", "future cover is not yet current"
+assert jg.member_snapshot(next_term, CONFIG, dt.date(2027, 3, 1))["status"] == "active", "current FCC cover becomes active on 1 March"
 lapsed = jg.member_snapshot(detail(memberships=[{"id": "m-0", "definitionId": ADULT, "name": "FCC Adult", "status": "Active",
                                                  "startDate": "2025-03-01", "endDate": "2026-02-28"}]), CONFIG, TODAY)
 assert lapsed["status"] == "expired" and lapsed["validUntil"] == dt.date(2026, 3, 1)
@@ -200,6 +204,16 @@ fake.routes[("GET", "Members/" + M2)] = lambda body, query: ok(detail(M2))
 raises(jg.JustGoError, jg.club_snapshot, client(fake), CONFIG, TODAY)
 fake.routes[("GET", "Members/" + M2)] = lambda body, query: ok(detail(M1))
 raises(jg.JustGoError, jg.club_snapshot, client(fake), CONFIG, TODAY)
+
+fake = Fake({("GET", "Members/FindByAttributes"): lambda body, query: page([{"id": M1, "memberStatus": "Active"}]),
+             ("GET", "Members/" + M1): lambda body, query: ok(detail(memberStatus=None))})
+assert jg.club_snapshot(client(fake), CONFIG, TODAY)["people"][0]["accountStatus"] == "Active", "use list status when detail omits it"
+fake.routes[("GET", "Members/" + M1)] = lambda body, query: ok(detail(memberStatus="Inactive"))
+assert jg.club_snapshot(client(fake), CONFIG, TODAY)["people"][0]["accountStatus"] == "Inactive", "detail status takes precedence"
+fake.routes[("GET", "Members/FindByAttributes")] = lambda body, query: page([{"id": M1}])
+fake.routes[("GET", "Members/" + M1)] = lambda body, query: ok(detail(memberStatus=None))
+snapshot = jg.club_snapshot(client(fake), CONFIG, TODAY)
+assert not snapshot["people"] and len(snapshot["problems"]) == 1, "missing status in both responses needs review"
 
 
 # --- Uploader.

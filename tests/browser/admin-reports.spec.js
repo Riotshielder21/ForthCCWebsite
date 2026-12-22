@@ -98,7 +98,7 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     if (path === '/api/admin/core-products') {
       return route.fulfill({ json: { problems: coreMissing ? [{ id: 'gold-sub', name: 'GOLD SUBSCRIPTION', status: 'missing' }] : [] } });
     }
-    return route.fulfill({ json: { products: [], availability: {}, items: [], pages: {}, tiers: [], rules: [] } });
+    return route.fulfill({ json: { products: [], availability: {}, items: [], pages: {}, tiers: [], rules: [], vouchers: [], subscriptions: [], failed: [] } });
   });
   await page.route('**/content/pages/*.json', (route) => route.fulfill({ json: {} }));
 
@@ -177,6 +177,14 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     tier: 'adult', privileges: [], justgo: 'Needs staff upload', justgoSync: 'pending', uploadStatus: id === 'M1' ? 'failed' : 'review',
     justgoImport: { sex: 'male', junior: false, addressLine: '1 Test Road' } }));
   await refresh.click();
+  await page.getByRole('button', { name: 'Details for M1' }).click();
+  const memberDetails = page.getByRole('dialog', { name: 'Record details' });
+  await expect(memberDetails.getByRole('button', { name: 'Open email draft' })).toBeDisabled();
+  await memberDetails.getByLabel('Verified JustGo club-association link').fill('https://example.test/club');
+  const draft = memberDetails.getByRole('link', { name: 'Open email draft' });
+  await expect(draft).toHaveAttribute('href', /mailto:M1%40example\.test/);
+  expect(decodeURIComponent(await draft.getAttribute('href'))).toContain('https://example.test/club');
+  await memberDetails.getByRole('button', { name: 'Close record dialog' }).click();
   await page.getByRole('button', { name: 'Prepare JustGo import (2)' }).click();
   const importReview = page.getByRole('region', { name: 'JustGo import review' });
   await expect(importReview.getByText(/Reconcile the uncertain or duplicate account/)).toBeVisible();

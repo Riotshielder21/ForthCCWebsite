@@ -33,7 +33,7 @@ website = memberships.document(f"MEM-SYNC-{run}")
 website.set({
     "firstName": "Alex", "lastName": "Tester", "searchName": "alex tester", "email": alex_email, "dob": "1988-05-05",
     "phone": "07700 900111", "address": "1 River Road", "postcode": "EH1 1AA", "status": "active", "source": "website",
-    "justgoSyncStatus": "pending", "sex": "prefer-not-to-say",
+    "justgoSyncStatus": "pending", "renewalMethod": "website", "sex": "prefer-not-to-say",
     "emergencyContact": {"name": "Pat Friend", "phone": "07700 900222", "relationship": "Friend"},
     "subscriptionItems": [{"productId": "boat-hire", "name": "ANNUAL BOAT & KIT HIRE"}], "keyAccess": {"source": "purchase"}, "medical": "Asthma",
 })
@@ -104,13 +104,19 @@ assert alex["checks"]["pvg"]["expiresOn"] == "2099-01-31" and alex["checks"]["pv
 assert alex["checks"]["safeguarding"]["label"] == "Completed"
 assert alex["validUntil"] == datetime.datetime(2099, 3, 1, tzinfo=datetime.timezone.utc)
 
-assert alex["renewalMethod"] == "justgo", "JustGo becomes the renewal method once linked"
+assert alex["renewalMethod"] == "website", "syncing JustGo must not change a known website renewal method"
 assert alex["justgoUpload"]["status"] == "done", "linking finishes the upload"
 
 held = ahead.get().to_dict()
 assert held["affiliationNumber"] == number_ahead, "the JustGo number is linked"
 assert held["status"] == "active" and held["justgoSyncStatus"] == "pending" and held["renewalMethod"] == "website", \
     "a website renewal paid after JustGo's expiry stays active until it is uploaded"
+ahead.update({"justgoSyncStatus": "synced"})
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+held = ahead.get().to_dict()
+assert held["status"] == "active" and held["validUntil"] == datetime.datetime(2099, 3, 1, tzinfo=datetime.timezone.utc), \
+    "a previously synced website renewal keeps later paid coverage"
+ahead.update({"justgoSyncStatus": "pending"})
 
 def only_record(number):
     found = list(memberships.where("affiliationNumber", "==", number).stream())
@@ -126,7 +132,7 @@ assert person["source"] == "justgo" and person["status"] == "expired" and person
 assert person["dob"] == "1990-02-01" and "phone" not in person and "email" not in person
 household = sync.db.collection("households").document(person["householdId"]).get().to_dict()
 assert household["email"] == new_email and household["phone"] == "07333 333333" and household["address"] == "5 Sync Street"
-assert person["renewalMethod"] == "justgo"
+assert "renewalMethod" not in person, "an imported JustGo record does not prove a direct debit or renewal method"
 
 junior_record = only_record(number_junior)
 june = junior_record.to_dict()
@@ -172,6 +178,35 @@ people[1] = {**people[1], "suspended": True, "suspension": "Full", "status": "Su
 asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
 held = ahead.get().to_dict()
 assert held["status"] == "Suspended" and held["justgoSyncStatus"] == "pending" and held["justgoProfile"]["suspended"] is True
+
+family_email = f"family.{run}@example.test"
+family_parent = make_person(f"{base}8", "Pat", "Family", "1980-01-02", family_email, far, str(uuid.uuid4()))
+family_child = make_person(f"{base}9", "Young", "Family", "2015-02-01", "", far, str(uuid.uuid4()),
+                            guardian={"firstName": "Pat", "lastName": "Family", "email": family_email})
+other_adult = make_person(f"{base}0", "Riley", "Other", "1981-02-03", family_email, far, str(uuid.uuid4()))
+family_snapshot = {"people": [family_child, other_adult, family_parent], "problems": [],
+                   "listedIds": snapshot["listedIds"] | {family_parent["memberId"], family_child["memberId"], other_adult["memberId"]}}
+asyncio.run(sync.sync_snapshot_to_firestore(family_snapshot))
+family_parent_record = only_record(family_parent["number"])
+family_child_record = only_record(family_child["number"])
+other_adult_record = only_record(other_adult["number"])
+assert family_child_record.to_dict()["householdId"] == family_parent_record.to_dict()["householdId"], "child joins matching guardian even when listed first"
+assert family_child_record.to_dict()["householdId"] != other_adult_record.to_dict()["householdId"], "shared email alone does not choose another adult"
+ambiguous_email = f"ambiguous.{run}@example.test"
+ambiguous_households = [sync.db.collection("households").document(f"HH-AMBIG-{index}-{run}") for index in (1, 2)]
+for household in ambiguous_households:
+    household.set({"contactName": "Pat Ambiguous", "email": ambiguous_email})
+ambiguous_child = make_person(f"{base}10", "Young", "Ambiguous", "2015-03-01", "", far, str(uuid.uuid4()),
+                              guardian={"firstName": "Pat", "lastName": "Ambiguous", "email": ambiguous_email})
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [ambiguous_child], "problems": [],
+                                             "listedIds": family_snapshot["listedIds"] | {ambiguous_child["memberId"]}}))
+assert only_record(ambiguous_child["number"]) is None, "an ambiguous guardian household must be reviewed, not guessed"
+for household in ambiguous_households:
+    household.delete()
+for record in (family_parent_record, family_child_record, other_adult_record):
+    household_id = record.to_dict()["householdId"]
+    record.reference.delete()
+    sync.db.collection("households").document(household_id).delete()
 
 gone.delete()
 bad.delete()

@@ -162,6 +162,7 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
     const { people, items, catalog } = basket;
     const names = people.map((person) => [person.firstName, person.lastName].filter(Boolean).join(' ')).filter(Boolean);
     heading(basketHasMembership ? 'Membership and services' : 'Services');
+    if (basketHasMembership) paragraph('If your FCC membership renews by Direct Debit through JustGo, you do not need to renew that membership on our website. If you are unsure whether your Direct Debit is still active, contact the club before paying. Other services or subscriptions may still need your attention.');
     paragraph(`${basketHasMembership ? 'Renew' : 'Renew services for'} ${names.join(', ') || 'your membership'}: the link fills your basket with:`);
     list(items.map((item) => {
       const holders = people.filter((person) => person.lineIds.includes(item.lineId)).map((person) => person.firstName).filter(Boolean);

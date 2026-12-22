@@ -58,7 +58,7 @@ export const membershipStatus = (fields, now = new Date(), justgoSync = { health
   if (fields.lifetimeMembership && /^active$/i.test(recorded)) return 'Active (lifetime)';
   const expiry = statusDate(fields.validUntil || fields.expiry);
   if (!recorded && !expiry) return 'No';
-  const managedByJustgo = fields.renewalMethod === 'justgo' || fields.justgoSyncStatus === 'synced';
+  const managedByJustgo = fields.renewalMethod === 'justgo' || (fields.renewalMethod !== 'website' && fields.justgoSyncStatus === 'synced');
   const lastSync = statusDate(fields.lastJustgoSync);
   if (managedByJustgo && !(lastSync >= clubYearStart(now))) {
     if (!lastSync) return 'Pending';
@@ -146,6 +146,19 @@ export const orderReport = (id, fields, members = new Map()) => ({
 // One register for JustGo-synced and website members; legacy register rows (name, expiry) map onto the same shape.
 export const JUSTGO_STATES = ['Awaiting upload', 'Submitted, awaiting sync', 'Needs staff upload', 'Added by staff, awaiting sync',
   'Suspended in JustGo', 'Not linked to FCC in JustGo', 'In JustGo (email not verified)', 'In JustGo', 'Not in JustGo'];
+
+export const justgoHelpEmail = (record, associationLink) => {
+  if (record?.justgoSync !== 'pending' || !['failed', 'review'].includes(record.uploadStatus)
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email || '')) return '';
+  let link;
+  try {
+    link = new URL(associationLink);
+    if (link.protocol !== 'https:' || link.username || link.password) return '';
+  } catch { return ''; }
+  const subject = 'Your Forth Canoe Club JustGo account';
+  const body = `Hello,\n\nWe could not complete setting up your JustGo account. If you already have a JustGo account, please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nIf you need help, please contact the club before creating another account.\n\nForth Canoe Club`;
+  return `mailto:${encodeURIComponent(record.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+};
 
 const justgoState = (fields) => {
   const upload = fields.justgoUpload || {};

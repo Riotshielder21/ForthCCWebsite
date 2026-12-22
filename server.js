@@ -419,7 +419,7 @@ const toMembershipRecord = (document) => {
     firstName: data.firstName || '', lastName: data.lastName || '', status: data.status, validUntil: data.validUntil?.toMillis() || 0,
     membershipAccessEndsAt: data.membershipAccessEndsAt?.toMillis(),
     clubYears: Array.isArray(data.clubYears) ? data.clubYears.map(Number).filter(Number.isFinite) : [],
-    justgo: data.justgoSyncStatus === 'synced' || data.renewalMethod === 'justgo',
+    justgo: data.renewalMethod === 'justgo',
     renewalMethod: data.renewalMethod || '', justgoSyncStatus: data.justgoSyncStatus || '', lastJustgoSync: data.lastJustgoSync?.toMillis() || 0,
     stripeMembershipSubscriptionId: data.stripeMembershipSubscriptionId || '', stripeMembershipMode: data.stripeMembershipMode || '',
     familyTier: data.membershipTier === 'family', lifetimeMembership: Boolean(data.lifetimeMembership)
@@ -2743,11 +2743,11 @@ const startCheckout = async (req, res, credit = null) => {
         || (coversNextYear && now >= clubYearDates(currentClubYear).membershipSaleEnds)));
       const covers = (part) => part === 'this' ? coversThisYear : coversNextYear;
       const neededParts = membershipPartsNeeded(membershipLines, person, now).filter((part) => !covers(part));
-      // From 1 March every JustGo member is inactive until the weekly sync confirms their direct-debit renewal.
+      // Some JustGo-linked memberships need confirmation for the new club year.
       if (existing?.awaitingRenewal && renewalConfirmationOpen(now) && (buysMembership || neededParts.length || getsMembership.has(person.id))) {
         return res.status(409).json({
           code: 'renewal_unconfirmed', personIds: [person.id],
-          error: `${person.firstName} ${person.lastName}'s membership renews through JustGo direct debit and is still being confirmed for the new club year. This usually completes within a day, so please try again then or contact secretary@forthcanoeclub.co.uk. There is no need to buy a membership here.`
+          error: `${person.firstName} ${person.lastName}'s membership status is still being confirmed for the new club year. Please try again later or contact secretary@forthcanoeclub.co.uk before paying for another membership.`
         });
       }
       if (membershipParts.some(covers)) {

@@ -72,13 +72,26 @@ def contact_email(person):
     return person["guardian"]["email"] or person["email"]
 
 
+def household_contact_key(name, email):
+    return " ".join(str(name or "").casefold().split()), str(email or "").strip().casefold()
+
+
+def person_is_junior(person, today):
+    dob = dt.date.fromisoformat(person["dob"])
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
+
+
 async def sync_snapshot_to_firestore(snapshot, now=None):
     print("Starting Firestore sync...")
     now = as_utc(now) or dt.datetime.now(dt.timezone.utc)
     memberships = db.collection("memberships")
     households = db.collection("households")
     household_by_id = {document.id: document.to_dict() for document in households.stream()}
-    household_by_email = {data.get("email", "").lower(): household_id for household_id, data in household_by_id.items() if data.get("email")}
+    households_by_contact = {}
+    for household_id, data in household_by_id.items():
+        key = household_contact_key(data.get("contactName"), data.get("email"))
+        if all(key):
+            households_by_contact.setdefault(key, set()).add(household_id)
     # The first sync imports everyone already in JustGo; only joins and renewals after that get a welcome email.
     welcome_new_terms = bool((db.collection("settings").document("justgoSync").get().to_dict() or {}).get("lastSuccessAt"))
 
@@ -99,7 +112,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
         key = match_key(data.get("email") or household.get("email", ""), data.get("dob", ""), data.get("firstName", ""), data.get("lastName", ""))
         by_person.setdefault(key, []).append(doc)
 
-    people = snapshot["people"]
+    people = sorted(snapshot["people"], key=lambda person: person_is_junior(person, now.date()))
     keys = [match_key(contact_email(person), person["dob"], person["firstName"], person["lastName"]) for person in people]
     if len(set(keys)) != len(keys):
         raise JustGoError("Duplicate people in JustGo require staff reconciliation.")
@@ -117,7 +130,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             raise JustGoError("A local record is linked to a different JustGo member; staff reconciliation is required.")
         valid_until = as_utc(person["validUntil"])
         held_until = as_utc(current.get("validUntil"))
-        website_ahead = current.get("justgoSyncStatus") == "pending" and held_until and (not valid_until or held_until > valid_until)
+        website_ahead = (current.get("justgoSyncStatus") == "pending" or current.get("renewalMethod") == "website") and held_until and (not valid_until or held_until > valid_until)
         staff_review = (current.get("justgoUpload") or {}).get("status") in ("revoked", "review", "processing")
         # A lifetime membership granted by staff has no expiry for JustGo to replace.
         lifetime = bool(current.get("lifetimeMembership"))
@@ -138,7 +151,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             fields["checks"] = checks
         if not website_ahead and not staff_review and not lifetime:
             fields.update({
-                "validUntil": valid_until, "status": person["status"], "justgoSyncStatus": "synced", "renewalMethod": "justgo",
+                "validUntil": valid_until, "status": person["status"], "justgoSyncStatus": "synced",
                 "justgoUpload": {**(current.get("justgoUpload") or {}), "status": "done", "needsStaff": False, "nextAttemptAt": None},
             })
             # The website sends it (POST /api/jobs/welcome-emails) and records the term, so a repeat sync never resends.
@@ -151,9 +164,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             if not current.get(field):
                 fields[field] = person[field]
         if not existing:
-            today = now.date()
-            dob = dt.date.fromisoformat(person["dob"])
-            is_junior = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
+            is_junior = person_is_junior(person, now.date())
             guardian = person["guardian"]
             if is_junior:
                 if not (guardian["firstName"] and guardian["lastName"] and guardian["email"]):
@@ -170,14 +181,20 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
                     continue
                 contact = {"contactName": f"{person['firstName']} {person['lastName']}", "contactRelationship": "Member",
                            "email": person["email"], "phone": person["phone"], "address": person["address"], "postcode": person["postcode"]}
-            household_id = household_by_email.get(contact["email"]) if is_junior else None
+            contact_key = household_contact_key(contact["contactName"], contact["email"])
+            matches = households_by_contact.get(contact_key, set()) if is_junior else set()
+            if len(matches) > 1:
+                print(f"Skipping {number}: more than one household matches the guardian. Staff follow-up required.")
+                skipped += 1
+                continue
+            household_id = next(iter(matches), None)
             household_id = household_id or allocate_record_id("households", "H", 5)
             fields["householdId"] = household_id
             batch = db.batch()
             if household_id not in household_by_id:
                 batch.create(households.document(household_id), {**contact, "updatedAt": firestore.SERVER_TIMESTAMP, "createdAt": firestore.SERVER_TIMESTAMP})
                 household_by_id[household_id] = contact
-                household_by_email[contact["email"]] = household_id
+                households_by_contact.setdefault(contact_key, set()).add(household_id)
             fields.update({"source": "justgo", "schemaVersion": 3, "createdAt": firestore.SERVER_TIMESTAMP})
         else:
             batch = db.batch()

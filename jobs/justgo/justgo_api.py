@@ -467,7 +467,10 @@ def club_snapshot(client, config, today=None):
         member_id = guid(listed.get("id"))
         listed_ids.add(member_id)
         try:
-            person = member_snapshot(client.member(member_id), config, today)
+            detail = client.member(member_id)
+            if not text(detail.get("memberStatus")) and text(listed.get("memberStatus")):
+                detail = {**detail, "memberStatus": listed["memberStatus"]}
+            person = member_snapshot(detail, config, today)
         except JustGoRecordError as error:
             problems.append({"justgoMemberId": member_id, "memberNumber": text(listed.get("memberNumber"))[:20], "problem": str(error)})
             continue

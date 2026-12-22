@@ -3,7 +3,20 @@ import assert from 'node:assert/strict';
 import writeExcelFile from 'write-excel-file/node';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
-import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, justgoImportRows, justgoImportHeaders, justgoImportSheet, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
+import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, justgoImportRows, justgoImportHeaders, justgoImportSheet, justgoHelpEmail, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
+
+test('a failed JustGo upload can prepare a manual email with a verified HTTPS link', () => {
+  const record = { justgoSync: 'pending', uploadStatus: 'failed', email: 'parent@example.test' };
+  const draft = justgoHelpEmail(record, 'https://example.test/club?invite=123');
+  assert.ok(draft.startsWith('mailto:parent%40example.test?'));
+  assert.match(decodeURIComponent(draft), /If you already have a JustGo account/);
+  assert.match(decodeURIComponent(draft), /https:\/\/example\.test\/club\?invite=123/);
+  assert.ok(justgoHelpEmail({ ...record, uploadStatus: 'review' }, 'https://example.test/club'));
+  for (const link of ['', 'http://example.test', 'javascript:alert(1)', 'https://user:pass@example.test']) assert.equal(justgoHelpEmail(record, link), '');
+  assert.equal(justgoHelpEmail({ ...record, uploadStatus: 'queued' }, 'https://example.test'), '');
+  assert.equal(justgoHelpEmail({ ...record, justgoSync: 'synced' }, 'https://example.test'), '');
+  assert.equal(justgoHelpEmail({ ...record, email: '' }, 'https://example.test'), '');
+});
 
 test('membership status is one of No, Active, Awaiting renewal, Expired or Revoked, or a raw imported status', () => {
   const now = new Date('2026-10-10T12:00:00Z');
@@ -19,6 +32,9 @@ test('membership status is one of No, Active, Awaiting renewal, Expired or Revok
   assert.equal(membershipStatus(null, now), 'No');
   assert.equal(membershipStatus({ contactOnly: true, status: 'active' }, now), 'No');
   assert.equal(membershipStatus({ status: 'active', validUntil: '2099-03-01', membershipAccessEndsAt: '2026-05-01T00:00:00Z' }, now), 'Revoked');
+  assert.equal(membershipStatus({ status: 'active', renewalMethod: 'website', justgoSyncStatus: 'synced',
+    lastJustgoSync: '2026-02-28T12:00:00Z', validUntil: '2027-03-01' }, now), 'Active',
+  'website-paid cover remains active even when the JustGo sync has not run this club year');
   const invited = { status: 'active', validUntil: '2026-02-28T23:59:59Z', renewalInviteSentFor: [2026] };
   assert.equal(membershipStatus({ ...invited, validUntil: '2027-02-28T23:59:59Z', renewalInviteSentFor: [2027] }, new Date('2027-02-10T12:00:00Z')), 'Active',
     'a renewal email does not change an Active membership');

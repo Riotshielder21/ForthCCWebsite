@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Search, Trash2, X, ArrowLeft, FileText, Mail, Users, ShoppingBag, AlertTriangle, CalendarClock, CircleSlash, ShieldX, ShieldCheck, KeyRound, HeartHandshake, Repeat, Banknote } from 'lucide-react';
 import { usePageEditor } from '../utils/PageContentContext';
 import { apiUrl, apiFetch } from '../utils/api';
-import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, justgoImportRows, justgoImportSheet, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
+import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, justgoImportRows, justgoImportSheet, justgoHelpEmail, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
 import { eventScheduleLabel } from '../utils/catalogue';
 import CustomerVouchers from '../components/CustomerVouchers';
 import ReasonInput from '../components/ReasonInput';
@@ -106,6 +106,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const [scheduleAcknowledged, setScheduleAcknowledged] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const [justgoHelpLink, setJustgoHelpLink] = useState('');
   const [purchaseType, setPurchaseType] = useState('all');
   const [paidVia, setPaidVia] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
@@ -212,6 +213,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     setScheduleConfirmation('');
     setScheduleAcknowledged(false);
     setReason('');
+    setJustgoHelpLink('');
     if (!selected) setScheduling(false);
   }, [selected?.id, scheduling]);
   const canCancel = (record) => kind === 'subscribers' && record?.status === 'Active' && Boolean(record.clubCustomerId);
@@ -463,6 +465,15 @@ export default function AdminReportsPage({ onNavigate, products }) {
         {kind === 'members' && selected.justgoSync === 'pending' && <div className="ReportsRowActions">
           <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'retry')}>Retry JustGo upload</button>
           <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'manual')}>Manually added in JustGo</button>
+        </div>}
+        {kind === 'members' && selected.justgoSync === 'pending' && ['failed', 'review'].includes(selected.uploadStatus) && <div className="SpaceT4">
+          <label className="FormLabel">Verified JustGo club-association link
+            <input className="FormInput" type="url" value={justgoHelpLink} onChange={(event) => setJustgoHelpLink(event.target.value)} placeholder="https://" />
+          </label>
+          {!selected.email && <p className="StatusTextError">No contact email is recorded for this member.</p>}
+          {justgoHelpEmail(selected, justgoHelpLink)
+            ? <a className="EditorCommand" href={justgoHelpEmail(selected, justgoHelpLink)}><Mail size={18} /> Open email draft</a>
+            : <button className="EditorCommand" type="button" disabled><Mail size={18} /> Open email draft</button>}
         </div>}
         {kind === 'members' && <div className="ReportsRowActions"><button className="EditorCommand" type="button" onClick={() => sendRenewal(selected.id)}><Mail size={18} /> Send renewal email</button></div>}
         {(kind === 'orders' || kind === 'members') && <MonthlyPayments key={`monthly-payments:${selected.id}`} adminUser={adminUser}

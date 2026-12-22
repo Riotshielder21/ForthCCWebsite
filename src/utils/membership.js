@@ -34,7 +34,7 @@ export const membershipActivity = (fields, now = new Date()) => {
   const validUntil = fields.membershipAccessEndsAt !== undefined && fields.membershipAccessEndsAt !== null
     ? Math.min(millis(fields.validUntil) || Infinity, millis(fields.membershipAccessEndsAt)) : millis(fields.validUntil);
   if (validUntil && validUntil <= now.getTime()) return 'expired';
-  const managedByJustgo = fields.renewalMethod === 'justgo' || fields.justgoSyncStatus === 'synced';
+  const managedByJustgo = fields.renewalMethod === 'justgo' || (fields.renewalMethod !== 'website' && fields.justgoSyncStatus === 'synced');
   if (managedByJustgo && millis(fields.lastJustgoSync) < clubYearStart(now).getTime()) return 'awaiting-renewal';
   return 'active';
 };
