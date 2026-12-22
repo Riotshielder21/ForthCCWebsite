@@ -126,7 +126,7 @@ function useTileImageSettings(tile, onChange, options) {
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   if (!options) return null;
-  const { pageId, label = 'Image', preset } = options;
+  const { pageId, label = 'Image' } = options;
   const optional = supportsDisciplineLabelImage(pageId, tile);
   return <>
     <label className="FormLabel">{label} URL<input className="FormInput" type="url" value={tile.imageUrl || ''} onChange={(event) => {
@@ -139,7 +139,7 @@ function useTileImageSettings(tile, onChange, options) {
       if (!file) return;
       setUploadError('');
       setUploading(true);
-      try { onChange(uploadedTileImage(await uploadPageImage(pageId, tile.id, file, preset))); }
+      try { onChange(uploadedTileImage(await uploadPageImage(pageId, tile.id, file))); }
       catch (error) { setUploadError(error.message); }
       finally { setUploading(false); }
     }} /></label>
@@ -334,7 +334,7 @@ export default function EditablePage({ pageId, children }) {
       <TileButtonSettings tile={tile} onChange={(value) => updateTile('button', value)} />
       {[...fields].filter((key) => /url$/i.test(key)).map((key) => <label key={key} className="FormLabel">Tile {number} {fieldName(key)}<input className="FormInput" value={copy[key]} onChange={(event) => updateField(key, event.target.value)} /></label>)}
     </>;
-    const imageSettings = supportsDisciplineLabelImage(pageId, tile) ? { pageId, label: 'Discipline label image', preset: 'logo' } : undefined;
+    const imageSettings = supportsDisciplineLabelImage(pageId, tile) ? { pageId, label: 'Discipline label image' } : undefined;
     return <SortableTile key={tile.id} tile={tile} number={number} onDelete={onDelete} settings={settings} fullSpan={original.props.className?.includes('tile_width_full')}
       imageSettings={imageSettings} onTileChange={updateTile}>{content}</SortableTile>;
   };

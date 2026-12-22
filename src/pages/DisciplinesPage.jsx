@@ -51,15 +51,19 @@ export default function DisciplinesPage() {
           {PAGE_TILE_GROUPS.disciplines.tiles.map((id) => {
             const tile = existingTiles.get(id);
             const imageUrl = safeTileUrl(tile?.imageUrl, true);
-            return <div key={id} className="main_tile" data-tile-id={id}>
-              {imageUrl
-                ? <ResponsiveImage className="discipline_label_image" src={imageUrl} sources={tile.imageSources} placeholder={tile.imagePlaceholder} alt={tile.alt || ''} fit="contain" />
-                : <span className="tile_eyebrow">Discipline</span>}
+            const body = <>
+              {!imageUrl && <span className="tile_eyebrow">Discipline</span>}
               <h3 className="tile_heading_bold_2" data-content-field={`${id}Title`}>{copy[`${id}Title`]}</h3>
               <p className="text_container" data-content-field={`${id}Body`}>{copy[`${id}Body`]}</p>
               {scheduledDisciplines.has(id)
                 ? <a className="PrimaryActionButton" href="#timetable">See timetable</a>
                 : <button className="PrimaryActionButton" type="button" onClick={() => setWhatsAppDialogOpen(true)}>Join WhatsApp chat</button>}
+            </>;
+            return <div key={id} className={imageUrl ? 'main_tile discipline_tile_with_image' : 'main_tile'} data-tile-id={id}>
+              {imageUrl ? <>
+                <ResponsiveImage className="discipline_label_image" src={imageUrl} sources={tile.imageSources} placeholder={tile.imagePlaceholder} alt={tile.alt || ''} fit="cover" />
+                <div className="discipline_tile_body">{body}</div>
+              </> : body}
             </div>;
           })}
         </div>
