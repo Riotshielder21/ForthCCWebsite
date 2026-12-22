@@ -325,6 +325,33 @@ test('published discipline, About and sponsorship actions lead to their next ste
   await expect(page.locator('[data-link-field="donateUrl"]')).toHaveAttribute('href', /justgiving\.com\/campaign\/forth-access-project$/);
 });
 
+test('public page headings wrap between words on narrow phones', async ({ page }) => {
+  for (const width of [280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [path, title] of [['/beginners', 'Beginners'], ['/membership', 'Membership and Events']]) {
+      await page.goto(path);
+      const heading = page.getByRole('heading', { level: 1, name: title, exact: true });
+      await expect(heading).toBeVisible();
+      const { linesPerWord, fits } = await heading.evaluate((element) => {
+        const text = element.firstChild;
+        const bounds = element.getBoundingClientRect();
+        const range = element.ownerDocument.createRange();
+        const words = Array.from(text.textContent.matchAll(/\S+/g), ({ 0: word, index }) => {
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          return Array.from(range.getClientRects());
+        });
+        return {
+          linesPerWord: words.map((rects) => rects.length),
+          fits: words.flat().every((rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
+        };
+      });
+      expect(linesPerWord, `${title} at ${width}px`).toEqual(title.split(' ').map(() => 1));
+      expect(fits, `${title} fits at ${width}px`).toBe(true);
+    }
+  }
+});
+
 test('the Everything Else heading fits on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 280, height: 800 });
   await page.goto('/everything-else');

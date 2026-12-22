@@ -234,6 +234,12 @@
 
   .page_heading_bold_2 { @apply mt-2; }
 
+  @media (max-width: 639px) {
+    .page_heading_bold_1, .page_heading_bold_2 {
+      font-size: clamp(1.5rem, 9vw, 3rem);
+    }
+  }
+
   .PageIntro {
     @apply max-w-lg font-medium;
     color: var(--fcc-color-copy);
