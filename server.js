@@ -1548,7 +1548,7 @@ app.post('/api/stripe/webhook', rateLimit(100, 60 * 1000), express.raw({ type: '
     const event = JSON.parse(req.body.toString());
     // A test event on the live site (or the reverse) is a misconfigured endpoint: acknowledge it, change nothing.
     if (typeof event.livemode === 'boolean' && event.livemode !== (stripeMode() === 'live')) {
-      console.warn(`Ignored a ${event.livemode ? 'live' : 'test'}-mode Stripe event ${event.id} on a ${stripeMode()}-mode site.`);
+      console.warn('Ignored a Stripe webhook with a mismatched live/test mode.');
       return res.json({ received: true, ignored: 'mode' });
     }
     if (event.type === 'checkout.session.expired') {

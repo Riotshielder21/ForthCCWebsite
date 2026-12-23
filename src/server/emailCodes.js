@@ -4,7 +4,7 @@ import {
   isCodeEmail, nextCodeRecord, normaliseCodeEmail, sha256
 } from '../utils/emailCodes.js';
 import crypto from 'node:crypto';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 const SENT_MESSAGE = 'If that email address can use this, we have sent a 6-digit code. It expires in 10 minutes.';
 const WRONG_MESSAGE = 'That code is wrong or has expired. Request a new code if needed.';
@@ -55,9 +55,13 @@ export const registerEmailCodeRoutes = (app, { db, sendEmail }) => {
     return db().runTransaction(async (transaction) => {
       const record = (await transaction.get(reference)).data();
       const result = checkCode(record, code, Date.now());
-      if (result === 'ok') { transaction.delete(reference); return record; }
+      if (result === 'ok') {
+        transaction.update(reference, {
+          codeHash: FieldValue.delete(), salt: FieldValue.delete(), expiresAt: FieldValue.delete(), attempts: FieldValue.delete()
+        });
+        return record;
+      }
       if (result === 'wrong') transaction.update(reference, { attempts: (record.attempts || 0) + 1 });
-      if (result === 'expired' || result === 'locked') transaction.delete(reference);
       return null;
     });
   };
