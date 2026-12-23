@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import uuid
+from unittest.mock import patch
 
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore as gcf
@@ -207,6 +208,67 @@ for record in (family_parent_record, family_child_record, other_adult_record):
     household_id = record.to_dict()["householdId"]
     record.reference.delete()
     sync.db.collection("households").document(household_id).delete()
+
+sandbox_db = gcf.Client(project=f"demo-fcc-sandbox-contacts-{run}", credentials=AnonymousCredentials())
+sync.db = sandbox_db
+sandbox_members = sandbox_db.collection("memberships")
+existing = sandbox_members.document("existing")
+existing_data = {"firstName": "Alex", "lastName": "Tester", "dob": "1988-05-05", "email": alex_email,
+                 "status": "active", "renewalMethod": "website", "validUntil": datetime.datetime(2099, 3, 1, tzinfo=datetime.timezone.utc)}
+existing.set(existing_data)
+parent = make_person(f"{base}11", "Pat", "Parent", "1980-01-02", family_email, far, str(uuid.uuid4()))
+child = make_person(f"{base}12", "Young", "Parent", "2015-02-01", "", far, str(uuid.uuid4()),
+                    guardian={"firstName": "Pat", "lastName": "Parent", "email": family_email})
+suspended_contact = make_person(f"{base}13", "Sam", "Suspended", "1980-01-02", f"suspended.{run}@example.test", far,
+                                str(uuid.uuid4()), suspended=True, suspension="Full", status="Suspended")
+contacts = {"people": [child, people[0], parent, suspended_contact], "problems": [],
+            "listedIds": {child["memberId"], people[0]["memberId"], parent["memberId"], suspended_contact["memberId"]}}
+for attempt in range(2):
+    with patch.dict(os.environ, {"JUSTGO_SANDBOX_CONFIRMED": "true"}):
+        with patch.object(sync, "firestore_database", return_value=sandbox_db), \
+             patch.object(sync.JustGoClient, "from_env") as fake_client, \
+             patch.object(sync, "integration_config", return_value={}), \
+             patch.object(sync, "club_snapshot", return_value=contacts):
+            asyncio.run(sync.run_sync(sandbox_contacts=True))
+            fake_client.return_value.require_enabled.assert_called_once_with()
+    assert existing.get().to_dict() == existing_data, "an existing paid record must not change"
+    imported = list(sandbox_members.where("source", "==", "justgo-sandbox").stream())
+    assert len(imported) == 2, "repeat imports must not duplicate records"
+    assert not list(sandbox_members.where("affiliationNumber", "==", suspended_contact["number"]).stream()), \
+        "a sandbox suspension requires staff review before creating a contact"
+    for document in imported:
+        data = document.to_dict()
+        assert int(document.id[1:]) >= 9, "sandbox imports do not consume the first eight member IDs"
+        assert data["contactOnly"] is True
+        assert data["sandboxLastMembershipEnd"] == datetime.datetime(2099, 3, 1, tzinfo=datetime.timezone.utc)
+        assert not any(key in data for key in ("status", "validUntil", "renewalMethod", "welcomeEmailDue", "justgoMemberId", "justgoSyncStatus", "justgoProfile", "checks")), data
+    assert len({document.to_dict()["householdId"] for document in imported}) == 1, "a junior shares their imported guardian's household"
+    assert not sandbox_db.collection("settings").document("justgoSync").get().exists, "sandbox imports do not mark the live sync healthy"
+for collection in ("memberships", "households", "counters"):
+    for document in sandbox_db.collection(collection).stream():
+        document.reference.delete()
+sync.db = gcf.Client(project="fcc-production", credentials=AnonymousCredentials())
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(contacts, sandbox_contacts=True))
+    raise AssertionError("sandbox import must reject non-demo projects")
+except sync.JustGoError:
+    pass
+with patch.dict(os.environ, {"JUSTGO_SANDBOX_CONFIRMED": "false"}):
+    with patch.object(sync, "firestore_database", side_effect=AssertionError("must reject before opening Firestore")):
+        try:
+            asyncio.run(sync.run_sync(sandbox_contacts=True))
+            raise AssertionError("sandbox credentials must be explicitly confirmed")
+        except sync.JustGoError:
+            pass
+with patch.dict(os.environ, {"JUSTGO_SANDBOX_CONFIRMED": "true"}):
+    with patch.object(sync, "firestore_database", return_value=sync.db):
+        with patch.object(sync.JustGoClient, "from_env", side_effect=AssertionError("must reject before using JustGo")):
+            try:
+                asyncio.run(sync.run_sync(sandbox_contacts=True))
+                raise AssertionError("sandbox import must reject non-demo projects before reading JustGo")
+            except sync.JustGoError:
+                pass
+sync.db = gcf.Client(project=f"demo-fcc-sync-{run}", credentials=AnonymousCredentials())
 
 gone.delete()
 bad.delete()

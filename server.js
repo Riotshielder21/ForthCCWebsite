@@ -420,6 +420,7 @@ const toMembershipRecord = (document) => {
     membershipAccessEndsAt: data.membershipAccessEndsAt?.toMillis(),
     clubYears: Array.isArray(data.clubYears) ? data.clubYears.map(Number).filter(Number.isFinite) : [],
     justgo: data.renewalMethod === 'justgo',
+    externalMembershipRenewal: Boolean(data.externalMembershipRenewal),
     renewalMethod: data.renewalMethod || '', justgoSyncStatus: data.justgoSyncStatus || '', lastJustgoSync: data.lastJustgoSync?.toMillis() || 0,
     stripeMembershipSubscriptionId: data.stripeMembershipSubscriptionId || '', stripeMembershipMode: data.stripeMembershipMode || '',
     familyTier: data.membershipTier === 'family', lifetimeMembership: Boolean(data.lifetimeMembership)
@@ -431,7 +432,7 @@ const membershipMatchSummary = (match, now) => {
   const activity = membershipActivity(match, now);
   return { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
     active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil,
-    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly };
+    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly, externalMembershipRenewal: match.externalMembershipRenewal };
 };
 
 const findMembership = async (person, now = new Date()) => {
@@ -1780,7 +1781,7 @@ app.get('/api/admin/reports', rateLimit(60, 60 * 1000), async (req, res) => {
     const orders = req.query.kind === 'members' ? new Map()
       : new Map((await resolveOrderPeople(adminDb, documents.map((document) => ({ id: document.id, ...document.data() })))).map((order) => [order.id, order]));
     const [entitlements, purchases] = listed.length ? await Promise.all([loadEntitlements(adminDb, listed, null, { members: new Map(documents.map((document) => [document.id, document.data()])) }), loadPurchases(adminDb, listed)]) : [new Map(), new Map()];
-    const records = documents.filter((document) => req.query.kind !== 'members' || document.data().contactOnly !== true).map((document) => (req.query.kind === 'members'
+    const records = documents.filter((document) => req.query.kind !== 'members' || document.data().contactOnly !== true || document.data().source === 'justgo-sandbox').map((document) => (req.query.kind === 'members'
       ? membershipReport(document.id, { ...document.data(), entitlements: entitlements.get(document.id) || [], purchases: purchases.get(document.id) || [] }, now, households.get(document.data().householdId) || {}, justgoSync)
       : orderReport(document.id, orders.get(document.id), members)));
     res.json({ records: eventReport ? records.filter((record) => record.items.some((item) => item.category === 'EVENTS'))
@@ -2733,6 +2734,10 @@ const startCheckout = async (req, res, credit = null) => {
       const membershipParts = person.lineIds.map((id) => lines.find((line) => line.lineId === id)).filter(isMembership)
         .map((line) => line.clubYearPart === 'next' ? 'next' : 'this');
       const buysMembership = membershipParts.length > 0;
+      if (!credit && existing?.externalMembershipRenewal && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership is recorded as renewing externally. Please contact secretary@forthcanoeclub.co.uk before buying another membership. Other services can still be purchased separately.` });
+      }
       // An active member is covered for next year once their renewal is recorded, and for this year unless they have only
       // bought next year (which covers this year too from 8 February). Records from before club years were recorded
       // count as this year's.

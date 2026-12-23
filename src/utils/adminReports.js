@@ -39,7 +39,7 @@ const statusDate = (value) => {
 
 export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
 
-const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport']);
+const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport', 'externalMembershipRenewal']);
 export const reportDetailEntries = (record) => Object.entries(record || {}).filter(([key]) => !CONTROLLED_DETAIL_FIELDS.has(key));
 
 /**
@@ -182,6 +182,7 @@ export const membershipReport = (id, fields, now = new Date(), household = field
   const householdEmergency = household.emergencyContact || {};
   const junior = memberIsJunior(fields, now);
   const storedExpiry = reportDate(fields.validUntil || fields.expiry);
+  const sandboxEnd = statusDate(fields.sandboxLastMembershipEnd);
   const accessExpiry = reportDate(fields.membershipAccessEndsAt);
   const expiry = accessExpiry && (!storedExpiry || accessExpiry < storedExpiry) ? accessExpiry : storedExpiry;
   const check = (type) => checksManagedByJustgo(fields)
@@ -193,11 +194,14 @@ export const membershipReport = (id, fields, now = new Date(), household = field
     keyAccessReason: fields.keyAccess?.reason || '',
     lifetime: fields.lifetimeMembership ? { grantedAt: reportDate(fields.lifetimeMembership.grantedAt), grantedBy: fields.lifetimeMembership.grantedBy || '',
       reason: fields.lifetimeMembership.reason || '' } : null,
+    externalMembershipRenewal: fields.externalMembershipRenewal ? { verifiedAt: reportDate(fields.externalMembershipRenewal.verifiedAt),
+      verifiedBy: fields.externalMembershipRenewal.verifiedBy || '', reason: fields.externalMembershipRenewal.reason || '' } : null,
     affiliationNumber: fields.affiliationNumber || '', membershipNumber: fields.membershipNumber || '', tier: fields.membershipTier || '',
     includedWith: fields.membershipIncludedWith?.name || '',
     status: membershipStatus(fields, now, justgoSync),
     expiry, lastUpdated: reportDate(fields.updatedAt || fields.lastUpdated), lastJustgoSync: reportDate(fields.lastJustgoSync), source: fields.source || (fields.affiliationNumber ? 'justgo' : ''),
     justgoSync: fields.justgoSyncStatus || '', renewalMethod: fields.renewalMethod || '',
+    contactOnly: fields.contactOnly === true, sandboxLastCoveredDay: sandboxEnd ? new Date(sandboxEnd.getTime() - 86400000).toISOString().slice(0, 10) : '',
     justgo: justgoState(fields),
     uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''),
     uploadAttempts: upload.attempts || 0, uploadFailures: upload.failures || 0, uploadError: upload.lastError || '',

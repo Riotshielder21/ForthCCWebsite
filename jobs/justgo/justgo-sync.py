@@ -5,7 +5,10 @@ on JustGo), suspensions and PVG/safeguarding credentials. Website-only data (sub
 safety details) is never overwritten. Nothing is written to JustGo.
 """
 import asyncio
+import argparse
 import datetime as dt
+import os
+from urllib.parse import urlsplit
 
 from firebase_admin import firestore
 from justgo_api import JustGoClient, JustGoError, club_snapshot, firestore_database, integration_config
@@ -13,15 +16,27 @@ from justgo_api import JustGoClient, JustGoError, club_snapshot, firestore_datab
 db = None
 
 
-async def run_sync():
+def require_sandbox_emulator():
+    emulator = urlsplit("http://" + os.environ.get("FIRESTORE_EMULATOR_HOST", ""))
+    if emulator.hostname not in ("localhost", "127.0.0.1", "::1") or not str(db.project).startswith("demo-"):
+        raise JustGoError("Sandbox contacts may only be imported to a local Firestore emulator and a demo project.")
+
+
+async def run_sync(*, sandbox_contacts=False):
     global db
+    if sandbox_contacts:
+        if os.environ.get("JUSTGO_SANDBOX_CONFIRMED") != "true":
+            raise JustGoError("Confirm that the JustGo API credentials are for the sandbox before importing.")
+        db = firestore_database()
+        require_sandbox_emulator()
     client = JustGoClient.from_env()
     client.require_enabled()
     snapshot = club_snapshot(client, integration_config())
     if not snapshot["listedIds"]:
         raise JustGoError("JustGo returned an empty club; review the scope before confirming a sync.")
-    db = firestore_database()
-    await sync_snapshot_to_firestore(snapshot)
+    if not sandbox_contacts:
+        db = firestore_database()
+    await sync_snapshot_to_firestore(snapshot, sandbox_contacts=sandbox_contacts)
 
 
 def match_key(email, dob, first, last):
@@ -34,7 +49,7 @@ def membership_number_for(number):
     return f"FCC-{number}" if number.isdigit() and 4 <= len(number) <= 8 else ""
 
 
-def allocate_record_id(collection, prefix, digits):
+def allocate_record_id(collection, prefix, digits, minimum=1):
     """Reserve a permanent short ID using the same counter as website checkout."""
     counter = db.collection("counters").document(collection)
     records = db.collection(collection)
@@ -45,6 +60,7 @@ def allocate_record_id(collection, prefix, digits):
         number = (snapshot.to_dict() or {}).get("next", 1) if snapshot.exists else 1
         if type(number) is not int or number < 1:
             raise ValueError(f"Invalid {collection} ID counter.")
+        number = max(number, minimum, 9 if collection == "memberships" else 1)
         while records.document(f"{prefix}{number:0{digits}d}").get(transaction=transaction).exists:
             number += 1
         transaction.set(counter, {"next": number + 1}, merge=True)
@@ -81,7 +97,9 @@ def person_is_junior(person, today):
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
 
 
-async def sync_snapshot_to_firestore(snapshot, now=None):
+async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=False):
+    if sandbox_contacts:
+        require_sandbox_emulator()
     print("Starting Firestore sync...")
     now = as_utc(now) or dt.datetime.now(dt.timezone.utc)
     memberships = db.collection("memberships")
@@ -121,10 +139,17 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
     touched = set()
     for person, key in zip(people, keys):
         number = person["number"]
+        if sandbox_contacts and person["suspended"]:
+            print("Skipping a record: sandbox suspension requires staff review.")
+            skipped += 1
+            continue
         candidates = by_person.get(key, [])
         if len(candidates) > 1:
             raise JustGoError("A JustGo member matches multiple local people; staff reconciliation is required.")
         existing = by_id.get(person["memberId"]) or by_number.get(number) or (candidates[0] if candidates else None)
+        if sandbox_contacts and existing:
+            skipped += 1
+            continue
         current = existing.to_dict() if existing else {}
         if current.get("justgoMemberId") and str(current["justgoMemberId"]).lower() != person["memberId"]:
             raise JustGoError("A local record is linked to a different JustGo member; staff reconciliation is required.")
@@ -144,12 +169,16 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
                 "syncedAt": firestore.SERVER_TIMESTAMP,
             },
         }
+        if sandbox_contacts:
+            fields = {"affiliationNumber": number, "membershipNumber": membership_number_for(number),
+                      "contactOnly": True, "updatedAt": firestore.SERVER_TIMESTAMP,
+                      **({"sandboxLastMembershipEnd": as_utc(person["validUntil"])} if person["validUntil"] else {})}
         checks = dict(current.get("checks") or {})
-        for name, check in person["checks"].items():
+        for name, check in ({} if sandbox_contacts else person["checks"]).items():
             checks[name] = {"source": "justgo", **check, "label": check_label(check), "updatedAt": firestore.SERVER_TIMESTAMP}
         if checks:
             fields["checks"] = checks
-        if not website_ahead and not staff_review and not lifetime:
+        if not sandbox_contacts and not website_ahead and not staff_review and not lifetime:
             fields.update({
                 "validUntil": valid_until, "status": person["status"], "justgoSyncStatus": "synced",
                 "justgoUpload": {**(current.get("justgoUpload") or {}), "status": "done", "needsStaff": False, "nextAttemptAt": None},
@@ -157,7 +186,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             # The website sends it (POST /api/jobs/welcome-emails) and records the term, so a repeat sync never resends.
             if welcome_new_terms and person["status"] == "active" and valid_until and (not held_until or valid_until > held_until):
                 fields["welcomeEmailDue"] = True
-        if person["suspended"]:
+        if person["suspended"] and not sandbox_contacts:
             # A Paddle Scotland suspension always blocks club activity, even while a website renewal waits for upload.
             fields["status"] = "Suspended"
         for field in ("firstName", "lastName", "dob"):
@@ -168,7 +197,8 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             guardian = person["guardian"]
             if is_junior:
                 if not (guardian["firstName"] and guardian["lastName"] and guardian["email"]):
-                    print(f"Skipping {number}: JustGo has no parent/guardian name and email. Staff follow-up required.")
+                    print("Skipping a record: JustGo has no parent/guardian name and email. Staff follow-up required." if sandbox_contacts
+                          else f"Skipping {number}: JustGo has no parent/guardian name and email. Staff follow-up required.")
                     skipped += 1
                     continue
                 # JustGo's member record has no guardian phone or address; staff complete them on the website.
@@ -176,7 +206,8 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
                            "email": guardian["email"], "phone": "", "address": "", "postcode": ""}
             else:
                 if not person["email"]:
-                    print(f"Skipping {number}: JustGo has no email for this adult. Staff follow-up required.")
+                    print("Skipping a record: JustGo has no email for this adult. Staff follow-up required." if sandbox_contacts
+                          else f"Skipping {number}: JustGo has no email for this adult. Staff follow-up required.")
                     skipped += 1
                     continue
                 contact = {"contactName": f"{person['firstName']} {person['lastName']}", "contactRelationship": "Member",
@@ -184,18 +215,25 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             contact_key = household_contact_key(contact["contactName"], contact["email"])
             matches = households_by_contact.get(contact_key, set()) if is_junior else set()
             if len(matches) > 1:
-                print(f"Skipping {number}: more than one household matches the guardian. Staff follow-up required.")
+                print("Skipping a record: more than one household matches the guardian. Staff follow-up required." if sandbox_contacts
+                      else f"Skipping {number}: more than one household matches the guardian. Staff follow-up required.")
                 skipped += 1
                 continue
             household_id = next(iter(matches), None)
+            if sandbox_contacts and household_id and household_by_id[household_id].get("source") != "justgo-sandbox":
+                print("Skipping a record: the guardian matches an existing household. Staff follow-up required.")
+                skipped += 1
+                continue
             household_id = household_id or allocate_record_id("households", "H", 5)
             fields["householdId"] = household_id
             batch = db.batch()
             if household_id not in household_by_id:
-                batch.create(households.document(household_id), {**contact, "updatedAt": firestore.SERVER_TIMESTAMP, "createdAt": firestore.SERVER_TIMESTAMP})
-                household_by_id[household_id] = contact
+                household = {**contact, **({"source": "justgo-sandbox"} if sandbox_contacts else {}),
+                             "updatedAt": firestore.SERVER_TIMESTAMP, "createdAt": firestore.SERVER_TIMESTAMP}
+                batch.create(households.document(household_id), household)
+                household_by_id[household_id] = household
                 households_by_contact.setdefault(contact_key, set()).add(household_id)
-            fields.update({"source": "justgo", "schemaVersion": 3, "createdAt": firestore.SERVER_TIMESTAMP})
+            fields.update({"source": "justgo-sandbox" if sandbox_contacts else "justgo", "schemaVersion": 3, "createdAt": firestore.SERVER_TIMESTAMP})
         else:
             batch = db.batch()
         fields["searchName"] = " ".join(f"{fields.get('firstName') or current.get('firstName', '')} {fields.get('lastName') or current.get('lastName', '')}".lower().split())
@@ -204,11 +242,15 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
             batch.update(existing.reference, fields, option=db.write_option(last_update_time=existing.update_time))
             touched.add(existing.id)
         else:
-            batch.create(memberships.document(allocate_record_id("memberships", "M", 4)), fields)
+            batch.create(memberships.document(allocate_record_id("memberships", "M", 4, minimum=9 if sandbox_contacts else 1)), fields)
         batch.commit()
         writes += 1
         created += 0 if existing else 1
         linked += 1 if existing else 0
+
+    if sandbox_contacts:
+        print(f"Sandbox contact import complete. {created} created; {skipped + len(snapshot['problems'])} skipped or need staff review.")
+        return {"created": created, "skipped": skipped, "problems": len(snapshot["problems"])}
 
     # People JustGo no longer lists at FCC have been unlinked (by staff, or by leaving in JustGo). Their status is
     # left alone; staff decide whether coverage or refunds need attention. Records with unusable JustGo data are
@@ -237,7 +279,10 @@ async def sync_snapshot_to_firestore(snapshot, now=None):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sandbox-contacts", action="store_true", help="Import sandbox contacts only into a local demo Firestore emulator.")
+    args = parser.parse_args()
     if not JustGoClient.from_env().enabled:
         print("JustGo API is disabled (JUSTGO_API_ENABLED is not true); sync skipped, no request was sent.")
     else:
-        asyncio.run(run_sync())
+        asyncio.run(run_sync(sandbox_contacts=args.sandbox_contacts))

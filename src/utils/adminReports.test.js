@@ -53,6 +53,13 @@ test('member details leave key access state and its reason to the single access 
   assert.deepEqual(details, [['id', 'M1'], ['name', 'Casey Member']]);
 });
 
+test('sandbox contacts are distinguishable from active memberships and retain historical expiry', () => {
+  const record = membershipReport('M0009', { contactOnly: true, source: 'justgo-sandbox', sandboxLastMembershipEnd: '2025-03-01' });
+  assert.equal(record.status, 'No');
+  assert.equal(record.contactOnly, true);
+  assert.equal(record.sandboxLastCoveredDay, '2025-02-28');
+});
+
 test('record detail controls have distinct React keys for the same record', () => {
   const source = readFileSync(new URL('../pages/AdminReportsPage.jsx', import.meta.url), 'utf8');
   const keys = ['PurchasedItemActions', 'KeyAccessControl', 'MonthlyPayments'].map((component) => {
