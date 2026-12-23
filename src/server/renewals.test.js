@@ -155,6 +155,32 @@ test('manual recipient review can page through every matching record', async () 
   assert.equal(new Set([...first.body.contacts, ...second.body.contacts].map((entry) => entry.id)).size, 105);
 });
 
+test('unknown renewal reviews recheck recipients and send a neutral method enquiry', async () => {
+  const { call, members, emails } = setup();
+  members.clear();
+  const unknown = { status: 'expired', validUntil: '2026-03-01', householdId: 'H1' };
+  members.set('M1', unknown);
+  members.set('M2', { ...unknown, externalMembershipRenewal: { verifiedBy: 'staff' } });
+  members.set('M3', { ...unknown, renewalMethod: 'website' });
+  const path = '/api/admin/renewals/manual-contacts';
+  const preview = await call('GET', path, {}, {}, { groups: 'unknown-method,expired-recent' });
+  const recipient = preview.body.contacts.find((entry) => entry.id === 'M1');
+  assert.equal(recipient.group, 'unknown-method');
+  const knownRecipient = preview.body.contacts.find((entry) => entry.id === 'M2');
+  assert.equal(knownRecipient.group, 'expired-recent');
+  members.set('M1', { ...unknown, externalMembershipRenewal: { verifiedBy: 'staff' } });
+  assert.deepEqual((await call('POST', path, { verifiedAddresses: true, contacts: [recipient] })).body, { sent: 0, skipped: 1, failures: 0 });
+  members.set('M1', { ...unknown, status: 'active', validUntil: '2028-03-01', justgoSyncStatus: 'synced',
+    lastJustgoSync: '2027-02-01', justgoProfile: { membershipActive: true } });
+  assert.deepEqual((await call('POST', path, { verifiedAddresses: true, contacts: [recipient] })).body, { sent: 0, skipped: 1, failures: 0 },
+    'current JustGo membership invalidates an earlier unknown-method selection');
+  members.set('M1', unknown);
+  assert.deepEqual((await call('POST', path, { verifiedAddresses: true, contacts: [knownRecipient, recipient] })).body, { sent: 1, skipped: 0, failures: 0 });
+  assert.equal(emails.length, 1, 'a shared household receives the unknown-method enquiry only once');
+  assert.match(emails[0].body, /do not show how one or more memberships/);
+  assert.match(emails[0].body, /please do not buy another membership/);
+});
+
 test('external membership is contacted only when an eligible annual service needs renewal', async () => {
   const { call, members, terms, catalogue, emails } = setup();
   members.set('M1', { status: 'active', renewalMethod: 'justgo', externalMembershipRenewal: { reason: 'Verified' },

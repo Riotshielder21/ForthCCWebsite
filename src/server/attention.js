@@ -20,6 +20,7 @@ export const ATTENTION_KINDS = {
   'membership-renewal-grace': { title: 'Membership renewal grace period needs attention', retry: false },
   'membership-recovery': { title: 'Member needs help accessing their record', retry: false },
   'justgo-identity': { title: 'JustGo identity needs review', retry: false },
+  'justgo-renewal': { title: 'Check external renewal', retry: false },
   'welcome-email': { title: 'Welcome email not sent', retry: false }
 };
 

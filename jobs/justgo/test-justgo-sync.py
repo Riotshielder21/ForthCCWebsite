@@ -366,6 +366,26 @@ assert activated["externalMembershipRenewal"]["verifiedBy"] == "staff" and activ
 assert "renewalMethod" not in activated, "live membership status does not establish a Direct Debit"
 assert live_members.document("Expired").get().to_dict()["contactOnly"] is True
 assert live_members.document("Suspended").get().to_dict()["contactOnly"] is True
+prompt_person = make_person(f"{base}47", "Prompt", "Member", "1980-04-04", f"prompt.{run}@example.test", far, str(uuid.uuid4()))
+prompt_snapshot = {"people": [prompt_person], "problems": [], "listedIds": {prompt_person["memberId"]}}
+march = datetime.datetime(2027, 3, 1, 12, tzinfo=datetime.timezone.utc)
+asyncio.run(sync.sync_snapshot_to_firestore(prompt_snapshot, now=march, live_confirmed=True))
+prompt_member = next(live_members.where("justgoMemberId", "==", prompt_person["memberId"]).stream())
+assert prompt_member.to_dict()["justgoProfile"]["membershipActive"] is True
+prompt_ref = live_db.collection("attention").document(f"justgo-renewal-{prompt_member.id}")
+assert prompt_ref.get().to_dict()["open"] and prompt_ref.get().to_dict()["data"]["memberId"] == prompt_member.id
+assert not prompt_member.to_dict().get("externalMembershipRenewal"), "an active JustGo sync must not infer a mandate"
+asyncio.run(sync.sync_snapshot_to_firestore(prompt_snapshot, now=march, live_confirmed=True))
+assert prompt_ref.get().to_dict()["occurrences"] == 1, "repeat syncs do not duplicate the suggestion"
+prompt_ref.update({"open": False, "resolvedBy": "staff", "resolutionNote": "Reviewed"})
+asyncio.run(sync.sync_snapshot_to_firestore(prompt_snapshot, now=march, live_confirmed=True))
+assert prompt_ref.get().to_dict()["open"] is False, "a staff dismissal is not reopened in the same club year"
+next_year = datetime.datetime(2028, 3, 1, 12, tzinfo=datetime.timezone.utc)
+asyncio.run(sync.sync_snapshot_to_firestore(prompt_snapshot, now=next_year, live_confirmed=True))
+assert prompt_ref.get().to_dict()["open"] is True and prompt_ref.get().to_dict()["data"]["clubYear"] == 2028
+prompt_member.reference.update({"externalMembershipRenewal": {"verifiedBy": "staff"}})
+asyncio.run(sync.sync_snapshot_to_firestore(prompt_snapshot, now=next_year, live_confirmed=True))
+assert prompt_ref.get().to_dict()["open"] is False, "the next sync closes a verified suggestion"
 inconsistent = make_person(f"{base}45", "Inconsistent", "Contact", "1980-01-02", f"inconsistent.{run}@example.test", far,
                            str(uuid.uuid4()), status="active", suspended=True, suspension="Full")
 inconsistent_ref = live_members.document("Inconsistent")

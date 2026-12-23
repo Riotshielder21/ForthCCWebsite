@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw, RotateCcw, Check, Mail } from 'lucide-react';
+import { AlertTriangle, RefreshCw, RotateCcw, Check, Mail, UserRound } from 'lucide-react';
 import { apiUrl, apiFetch } from '../utils/api';
 
 const when = (value) => value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 /** Payment and subscription problems the website could not sort out by itself, newest first. */
-export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
+export default function NeedsAttentionPanel({ adminUser, onOpenRecord, onOpenMember }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -210,6 +210,7 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
             {entry.kind === 'justgo-identity' && entry.data?.source === 'live' && <button className="EditorCommand" type="button" disabled={Boolean(busy) || entry.data?.candidateCount > (entry.data?.candidates?.length || 0)} onClick={() => {
               setIdentityMemberId(''); setIdentityDecision('match'); setIdentityVerified(false); setIdentityReview({ id: entry.id, revision: entry.data.reviewRevision });
             }}><Check size={18} /> Review suggested match…</button>}
+            {entry.kind === 'justgo-renewal' && entry.data?.memberId && onOpenMember && <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => onOpenMember(entry.data.memberId)}><UserRound size={18} /> Review member {entry.data.memberId}</button>}
             <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); }}><Check size={18} /> Resolve…</button>
           </div>}
       </li>)}

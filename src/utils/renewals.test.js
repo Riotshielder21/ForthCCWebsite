@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsRenewal, needsExternalServiceRenewal, manualRenewalGroup, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
+import { needsRenewal, needsExternalServiceRenewal, manualRenewalGroup, manualRenewalMatchesGroup, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
 import { clubYearDates } from './clubYear.js';
 
 const catalog = [
@@ -32,6 +32,24 @@ test('manual renewal groups distinguish active, expiry age and unconfirmed sandb
   assert.equal(manualRenewalGroup({ ...contact, membershipAccessEndsAt: '2026-01-01' }, now), null);
   assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2027-02-28T12:00:00Z' }, new Date('2028-02-29T12:00:00Z')), 'expired-recent');
   assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2027-02-28T11:59:59Z' }, new Date('2028-02-29T12:00:00Z')), 'expired-old');
+});
+
+test('unknown renewal method excludes verified routes and current-year JustGo membership', () => {
+  const now = new Date('2027-03-10T12:00:00Z');
+  const member = { status: 'expired', validUntil: '2027-03-01', justgoSyncStatus: 'synced', lastJustgoSync: '2027-03-02',
+    justgoProfile: { membershipStatus: 'Expired' } };
+  const matches = (entry) => manualRenewalMatchesGroup(entry, 'unknown-method', now);
+  assert.equal(matches(member), true);
+  assert.equal(matches({ ...member, externalMembershipRenewal: { verifiedBy: 'staff' } }), false);
+  assert.equal(matches({ ...member, renewalMethod: 'website' }), false);
+  assert.equal(matches({ ...member, subscriptionItems: [{ membershipAutoRenew: true, status: 'active' }] }), false);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', justgoProfile: { membershipStatus: 'Approved', membershipActive: true } }), false);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', lastJustgoSync: '2027-02-28', justgoProfile: { membershipStatus: 'Active', membershipActive: true } }), true);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', justgoProfile: { membershipStatus: 'Expired' } }), true);
+  assert.equal(matches({ status: 'active' }), true, 'unknown dates remain reviewable');
+  assert.equal(matches({}), true, 'legacy records with missing status remain reviewable');
+  assert.equal(matches({ ...member, status: 'cancelled' }), false);
+  assert.equal(matches({ ...member, justgoProfile: { suspended: true } }), false);
 });
 
 test('renewal window opens 1 January, is scheduled from 1 February and links expire at the start of 22 March', () => {

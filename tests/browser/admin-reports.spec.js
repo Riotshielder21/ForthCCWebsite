@@ -41,6 +41,8 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     detail: 'Unverified request from Sam Lee.', email: 'contact@example.test', data: { memberId: 'M0001' }, open: true };
   const identityEntry = { id: 'identity-1', kind: 'justgo-identity', title: 'JustGo identity needs review', detail: 'Check the suggested record.', open: true,
     data: { source: 'live', reviewRevision: 'a'.repeat(32), candidates: [{ memberId: 'M0042', matched: ['name'], conflicts: [] }] } };
+  const renewalEntry = { id: 'renewal-1', kind: 'justgo-renewal', title: 'Check external renewal',
+    detail: 'Verify whether this membership renews by Direct Debit.', data: { memberId: 'M1' }, open: true };
 
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -89,11 +91,11 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
         return route.fulfill({ json: { sent: 1, skipped: 0, failures: 0 } });
       }
       manualGroupsQuery = new URL(route.request().url()).searchParams.get('groups');
-      return route.fulfill({ json: { contacts: [{ id: 'M3', name: 'Sandbox Member', email: 'sandbox@example.test', group: 'expired-old', sandbox: true,
+      return route.fulfill({ json: { contacts: [{ id: 'M3', name: 'Sandbox Member', email: 'sandbox@example.test', group: manualGroupsQuery.includes('unknown-method') ? 'unknown-method' : 'expired-old', sandbox: true,
         end: Date.parse('2025-03-01T00:00:00Z') }], remaining: 0, nextCursor: '' } });
     }
     if (path === '/api/admin/receipt-email') return route.fulfill({ json: { personFields: [] } });
-    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry, ...(identityOpen ? [identityEntry] : [])], count: identityOpen ? 2 : 1 } });
+    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry, renewalEntry, ...(identityOpen ? [identityEntry] : [])], count: identityOpen ? 3 : 2 } });
     if (path === '/api/admin/attention/identity-1/confirm-justgo-match') {
       identityRequest = route.request().postDataJSON();
       identityOpen = false;
@@ -233,7 +235,7 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(page.getByRole('columnheader', { name: 'Affiliation Number' })).toBeVisible();
   await expect(memberRow).toContainText('Sync Pending');
   await expect(memberRow).toContainText('Awaiting upload');
-  await page.getByRole('button', { name: 'Details for M1' }).click();
+  await page.getByRole('button', { name: 'Review member M1' }).click();
   const memberDetails = page.getByRole('dialog', { name: 'Record details' });
   await expect(memberDetails.getByRole('button', { name: 'Open email draft' })).toBeDisabled();
   await memberDetails.getByLabel('Verified JustGo club-association link').fill('https://example.test/club');
@@ -326,6 +328,16 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Send to selected (1)' }).click();
   await expect.poll(() => manualEmailRequest).toEqual({ contacts: [{ id: 'M3', email: 'sandbox@example.test', group: 'expired-old' }], verifiedAddresses: true });
+  await page.getByRole('checkbox', { name: 'Active members', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'Expired over a year ago' }).uncheck();
+  await page.getByRole('checkbox', { name: 'Renewal method unknown' }).check();
+  await page.getByRole('button', { name: 'Review selected groups' }).click();
+  await expect.poll(() => manualGroupsQuery).toBe('unknown-method');
+  await page.getByRole('checkbox', { name: /Sandbox Member/ }).check();
+  await page.getByRole('checkbox', { name: 'I have checked the selected contact addresses are current.' }).check();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Send to selected (1)' }).click();
+  await expect.poll(() => manualEmailRequest).toEqual({ contacts: [{ id: 'M3', email: 'sandbox@example.test', group: 'unknown-method' }], verifiedAddresses: true });
 
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: /Catalogue/ })).toBeVisible();

@@ -48,7 +48,7 @@ export const needsRenewal = (member, now = new Date()) => {
 export const needsExternalServiceRenewal = (member, now = new Date()) => Boolean(member?.externalMembershipRenewal)
   && needsRenewal({ ...member, externalMembershipRenewal: null, renewalMethod: 'website' }, now);
 
-export const MANUAL_RENEWAL_GROUPS = ['active', 'expired-recent', 'expired-old', 'unconfirmed'];
+export const MANUAL_RENEWAL_GROUPS = ['active', 'expired-recent', 'expired-old', 'unconfirmed', 'unknown-method'];
 
 export const manualRenewalGroup = (member, now = new Date()) => {
   if (!member || member.justgoProfile?.suspended || /^suspended$/i.test(String(member.status || ''))
@@ -69,6 +69,21 @@ export const manualRenewalGroup = (member, now = new Date()) => {
   const monthEnd = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
   cutoff.setUTCDate(Math.min(day, monthEnd));
   return end < cutoff.getTime() ? 'expired-old' : 'expired-recent';
+};
+
+export const manualRenewalMatchesGroup = (member, group, now = new Date()) => {
+  const statusGroup = manualRenewalGroup(member, now);
+  if (group !== 'unknown-method') return statusGroup === group;
+  if (!member || member.justgoProfile?.suspended || /^suspended$/i.test(String(member.status || ''))
+    || (member.membershipAccessEndsAt != null && millis(member.membershipAccessEndsAt) <= now.getTime())
+    || (member.contactOnly && member.source !== 'justgo-sandbox')
+    || (!member.contactOnly && member.status && !/^(active|expired)$/i.test(String(member.status)))) return false;
+  if (member.externalMembershipRenewal || member.renewalMethod === 'website' || member.lifetimeMembership) return false;
+  if ((member.subscriptionItems || []).some((item) => item.membershipAutoRenew === true && !['cancelled', 'canceled', 'ended'].includes(String(item.status || '').toLowerCase()))) return false;
+  const syncedThisYear = member.justgoSyncStatus === 'synced' && millis(member.lastJustgoSync) >= clubYearDates(clubYearOf(now)).start.getTime();
+  const activeJustgo = syncedThisYear && member.justgoProfile?.membershipActive === true
+    && membershipActivity(member, now) === 'active' && millis(member.validUntil) > now.getTime();
+  return !activeJustgo;
 };
 
 const membershipProduct = (catalog, tier) => catalog.find((product) => product.category === 'MEMBERSHIP' && product.membershipTier === tier && product.type !== 'external');

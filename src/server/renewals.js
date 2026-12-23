@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { clubYearDates, clubYearOf, londonMidnight } from '../utils/clubYear.js';
 import { ageOn } from '../utils/checkout.js';
-import { needsRenewal, needsExternalServiceRenewal, manualRenewalGroup, MANUAL_RENEWAL_GROUPS, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
+import { needsRenewal, needsExternalServiceRenewal, manualRenewalMatchesGroup, MANUAL_RENEWAL_GROUPS, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
 import { rateLimit } from './rateLimit.js';
 import { needsVolunteerRenewal, volunteerYear } from '../utils/volunteering.js';
 import { loadEntitlements, loadPurchases } from './membershipTerms.js';
@@ -119,7 +119,10 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       if (typeof cursor !== 'string' || (cursor && !/^[\w-]{1,128}$/.test(cursor))) return res.status(400).json({ error: 'Invalid review cursor.' });
       const snapshot = await memberships().limit(5001).get();
       if (snapshot.docs.length > 5000) return res.status(409).json({ error: 'Too many records for this review. Contact the website administrator.' });
-      const eligible = snapshot.docs.filter((document) => groups.includes(manualRenewalGroup(document.data(), requestNow(req))));
+      const now = requestNow(req);
+      const groupFor = (member) => groups.includes('unknown-method') && manualRenewalMatchesGroup(member, 'unknown-method', now)
+        ? 'unknown-method' : groups.find((group) => manualRenewalMatchesGroup(member, group, now));
+      const eligible = snapshot.docs.filter((document) => groupFor(document.data()));
       const householdIds = [...new Set(eligible.map((document) => document.data().householdId).filter(Boolean))];
       const households = new Map();
       for (let index = 0; index < householdIds.length; index += 200) {
@@ -133,7 +136,7 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
         const sandbox = member.source === 'justgo-sandbox' && member.contactOnly === true;
         const end = sandbox ? member.sandboxLastMembershipEnd : member.validUntil;
         return [{ id: document.id, name: [member.firstName, member.lastName].filter(Boolean).join(' '), email,
-          group: manualRenewalGroup(member, requestNow(req)), sandbox, end: end?.toMillis?.() || null,
+          group: groupFor(member), sandbox, end: end?.toMillis?.() || null,
           externalRenewal: Boolean(member.externalMembershipRenewal), lastSent: member.manualRenewalEmailSentAt?.toMillis?.() || null }];
       });
       contacts.sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
@@ -160,13 +163,14 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       }
       let sent = 0, skipped = 0, failures = 0;
       const deliveredAddresses = new Set();
-      for (const { id, email: reviewedEmail, group } of contacts) {
+      const orderedContacts = [...contacts].sort((first, second) => Number(second.group === 'unknown-method') - Number(first.group === 'unknown-method'));
+      for (const { id, email: reviewedEmail, group } of orderedContacts) {
         const reference = memberships().doc(id);
         const claimId = crypto.randomUUID();
         const claim = await db().runTransaction(async (transaction) => {
           const document = await transaction.get(reference);
           const member = document.data();
-          if (!document.exists || manualRenewalGroup(member, requestNow(req)) !== group || member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) return null;
+          if (!document.exists || !manualRenewalMatchesGroup(member, group, requestNow(req)) || member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) return null;
           const household = member.householdId ? await transaction.get(db().collection('households').doc(member.householdId)) : null;
           const email = normaliseEmail(household?.data()?.email || member.email);
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email !== normaliseEmail(reviewedEmail)) return null;
@@ -178,7 +182,9 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
         const alreadyDelivered = delivered;
         try {
           if (!alreadyDelivered) delivered = Boolean(await sendEmail({ to: claim.email, subject: 'Your Forth Canoe Club membership',
-            body: `Hello,\n\nWe are reviewing our membership records. Please check your details at ${siteUrl()}/my-details.\n\nIf you already pay by Direct Debit or have a recurring membership, please do not buy another membership. Contact the club if you are unsure.\n\nIf your membership has ended and you wish to join or renew, visit ${siteUrl()}/membership.\n\nForth Canoe Club`,
+            body: group === 'unknown-method'
+              ? `Hello,\n\nOur records do not show how one or more memberships associated with this email address will be renewed. Please contact the club so we can check.\n\nIf you have already renewed or pay by Direct Debit or another recurring payment, please do not buy another membership.\n\nYou can check your details at ${siteUrl()}/my-details.\n\nForth Canoe Club`
+              : `Hello,\n\nWe are reviewing our membership records. Please check your details at ${siteUrl()}/my-details.\n\nIf you already pay by Direct Debit or have a recurring membership, please do not buy another membership. Contact the club if you are unsure.\n\nIf your membership has ended and you wish to join or renew, visit ${siteUrl()}/membership.\n\nForth Canoe Club`,
             record: { kind: 'manual-membership-review', membershipId: id } }));
         } catch (error) { console.error('Could not email a renewal contact:', error.message); }
         await db().runTransaction(async (transaction) => {

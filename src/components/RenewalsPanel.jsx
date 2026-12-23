@@ -4,7 +4,7 @@ import { apiUrl, apiFetch } from '../utils/api';
 import { clubYearLabel } from '../utils/clubYear';
 
 const dayLabel = (millis) => new Date(millis).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
-const MANUAL_GROUPS = [['active', 'Active members'], ['expired-recent', 'Expired within a year'], ['expired-old', 'Expired over a year ago'], ['unconfirmed', 'Membership unconfirmed']];
+const MANUAL_GROUPS = [['active', 'Active members'], ['expired-recent', 'Expired within a year'], ['expired-old', 'Expired over a year ago'], ['unconfirmed', 'Membership unconfirmed'], ['unknown-method', 'Renewal method unknown']];
 
 /** Renewal emails for next club year: who still needs one and a button to send them now rather than waiting for 1 February. */
 export default function RenewalsPanel({ adminUser }) {

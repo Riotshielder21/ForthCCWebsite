@@ -823,8 +823,25 @@ await test('staff can review sandbox contacts, filter a manual email and activat
   const report = (await reportFor('members', memberId)).json.records[0];
   assert.equal(report.status, 'No');
   assert.equal(report.contactOnly, true);
+  const confirmedId = `confirmed-justgo-${run}`;
+  await db.collection('memberships').doc(confirmedId).set({ firstName: 'Confirmed', lastName: 'JustGo', status: 'active', householdId,
+    justgoSyncStatus: 'synced', lastJustgoSync: Timestamp.now(), validUntil: Timestamp.fromDate(new Date('2099-03-01T00:00:00Z')),
+    justgoProfile: { membershipActive: true, membershipStatus: 'Approved' } });
+  const unknownPreview = await call('GET', '/api/admin/renewals/manual-contacts?groups=unknown-method', { headers: admin });
+  assert.equal(unknownPreview.status, 200);
+  assert.equal(unknownPreview.json.contacts.find((entry) => entry.id === memberId)?.group, 'unknown-method');
+  assert.ok(!unknownPreview.json.contacts.some((entry) => entry.id === confirmedId), 'current-year JustGo cover does not receive an unknown-method enquiry');
+  await db.collection('memberships').doc(confirmedId).delete();
   const marked = await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: true } });
   assert.equal(marked.status, 200);
+  const staleUnknown = await call('POST', '/api/admin/renewals/manual-contacts', { headers: admin,
+    body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: 'unknown-method' }] } });
+  assert.deepEqual(staleUnknown.json, { sent: 0, skipped: 1, failures: 0 }, 'marking external renewal invalidates the unknown-method review');
+  assert.equal((await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: false } })).status, 200);
+  const unknownSent = await call('POST', '/api/admin/renewals/manual-contacts', { headers: admin,
+    body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: 'unknown-method' }] } });
+  assert.deepEqual(unknownSent.json, { sent: 1, skipped: 0, failures: 0 });
+  assert.equal((await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: true } })).status, 200);
   const preview = await call('GET', '/api/admin/renewals/manual-contacts?groups=active,expired-old', { headers: admin });
   assert.equal(preview.status, 200);
   const contact = preview.json.contacts.find((entry) => entry.id === memberId);
@@ -834,7 +851,7 @@ await test('staff can review sandbox contacts, filter a manual email and activat
     body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: contact.group }] } });
   assert.equal(sent.status, 200);
   assert.equal(sent.json.sent, 1);
-  assert.equal((await db.collection('testMail').where('email', '==', address).get()).docs.filter((document) => document.data().kind === 'manual-membership-review').length, 1);
+  assert.equal((await db.collection('testMail').where('email', '==', address).get()).docs.filter((document) => document.data().kind === 'manual-membership-review').length, 2);
   const expiresOn = `${new Date().getUTCFullYear() + 2}-02-28`;
   const activated = await call('POST', `/api/admin/memberships/${memberId}/activate-import`, { headers: admin, body: { tier: 'adult', expiresOn } });
   assert.equal(activated.status, 200);

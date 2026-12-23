@@ -13,6 +13,7 @@ import os
 import re
 import uuid
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from firebase_admin import firestore
 from justgo_api import JustGoClient, JustGoError, club_snapshot, firestore_database, integration_config
@@ -256,6 +257,35 @@ def settle_identity_review(person, sandbox_contacts):
     settle(db.transaction())
 
 
+def review_external_renewal(member_reference, person, now):
+    local_now = now.astimezone(ZoneInfo("Europe/London"))
+    club_year = local_now.year if local_now.month >= 3 else local_now.year - 1
+    attention = db.collection("attention").document(f"justgo-renewal-{member_reference.id}")
+
+    @firestore.transactional
+    def review(transaction):
+        member_snapshot = member_reference.get(transaction=transaction)
+        existing = attention.get(transaction=transaction)
+        member = member_snapshot.to_dict() or {}
+        previous = existing.to_dict() or {}
+        recurring = any(item.get("membershipAutoRenew") is True and str(item.get("status") or "").lower() not in ("cancelled", "canceled", "ended")
+                        for item in member.get("subscriptionItems", []))
+        eligible = (member_snapshot.exists and str(member.get("justgoMemberId") or "").lower() == person["memberId"].lower()
+                    and person["status"] == "active" and not person["suspended"] and as_utc(person["validUntil"])
+                    and as_utc(person["validUntil"]) > now and not member.get("contactOnly") and not member.get("externalMembershipRenewal")
+                    and member.get("renewalMethod") != "website" and not member.get("lifetimeMembership") and not recurring)
+        if eligible and (not existing.exists or (not previous.get("open") and (previous.get("data") or {}).get("clubYear") != club_year)):
+            transaction.set(attention, {"kind": "justgo-renewal", "key": member_reference.id, "title": "Check external renewal",
+                "detail": "JustGo confirmed current membership. Verify whether it renews by Direct Debit before marking external renewal.",
+                "data": {"memberId": member_reference.id, "clubYear": club_year}, "open": True,
+                "createdAt": firestore.SERVER_TIMESTAMP, "lastSeenAt": firestore.SERVER_TIMESTAMP, "occurrences": 1,
+                "resolvedAt": None, "resolvedBy": "", "resolutionNote": ""})
+        elif not eligible and previous.get("open"):
+            transaction.update(attention, {"open": False, "resolvedAt": firestore.SERVER_TIMESTAMP, "resolvedBy": "justgo-sync",
+                                           "resolutionNote": "External renewal no longer needs this suggestion."})
+    review(db.transaction())
+
+
 def person_is_junior(person, today):
     dob = dt.date.fromisoformat(person["dob"])
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
@@ -423,6 +453,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
                 "clubLinked": True, "clubRoles": person["clubRoles"], "accountStatus": person["accountStatus"],
                 "emailVerified": person["emailVerified"], "suspended": person["suspended"], "suspension": person["suspension"],
                 "membershipStatus": person["membershipStatus"], "membershipName": person["membershipName"], "tier": person["tier"],
+                "membershipActive": person["status"] == "active" and not person["suspended"] and bool(valid_until and valid_until > now),
                 "syncedAt": firestore.SERVER_TIMESTAMP,
             },
         }
@@ -561,6 +592,8 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
                 by_id[person["memberId"]] = new_document
             by_number[number] = new_document
             by_person.setdefault(key, []).append(new_document)
+        if not sandbox_contacts:
+            review_external_renewal(existing.reference if existing else new_reference, person, now)
         writes += 1
         created += 0 if existing else 1
         linked += 1 if existing else 0

@@ -220,6 +220,19 @@ export default function AdminReportsPage({ onNavigate, products }) {
   }, [selected?.id, scheduling]);
   const canCancel = (record) => kind === 'subscribers' && record?.status === 'Active' && Boolean(record.clubCustomerId);
   const openRecord = (record, schedule = false) => { setSelected(record); setScheduling(schedule); setError(''); };
+  const openAttentionMember = async (memberId) => {
+    setError('');
+    try {
+      const response = await apiFetch(apiUrl(`/api/admin/reports?${new URLSearchParams({ kind: 'members', recordId: memberId })}`), {
+        headers: { Authorization: `Bearer ${await adminUser.getIdToken()}` }, cache: 'no-store'
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load the member.');
+      const record = result.records.find((entry) => entry.id === memberId);
+      if (!record) throw new Error('Member record not found.');
+      setKind('members'); openRecord(record);
+    } catch (failure) { setError(failure.message); }
+  };
 
   const periodRecords = kind === 'events' ? onlyEventPeriod(records, eventPeriod) : records;
   const filtered = onlyEvent(periodRecords.filter((record) => {
@@ -361,7 +374,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     <header className="ReportsHeader"><div><h2 className="tile_heading_bold_1">Reports & records</h2>{!settingsSections && <span className="text_container">{records.length} loaded records{cursor ? ' (more available)' : ''}</span>}</div>
       <button className="EditorCommand" onClick={() => onNavigate('admin')}><ArrowLeft size={18} /> Website editor</button>
     </header>
-    <NeedsAttentionPanel adminUser={adminUser} />
+    <NeedsAttentionPanel adminUser={adminUser} onOpenMember={openAttentionMember} />
     <div className="ReportsTabs" role="tablist" aria-label="Report type">
       {[...RECORD_TABS, ...SETTINGS_TABS].map(([Icon, id, label]) => <button key={id} role="tab" disabled={scheduleBusy} aria-selected={kind === id} className={kind === id ? 'is-selected' : ''} onClick={() => {
         if (id === kind) return;

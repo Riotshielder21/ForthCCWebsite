@@ -219,11 +219,16 @@ annual services can still be renewed and recurring services keep their existing 
 covered by a family membership. A recorded website membership auto-renewal must be reconciled before the flag can be
 set: the flag does not cancel Stripe payments or JustGo Direct Debits. Unticking restores the record's original renewal
 route; records with an unknown route still need staff review. The sync does not infer a mandate from an active account.
+When a live sync confirms active current membership with an unknown route, **Needs attention** suggests that staff
+verify the arrangement and opens the member record; it does not mark external renewal automatically. A resolved
+suggestion is not reopened until a new club year, and a marked external renewal clears it on the next live sync.
 
-Under **Renewal emails**, staff can combine active, recently expired, older expired and unconfirmed groups for a
+Under **Renewal emails**, staff can combine active, recently expired, older expired, unconfirmed and unknown-method groups for a
 manual membership-review email. They review the matching names and addresses, select recipients and confirm addresses
 are current. This message does not create a renewal basket or confirm subscriptions; the scheduled renewal flow is
 unchanged. A shared email receives one message per selected batch, and changed addresses or classifications are skipped.
+The unknown-method enquiry asks the household to contact the club and warns against paying twice. A live JustGo sync
+confirming active current-year cover removes that person from this enquiry without asserting a Direct Debit mandate.
 
 ### Real Stripe test mode (optional)
 
