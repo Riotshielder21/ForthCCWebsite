@@ -199,9 +199,13 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
 
   members = ['M1', 'M2'].map((id) => ({ id, name: id, firstName: 'Sam', lastName: id, dob: '1990-01-02',
     email: `${id}@example.test`, address: '1 Test Road, EH1 1AA', postcode: 'EH1 1AA', phone: '07123456789', status: 'Active',
-    tier: 'adult', privileges: [], justgo: 'Needs staff upload', justgoSync: 'pending', uploadStatus: id === 'M1' ? 'failed' : 'review',
+    tier: 'adult', privileges: [], justgo: id === 'M2' ? 'Awaiting upload' : 'Needs staff upload', justgoSync: 'pending', uploadStatus: id === 'M1' ? 'failed' : 'review',
     justgoImport: { sex: 'male', junior: false, addressLine: '1 Test Road' } }));
   await refresh.click();
+  const memberRow = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Details for M2' }) });
+  await expect(page.getByRole('columnheader', { name: 'Affiliation Number' })).toBeVisible();
+  await expect(memberRow).toContainText('Sync Pending');
+  await expect(memberRow).toContainText('Awaiting upload');
   await page.getByRole('button', { name: 'Details for M1' }).click();
   const memberDetails = page.getByRole('dialog', { name: 'Record details' });
   await expect(memberDetails.getByRole('button', { name: 'Open email draft' })).toBeDisabled();

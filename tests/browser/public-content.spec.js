@@ -730,6 +730,19 @@ test('verified returning members are not asked to re-enter Sex or their Paddle S
   await expect(page.getByRole('textbox', { name: /Paddle Scotland.*Number/i })).toHaveCount(0);
 });
 
+test('My details explains its uses and sign-in requirements', async ({ page }) => {
+  await page.goto('/my-details');
+  await expect(page.getByRole('heading', { name: 'My details' })).toBeVisible();
+  await expect(page.getByRole('listitem')).toHaveText([
+    'View your current purchases',
+    'Request to stop subscription payments',
+    'Give or withdraw photo and video consent',
+    'Update your phone number, address, emergency contact or email address'
+  ]);
+  await expect(page.getByText('Sign in with the email address you used to join or buy and your date of birth.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'secretary@forthcanoeclub.co.uk' })).toHaveAttribute('href', 'mailto:secretary@forthcanoeclub.co.uk');
+});
+
 test('members can change or clear their Sex answer in My details, including JustGo records', async ({ page }) => {
   let sex = 'other';
   await page.addInitScript(() => window.sessionStorage.setItem('fcc-email-session-details', JSON.stringify({
