@@ -22,6 +22,7 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
   const [recoveryHint, setRecoveryHint] = useState('');
   const [identityReview, setIdentityReview] = useState(null);
   const [identityMemberId, setIdentityMemberId] = useState('');
+  const [identityDecision, setIdentityDecision] = useState('match');
   const [identityVerified, setIdentityVerified] = useState(false);
   const [open, setOpen] = useState(true);
 
@@ -112,10 +113,12 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
     event.preventDefault(); setBusy(identityReview.id); setError(''); setMessage('');
     try {
       await request(`/api/admin/attention/${encodeURIComponent(identityReview.id)}/confirm-justgo-match`, 'POST', {
-        memberId: identityMemberId, reviewRevision: identityReview.revision, verified: identityVerified
+        ...(identityDecision === 'separate' ? { separate: true } : { memberId: identityMemberId }),
+        reviewRevision: identityReview.revision, verified: identityVerified
       });
       setIdentityReview(null); setIdentityMemberId(''); setIdentityVerified(false);
-      setMessage('Identity confirmed. The next live JustGo sync will check it again before linking.');
+      setMessage(identityDecision === 'separate' ? 'Separate person confirmed. The next live JustGo sync will check again before creating a record.'
+        : 'Identity confirmed. The next live JustGo sync will check it again before linking.');
       await load();
     } catch (failure) { setError(failure.message); }
     finally { setBusy(''); }
@@ -151,11 +154,14 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
             {entry.email && <> · {entry.email}</>}</p>
         </div>
         {identityReview?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={confirmJustgoIdentity}>
-          <label className="FormLabel">Suggested website record<select className="FormInput" required value={identityMemberId} disabled={Boolean(busy)} onChange={(event) => setIdentityMemberId(event.target.value)}>
-            <option value="">Choose a record</option>{(entry.data?.candidates || []).map((candidate) => <option key={candidate.memberId} value={candidate.memberId}>{candidate.memberId}</option>)}
+          <label className="FormLabel">Decision<select className="FormInput" value={identityDecision} disabled={Boolean(busy)} onChange={(event) => { setIdentityDecision(event.target.value); setIdentityVerified(false); }}>
+            <option value="match">Link a suggested record</option><option value="separate">All suggestions are different people</option>
           </select></label>
-          <label className="AdminCheckbox"><input type="checkbox" checked={identityVerified} disabled={Boolean(busy)} onChange={(event) => setIdentityVerified(event.target.checked)} /> I verified this is the same person in JustGo and the website record.</label>
-          <button className="EditorCommand" type="submit" disabled={Boolean(busy) || !identityMemberId || !identityVerified}><Check size={18} /> Confirm match</button>
+          {identityDecision === 'match' && <label className="FormLabel">Suggested website record<select className="FormInput" required value={identityMemberId} disabled={Boolean(busy)} onChange={(event) => setIdentityMemberId(event.target.value)}>
+            <option value="">Choose a record</option>{(entry.data?.candidates || []).map((candidate) => <option key={candidate.memberId} value={candidate.memberId}>{candidate.memberId}</option>)}
+          </select></label>}
+          <label className="AdminCheckbox"><input type="checkbox" checked={identityVerified} disabled={Boolean(busy)} onChange={(event) => setIdentityVerified(event.target.checked)} /> {identityDecision === 'separate' ? 'I verified that none of the suggested website records belongs to this person.' : 'I verified this is the same person in JustGo and the website record.'}</label>
+          <button className="EditorCommand" type="submit" disabled={Boolean(busy) || (identityDecision === 'match' && !identityMemberId) || !identityVerified}><Check size={18} /> {identityDecision === 'separate' ? 'Confirm different person' : 'Confirm match'}</button>
           <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => setIdentityReview(null)}>Cancel</button>
         </form> : recovering?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={recovering.sent ? verifyRecoveryCode : sendRecoveryCode}>
           {!recovering.sent ? <label className="FormLabel">Website member record ID
@@ -202,7 +208,7 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
               setRecoveryCode(''); setRecoveryHint(''); setRecovering({ id: entry.id, sent: entry.data?.recoveryVerification?.state === 'code-sent' });
             }}><Mail size={18} /> Verify existing email…</button>}
             {entry.kind === 'justgo-identity' && entry.data?.source === 'live' && <button className="EditorCommand" type="button" disabled={Boolean(busy) || entry.data?.candidateCount > (entry.data?.candidates?.length || 0)} onClick={() => {
-              setIdentityMemberId(''); setIdentityVerified(false); setIdentityReview({ id: entry.id, revision: entry.data.reviewRevision });
+              setIdentityMemberId(''); setIdentityDecision('match'); setIdentityVerified(false); setIdentityReview({ id: entry.id, revision: entry.data.reviewRevision });
             }}><Check size={18} /> Review suggested match…</button>}
             <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); }}><Check size={18} /> Resolve…</button>
           </div>}

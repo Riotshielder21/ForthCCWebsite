@@ -128,9 +128,10 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCod
       const loaded = await load(req, res);
       if (!loaded) return;
       const memberId = typeof req.body?.memberId === 'string' ? req.body.memberId : '';
+      const separate = req.body?.separate === true;
       const revision = typeof req.body?.reviewRevision === 'string' ? req.body.reviewRevision : '';
-      if (!/^[\w-]{1,128}$/.test(memberId) || !/^[a-f0-9]{32}$/.test(revision) || req.body?.verified !== true) {
-        return res.status(400).json({ error: 'Choose a suggested record and confirm that you verified the identity.' });
+      if ((!separate && !/^[\w-]{1,128}$/.test(memberId)) || (separate && memberId) || !/^[a-f0-9]{32}$/.test(revision) || req.body?.verified !== true) {
+        return res.status(400).json({ error: 'Choose a decision and confirm that you verified the identity.' });
       }
       await db().runTransaction(async (transaction) => {
         const review = await transaction.get(loaded.reference);
@@ -140,27 +141,18 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCod
           throw Object.assign(new Error('The review changed. Refresh it before confirming.'), { status: 409 });
         }
         const candidate = (data.candidates || []).find((item) => item.memberId === memberId);
-        if (!candidate || data.candidateCount !== data.candidates?.length || !/^[a-f0-9]{64}$/.test(String(data.identityVersion || '')) || !/^[a-f0-9]{64}$/.test(String(candidate.localIdentityVersion || ''))) {
+        if ((!separate && !candidate) || !Array.isArray(data.candidates) || data.candidateCount !== data.candidates.length || !/^[a-f0-9]{64}$/.test(String(data.identityVersion || '')) ||
+            data.candidates.some((item) => !/^[\w-]{1,128}$/.test(item.memberId || '') || !/^[a-f0-9]{64}$/.test(String(item.localIdentityVersion || ''))) ||
+            new Set(data.candidates.map((item) => item.memberId)).size !== data.candidates.length) {
           throw Object.assign(new Error('That record is no longer a suggested match.'), { status: 409 });
         }
-        const reference = db().collection('memberships').doc(memberId);
-        const member = await transaction.get(reference);
-        if (!member.exists || !member.updateTime?.isEqual(candidate.memberVersion) || (member.data().householdId || '') !== (candidate.householdId || '')) {
-          throw Object.assign(new Error('The member record changed. Wait for the next sync and review it again.'), { status: 409 });
-        }
-        if (member.data().justgoMemberId && member.data().justgoMemberId !== data.justgoMemberId) {
-          throw Object.assign(new Error('This record is already linked to a different JustGo identity.'), { status: 409 });
-        }
-        if (candidate.householdId) {
-          const household = await transaction.get(db().collection('households').doc(candidate.householdId));
-          if (!household.exists || !household.updateTime?.isEqual(candidate.householdVersion)) {
-            throw Object.assign(new Error('The household changed. Wait for the next sync and review it again.'), { status: 409 });
-          }
-        }
-        for (const other of data.candidates.filter((item) => item.memberId !== memberId)) {
+        for (const other of data.candidates) {
           const otherMember = await transaction.get(db().collection('memberships').doc(other.memberId));
           if (!otherMember.exists || !otherMember.updateTime?.isEqual(other.memberVersion) || (otherMember.data().householdId || '') !== (other.householdId || '')) {
             throw Object.assign(new Error('A suggested record changed. Wait for the next sync and review it again.'), { status: 409 });
+          }
+          if (!separate && other.memberId === memberId && otherMember.data().justgoMemberId && otherMember.data().justgoMemberId !== data.justgoMemberId) {
+            throw Object.assign(new Error('This record is already linked to a different JustGo identity.'), { status: 409 });
           }
           if (other.householdId) {
             const otherHousehold = await transaction.get(db().collection('households').doc(other.householdId));
@@ -173,16 +165,18 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCod
           transaction.get(db().collection('memberships').where('justgoMemberId', '==', data.justgoMemberId).limit(2)),
           transaction.get(db().collection('memberships').where('affiliationNumber', '==', data.justgoNumber).limit(2))
         ]);
-        if ([...byId.docs, ...byNumber.docs].some((document) => document.id !== memberId)) {
+        if ([...byId.docs, ...byNumber.docs].some((document) => separate || document.id !== memberId)) {
           throw Object.assign(new Error('Another record already holds that JustGo identity or number. Reconcile it before confirming.'), { status: 409 });
         }
         const at = Timestamp.now();
-        transaction.update(loaded.reference, { open: false, resolvedAt: at, resolvedBy: loaded.admin.email || loaded.admin.uid,
-          resolutionNote: 'Identity verified by staff; awaiting the next live sync.', 'data.approvedMatch': { memberId,
+        const approval = separate ? { 'data.approvedSeparate': { candidates: Object.fromEntries(data.candidates.map((item) => [item.memberId, item.localIdentityVersion])) } }
+          : { 'data.approvedMatch': { memberId,
             memberVersion: candidate.memberVersion, householdId: candidate.householdId || '', householdVersion: candidate.householdVersion || null,
-            localIdentityVersion: candidate.localIdentityVersion, candidateIds: data.candidates.map((item) => item.memberId) } });
-        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: 'confirm-justgo-identity',
-          reason: 'Identity verified by staff', actor: loaded.admin, at, membershipId: memberId, justgoMemberId: data.justgoMemberId }));
+            localIdentityVersion: candidate.localIdentityVersion, candidateIds: data.candidates.map((item) => item.memberId) } };
+        transaction.update(loaded.reference, { open: false, resolvedAt: at, resolvedBy: loaded.admin.email || loaded.admin.uid,
+          resolutionNote: 'Identity verified by staff; awaiting the next live sync.', ...approval });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: separate ? 'confirm-justgo-separate' : 'confirm-justgo-identity',
+          reason: 'Identity verified by staff', actor: loaded.admin, at, ...(memberId ? { membershipId: memberId } : {}), justgoMemberId: data.justgoMemberId }));
       });
       res.set('Cache-Control', 'no-store');
       res.json({ success: true });

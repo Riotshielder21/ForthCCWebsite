@@ -204,6 +204,21 @@ await test('staff can confirm a current JustGo identity suggestion without chang
   assert.equal(review.data.approvedMatch.memberId, memberId);
   assert.deepEqual(review.data.approvedMatch.candidateIds, [memberId]);
   assert.equal((await memberRef.get()).data().contactOnly, true, 'confirmation waits for the next live sync');
+  await db.collection('attention').doc(reviewId).update({ open: true, 'data.approvedMatch': FieldValue.delete() });
+  await memberRef.update({ affiliationNumber: affiliationNumberFor(9) });
+  const updatedCandidate = { memberId, memberVersion: (await memberRef.get()).updateTime, householdId,
+    householdVersion: (await householdRef.get()).updateTime, localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] };
+  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [updatedCandidate] });
+  const separateBody = { separate: true, reviewRevision: 'a'.repeat(32), verified: true };
+  assert.equal((await call('POST', path, { headers: admin, body: separateBody })).status, 409, 'an existing number prevents creating a separate person');
+  await memberRef.update({ affiliationNumber: FieldValue.delete() });
+  updatedCandidate.memberVersion = (await memberRef.get()).updateTime;
+  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [updatedCandidate] });
+  const separate = await call('POST', path, { headers: admin, body: separateBody });
+  assert.equal(separate.status, 200, separate.text);
+  const separateReview = (await db.collection('attention').doc(reviewId).get()).data();
+  assert.deepEqual(separateReview.data.approvedSeparate.candidates, { [memberId]: 'c'.repeat(64) });
+  assert.equal((await memberRef.get()).data().contactOnly, true, 'the decision does not change the suggested record');
   await db.collection('attention').doc(reviewId).delete();
   await memberRef.delete();
   await householdRef.delete();

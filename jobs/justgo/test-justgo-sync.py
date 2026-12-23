@@ -97,6 +97,19 @@ conflicting_number = IdentityDocument("other", {"firstName": "Other", "lastName"
 assert len(sync.identity_candidates(identity_person, [exact, conflicting_number], {}, datetime.date(2026, 12, 23))["review"]) == 2, \
     "a conflicting number must not be bypassed by another person's matching name and date of birth"
 assert not sync.identity_candidates(identity_person, [], {}, datetime.date(2026, 12, 23))["review"]
+separate_candidates = sync.identity_candidates(identity_person, [weak], {}, datetime.date(2026, 12, 23))["review"]
+separate_data = {"identityVersion": sync.identity_version(identity_person), "approvedSeparate": {
+    "candidates": {"weak": sync.local_identity_version(weak.to_dict(), {})}}}
+assert sync.separate_identity_valid(identity_person, separate_candidates, {}, separate_data)
+assert not sync.separate_identity_valid({**identity_person, "email": "changed@example.test"}, separate_candidates, {}, separate_data)
+assert not sync.separate_identity_valid(identity_person, [], {}, separate_data)
+weak.fields["dob"] = "1999-01-01"
+assert not sync.separate_identity_valid(identity_person, separate_candidates, {}, separate_data)
+weak.fields.pop("dob")
+weak.fields["affiliationNumber"] = identity_person["number"]
+number_candidates = sync.identity_candidates(identity_person, [weak], {}, datetime.date(2026, 12, 23))["review"]
+assert not sync.separate_identity_valid(identity_person, number_candidates, {}, separate_data)
+weak.fields.pop("affiliationNumber")
 
 ids = {key: str(uuid.uuid4()) for key in ("alex", "ahead", "new", "junior", "missing", "gone", "bad")}
 far, past = datetime.date(2099, 3, 1), datetime.date(2020, 3, 1)
@@ -259,6 +272,44 @@ for _ in range(2):
     entry = review_db.collection("attention").document(f"justgo-identity-live-{weak_person['memberId']}").get().to_dict()
     assert entry["open"] and entry["data"]["candidates"][0]["memberId"] == "M0042" and "name" in entry["data"]["candidates"][0]["matched"]
 assert entry["occurrences"] == 2, "repeat runs update one review entry"
+separate_review = review_db.collection("attention").document(f"justgo-identity-live-{weak_person['memberId']}")
+candidate = entry["data"]["candidates"][0]
+separate_review.update({"open": False, "data.approvedSeparate": {"candidates": {candidate["memberId"]: candidate["localIdentityVersion"]}}})
+weak_reference.update({"phone": "07700 900999"})
+asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+assert separate_review.get().to_dict()["open"] and len(list(review_members.stream())) == 1, "changed candidates invalidate separate-person approval"
+entry = separate_review.get().to_dict()
+candidate = entry["data"]["candidates"][0]
+separate_review.update({"open": False, "data.approvedSeparate": {"candidates": {candidate["memberId"]: candidate["localIdentityVersion"]}}})
+real_separate_check = sync.separate_identity_valid
+racing_candidate = review_members.document("racing-candidate")
+def introduce_candidate(person, candidates, households, data):
+    if not racing_candidate.get().exists:
+        racing_candidate.set({"firstName": person["firstName"], "lastName": person["lastName"]})
+    return real_separate_check(person, candidates, households, data)
+try:
+    with patch.object(sync, "separate_identity_valid", side_effect=introduce_candidate):
+        asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+    raise AssertionError("a new candidate during the write must abort the transaction")
+except sync.JustGoError:
+    assert not any(record.to_dict().get("justgoMemberId") == weak_person["memberId"] for record in review_members.stream())
+racing_candidate.delete()
+for _ in range(2):
+    asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+    records = list(review_members.stream())
+    assert len(records) == 2, "a verified different person creates exactly one separate record"
+    assert weak_reference.get().to_dict().get("justgoMemberId") is None
+    assert sum(record.to_dict().get("justgoMemberId") == weak_person["memberId"] for record in records) == 1
+new_candidate = review_members.document("new-candidate")
+new_candidate.set({"firstName": weak_person["firstName"], "lastName": weak_person["lastName"]})
+asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+assert separate_review.get().to_dict()["open"] and len(list(review_members.stream())) == 3, "new candidates reopen a separate-person review"
+new_candidate.delete()
+separate_created = next(record for record in records if record.id != weak_reference.id)
+separate_created.reference.delete()
+review_db.collection("households").document(separate_created.to_dict()["householdId"]).delete()
+separate_review.delete()
+asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
 weak_reference.update({"dob": weak_person["dob"]})
 asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
 assert weak_reference.get().to_dict()["status"] == "active"

@@ -152,8 +152,8 @@ def identity_candidates(person, records, households, today):
             possible.append({"document": document, "evidence": identity_evidence(person, member, household, today), "identifier": same_id or same_number})
     automatic = [candidate for candidate in possible if candidate["evidence"]["automatic"]]
     if len(automatic) == 1 and not any(candidate["identifier"] and candidate["document"].id != automatic[0]["document"].id for candidate in possible):
-        return {"match": automatic[0]["document"], "review": []}
-    return {"match": None, "review": possible}
+        return {"match": automatic[0]["document"], "review": [], "possible": possible}
+    return {"match": None, "review": possible, "possible": possible}
 
 
 def identity_version(person):
@@ -168,6 +168,28 @@ def local_identity_version(member, household):
     values = {key: member.get(key) for key in keys}
     values["household"] = {key: household.get(key) for key in ("contactName", "email", "phone", "address", "postcode")}
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=True, default=str).encode("utf-8")).hexdigest()
+
+
+def separate_identity_valid(person, candidates, households, data):
+    approval = data.get("approvedSeparate") or {}
+    reviewed = approval.get("candidates") or {}
+    created_id = approval.get("createdMemberId") or ""
+    expected_ids = set(reviewed) | ({created_id} if created_id else set())
+    if "candidates" not in approval or data.get("identityVersion") != identity_version(person):
+        return False
+    if {candidate["document"].id for candidate in candidates} != expected_ids:
+        return False
+    for candidate in candidates:
+        document = candidate["document"]
+        member = document.to_dict()
+        if document.id == created_id:
+            if (str(member.get("justgoMemberId") or "").lower() != person["memberId"].lower()
+                    or str(member.get("affiliationNumber") or "") != person["number"]
+                    or local_identity_version(member, households.get(member.get("householdId"), {})) != approval.get("createdIdentityVersion")):
+                return False
+        elif candidate["identifier"] or local_identity_version(member, households.get(member.get("householdId"), {})) != reviewed[document.id]:
+            return False
+    return True
 
 
 def identity_review_reference(person, sandbox_contacts):
@@ -344,6 +366,21 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             skipped += 1
             continue
         decision = identity_candidates(person, documents, household_by_id, now.date())
+        separate = None
+        if not sandbox_contacts:
+            separate_review = identity_review_reference(person, False).get()
+            separate_data = (separate_review.to_dict() or {}).get("data") or {}
+            if separate_data.get("approvedSeparate"):
+                if not separate_identity_valid(person, decision["possible"], household_by_id, separate_data):
+                    queue_identity_review(person, decision["possible"], household_by_id, household_versions, False)
+                    touched.update(candidate["document"].id for candidate in decision["possible"])
+                    identity_problems.append({"justgoMemberId": person["memberId"], "problem": "Separate identity approval changed; staff review required."})
+                    skipped += 1
+                    continue
+                separate = separate_review
+                created_id = separate_data["approvedSeparate"].get("createdMemberId")
+                existing_separate = next((candidate["document"] for candidate in decision["possible"] if candidate["document"].id == created_id), None)
+                decision = {"match": existing_separate, "review": []}
         approved = None if sandbox_contacts else approved_identity_candidate(person, decision["review"], household_by_id) if decision["review"] else None
         if approved:
             decision = {"match": approved["member"], "review": []}
@@ -416,6 +453,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         for field in ("firstName", "lastName", "dob"):
             if not current.get(field):
                 fields[field] = person[field]
+        new_household = None
         if not existing:
             is_junior = person_is_junior(person, now.date())
             guardian = person["guardian"]
@@ -452,10 +490,10 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             fields["householdId"] = household_id
             batch = db.batch()
             if household_id not in household_by_id:
-                household = {**contact, **({"source": "justgo-sandbox"} if sandbox_contacts else {}),
-                             "updatedAt": firestore.SERVER_TIMESTAMP, "createdAt": firestore.SERVER_TIMESTAMP}
-                batch.create(households.document(household_id), household)
-                household_by_id[household_id] = household
+                new_household = {**contact, **({"source": "justgo-sandbox"} if sandbox_contacts else {}),
+                                 "updatedAt": firestore.SERVER_TIMESTAMP, "createdAt": firestore.SERVER_TIMESTAMP}
+                batch.create(households.document(household_id), new_household)
+                household_by_id[household_id] = new_household
                 households_by_contact.setdefault(contact_key, set()).add(household_id)
             fields.update({"source": "justgo-sandbox" if sandbox_contacts else "justgo", "schemaVersion": 3, "createdAt": firestore.SERVER_TIMESTAMP})
         else:
@@ -476,8 +514,38 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             member_id = assignments.get(person["memberId"]) or allocate_record_id("memberships", "M", 4, minimum=9 if sandbox_contacts else 1)
             new_reference = memberships.document(member_id)
             batch.create(new_reference, fields)
-        batch.commit()
-        if not sandbox_contacts and not approved:
+        if separate:
+            @firestore.transactional
+            def commit_separate(transaction):
+                review = separate.reference.get(transaction=transaction)
+                if not review.exists or review.update_time != separate.update_time:
+                    raise JustGoError("Separate identity review changed during sync; run again for staff review.")
+                current_documents = list(memberships.stream(transaction=transaction))
+                current_households = {document.id: document.to_dict() for document in households.stream(transaction=transaction)}
+                possible = identity_candidates(person, current_documents, current_households, now.date())["possible"]
+                if not separate_identity_valid(person, possible, current_households, review.to_dict().get("data") or {}):
+                    raise JustGoError("Separate identity evidence changed during sync; run again for staff review.")
+                if existing:
+                    current_member = next((document for document in current_documents if document.id == existing.id), None)
+                    if not current_member or current_member.update_time != existing.update_time:
+                        raise JustGoError("Separate member record changed during sync; run again for staff review.")
+                if new_household:
+                    transaction.create(households.document(household_id), new_household)
+                if existing:
+                    transaction.update(existing.reference, fields)
+                else:
+                    transaction.create(new_reference, fields)
+                resulting = {**current, **fields}
+                if resulting.get("contactOnly") is firestore.DELETE_FIELD:
+                    resulting.pop("contactOnly")
+                resulting_household = new_household or current_households.get(resulting.get("householdId"), {})
+                transaction.update(separate.reference, {"data.approvedSeparate.createdMemberId": existing.id if existing else member_id,
+                                   "data.approvedSeparate.createdIdentityVersion": local_identity_version(resulting, resulting_household),
+                                   "resolutionNote": "Separate identity verified by staff and processed by the live sync."})
+            commit_separate(db.transaction())
+        else:
+            batch.commit()
+        if not sandbox_contacts and not approved and not separate:
             settle_identity_review(person, False)
         if existing:
             refreshed = existing.reference.get()

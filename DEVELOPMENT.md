@@ -207,7 +207,9 @@ Automatic identity matching requires the full name and date of birth, and checks
 phone, postcode and address for conflicts. For juniors, the guardian's contact phone is not compared with the child's.
 Name-only or conflicting candidates appear under **Needs attention** without linking or creating a duplicate. Staff can
 confirm a live suggestion after verifying the person; the next sync uses the approval only if the relevant source and
-website identity details and candidate set are unchanged. Sandbox suggestions cannot approve a live match.
+website identity details and candidate set are unchanged. Staff can instead verify that all suggested records are
+different people; the next live sync rechecks them and creates a separate record only if the JustGo identity and number
+are not already in use. Changed evidence reopens review. Sandbox suggestions cannot approve a live decision.
 
 ### Externally renewed memberships
 

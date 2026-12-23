@@ -187,6 +187,15 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   const identity = page.locator('.NeedsAttentionItem').filter({ hasText: 'JustGo identity needs review' });
   await expect(identity.getByText('M0042: matching name; conflicting none')).toBeVisible();
   await identity.getByRole('button', { name: 'Review suggested match…' }).click();
+  await identity.getByLabel('Decision').selectOption('separate');
+  await expect(identity.getByRole('button', { name: 'Confirm different person' })).toBeDisabled();
+  await identity.getByRole('checkbox', { name: /I verified that none/ }).check();
+  await identity.getByRole('button', { name: 'Confirm different person' }).click();
+  await expect.poll(() => identityRequest).toEqual({ separate: true, reviewRevision: 'a'.repeat(32), verified: true });
+  await expect(page.getByText('Separate person confirmed. The next live JustGo sync will check again before creating a record.')).toBeVisible();
+  identityOpen = true;
+  await page.getByRole('button', { name: 'Refresh needs attention' }).click();
+  await identity.getByRole('button', { name: 'Review suggested match…' }).click();
   await identity.getByLabel('Suggested website record').selectOption('M0042');
   await expect(identity.getByRole('button', { name: 'Confirm match' })).toBeDisabled();
   await identity.getByRole('checkbox', { name: /I verified this is the same person/ }).check();

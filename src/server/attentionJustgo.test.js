@@ -76,3 +76,23 @@ test('only an admin who explicitly verifies a current suggested match can approv
   assert.deepEqual(state.updates[0]['data.approvedMatch'].candidateIds, ['M0009']);
   assert.equal(state.audit[0].action, 'confirm-justgo-identity');
 });
+
+test('a different-person decision requires verification and current, unlinked candidates', async () => {
+  const body = { separate: true, reviewRevision: 'a'.repeat(32), verified: true };
+  assert.equal((await setup(false).call(body)).statusCode, 403);
+  const { call, state } = setup();
+  assert.equal((await call({ ...body, verified: false })).statusCode, 400);
+  assert.equal((await call({ ...body, memberId: 'M0009' })).statusCode, 400);
+  state.householdVersion = Timestamp.fromMillis(2001);
+  assert.equal((await call(body)).statusCode, 409);
+  state.householdVersion = Timestamp.fromMillis(2000);
+  state.duplicate = true;
+  assert.equal((await call(body)).statusCode, 409);
+  state.duplicate = false;
+  state.review.data.source = 'sandbox';
+  assert.equal((await call(body)).statusCode, 409);
+  state.review.data.source = 'live';
+  assert.equal((await call(body)).statusCode, 200);
+  assert.deepEqual(state.updates[0]['data.approvedSeparate'].candidates, { M0009: 'c'.repeat(64) });
+  assert.equal(state.audit[0].action, 'confirm-justgo-separate');
+});
