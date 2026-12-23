@@ -247,6 +247,79 @@ for attempt in range(2):
 for collection in ("memberships", "households", "counters"):
     for document in sandbox_db.collection(collection).stream():
         document.reference.delete()
+
+committee_db = gcf.Client(project=f"demo-fcc-committee-{run}", credentials=AnonymousCredentials())
+sync.db = committee_db
+committee_people = [make_person(f"{base}{20 + index}", f"Committee{index}", "Tester", "1980-01-02",
+                               f"committee{index}.{run}@example.test", far, str(uuid.uuid4())) for index in range(1, 9)]
+regular = make_person(f"{base}30", "Regular", "Tester", "1980-01-02", f"regular.{run}@example.test", far, str(uuid.uuid4()))
+committee_snapshot = {"people": [regular, *reversed(committee_people)], "problems": [],
+                      "listedIds": {person["memberId"] for person in [regular, *committee_people]}}
+committee_map = {f"M{index:04d}": {"firstName": f"COMMITTEE{index}", "lastName": "tester"} for index in range(1, 9)}
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(committee_snapshot, sandbox_contacts=True, committee_map=committee_map, history_reviewed=False))
+    raise AssertionError("mapping needs historical-reference review")
+except sync.JustGoError:
+    pass
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(committee_snapshot, sandbox_contacts=False, committee_map=committee_map, history_reviewed=True))
+    raise AssertionError("mapping must not be used by the normal sync")
+except sync.JustGoError:
+    pass
+for invalid_map in ({**committee_map, "M0001": committee_map["M0002"]}, {key: value for key, value in committee_map.items() if key != "M0008"},
+                    {**committee_map, "M0001": {"firstName": "Missing", "lastName": "Person"}}):
+    try:
+        sync.committee_assignments(committee_people, invalid_map, datetime.date(2026, 12, 23))
+        raise AssertionError("duplicate, incomplete or missing mappings must fail")
+    except sync.JustGoError:
+        pass
+assert not list(committee_db.collection("memberships").stream()), "preflight does not create records"
+ambiguous = {**committee_snapshot, "people": [*committee_snapshot["people"], {**committee_people[0], "memberId": str(uuid.uuid4()), "number": f"{base}31"}]}
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(ambiguous, sandbox_contacts=True, committee_map=committee_map, history_reviewed=True))
+    raise AssertionError("ambiguous names must not be assigned")
+except sync.JustGoError:
+    pass
+assert not list(committee_db.collection("memberships").stream()), "ambiguous mappings fail before writes"
+same_name = {**committee_people[0], "memberId": str(uuid.uuid4()), "number": f"{base}32", "email": f"another.{run}@example.test"}
+try:
+    sync.committee_assignments([*committee_people, same_name], committee_map, datetime.date(2026, 12, 23))
+    raise AssertionError("a repeated name requires a JustGo number")
+except sync.JustGoError:
+    pass
+numbered_map = {**committee_map, "M0001": {**committee_map["M0001"], "number": committee_people[0]["number"]}}
+assert sync.committee_assignments([*committee_people, same_name], numbered_map, datetime.date(2026, 12, 23))[committee_people[0]["memberId"]] == "M0001"
+occupied = committee_db.collection("memberships").document("M0004")
+occupied.set({"firstName": "Other", "lastName": "Person", "source": "website", "status": "active"})
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(committee_snapshot, sandbox_contacts=True, committee_map=committee_map, history_reviewed=True))
+    raise AssertionError("occupied IDs must not be overwritten")
+except sync.JustGoError:
+    pass
+assert len(list(committee_db.collection("memberships").stream())) == 1, "collisions fail before any other import"
+occupied.delete()
+other_record = committee_db.collection("memberships").document("M0042")
+other_record.set({"firstName": committee_people[0]["firstName"], "lastName": committee_people[0]["lastName"],
+                  "dob": committee_people[0]["dob"], "affiliationNumber": committee_people[0]["number"], "source": "website"})
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(committee_snapshot, sandbox_contacts=True, committee_map=committee_map, history_reviewed=True))
+    raise AssertionError("existing member records must not be moved or duplicated")
+except sync.JustGoError:
+    pass
+assert len(list(committee_db.collection("memberships").stream())) == 1, "existing-person conflicts fail before other imports"
+other_record.delete()
+for attempt in range(2):
+    asyncio.run(sync.sync_snapshot_to_firestore(committee_snapshot, sandbox_contacts=True, committee_map=committee_map, history_reviewed=True))
+    for index in range(1, 9):
+        document = committee_db.collection("memberships").document(f"M{index:04d}").get()
+        assert document.exists and document.to_dict()["firstName"] == f"Committee{index}", "the mapped person receives their requested ID"
+        assert document.to_dict()["contactOnly"] is True and "status" not in document.to_dict()
+    imported = list(committee_db.collection("memberships").where("affiliationNumber", "==", regular["number"]).stream())
+    assert len(imported) == 1 and int(imported[0].id[1:]) >= 9, "ordinary IDs continue after the reserved range"
+for collection in ("memberships", "households", "counters"):
+    for document in committee_db.collection(collection).stream():
+        document.reference.delete()
+
 sync.db = gcf.Client(project="fcc-production", credentials=AnonymousCredentials())
 try:
     asyncio.run(sync.sync_snapshot_to_firestore(contacts, sandbox_contacts=True))

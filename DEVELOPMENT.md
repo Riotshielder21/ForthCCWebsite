@@ -191,6 +191,14 @@ member report's **Sandbox contact records** filter and activate one only after v
 Activation does not infer a renewal route or create a subscription. Automatic membership-ID allocation reserves
 M0001–M0008; assigning them requires the committee mapping and checks for references left by earlier deletions.
 
+For a sandbox rehearsal only, an optional private JSON file can map each reserved ID to an exact `firstName` and
+`lastName`, with an optional numeric `number` to disambiguate a JustGo name. It must contain all eight IDs. After
+reviewing existing records and historical references, add `--committee-map /path/to/private-map.json` and
+`--confirm-id-history-reviewed` to the sandbox command. The importer validates every match and occupied ID before
+writing anything; a mismatch, duplicate or existing person under another ID stops the import for staff review.
+Keep the mapping private and do not commit it. The confirmation is an operator attestation, not an automatic check of
+historical references, and the sandbox import is still blocked from production.
+
 ### Externally renewed memberships
 
 In a member's report, staff can tick **Membership renews externally** after verifying the arrangement. The change is

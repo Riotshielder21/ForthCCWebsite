@@ -7,6 +7,7 @@ safety details) is never overwritten. Nothing is written to JustGo.
 import asyncio
 import argparse
 import datetime as dt
+import json
 import os
 from urllib.parse import urlsplit
 
@@ -22,8 +23,10 @@ def require_sandbox_emulator():
         raise JustGoError("Sandbox contacts may only be imported to a local Firestore emulator and a demo project.")
 
 
-async def run_sync(*, sandbox_contacts=False):
+async def run_sync(*, sandbox_contacts=False, committee_map=None, history_reviewed=False):
     global db
+    if committee_map is not None and (not sandbox_contacts or not history_reviewed):
+        raise JustGoError("Committee ID mapping requires sandbox contacts and a completed historical-reference review.")
     if sandbox_contacts:
         if os.environ.get("JUSTGO_SANDBOX_CONFIRMED") != "true":
             raise JustGoError("Confirm that the JustGo API credentials are for the sandbox before importing.")
@@ -36,7 +39,7 @@ async def run_sync(*, sandbox_contacts=False):
         raise JustGoError("JustGo returned an empty club; review the scope before confirming a sync.")
     if not sandbox_contacts:
         db = firestore_database()
-    await sync_snapshot_to_firestore(snapshot, sandbox_contacts=sandbox_contacts)
+    await sync_snapshot_to_firestore(snapshot, sandbox_contacts=sandbox_contacts, committee_map=committee_map, history_reviewed=history_reviewed)
 
 
 def match_key(email, dob, first, last):
@@ -97,9 +100,37 @@ def person_is_junior(person, today):
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
 
 
-async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=False):
+def committee_assignments(people, mapping, today):
+    expected = {f"M{number:04d}" for number in range(1, 9)}
+    if not isinstance(mapping, dict) or set(mapping) != expected:
+        raise JustGoError("The committee mapping must contain exactly M0001 through M0008.")
+    assignments = {}
+    for member_id, identity in mapping.items():
+        if not isinstance(identity, dict) or set(identity) - {"firstName", "lastName", "number"}:
+            raise JustGoError(f"Invalid committee identity for {member_id}.")
+        first = household_contact_key(identity.get("firstName"), "")[0]
+        last = household_contact_key(identity.get("lastName"), "")[0]
+        number = str(identity.get("number") or "").strip()
+        if not first or not last or (number and not number.isdigit()):
+            raise JustGoError(f"Committee identity for {member_id} needs a name and optional numeric JustGo number.")
+        matches = [person for person in people if household_contact_key(person["firstName"], "")[0] == first
+                   and household_contact_key(person["lastName"], "")[0] == last and (not number or person["number"] == number)]
+        if len(matches) != 1:
+            raise JustGoError(f"Committee identity for {member_id} is missing or ambiguous; verify the JustGo number.")
+        person = matches[0]
+        guardian = person["guardian"]
+        if person["memberId"] in assignments or person["suspended"] or (person_is_junior(person, today)
+                and not (guardian["firstName"] and guardian["lastName"] and guardian["email"])) or (not person_is_junior(person, today) and not person["email"]):
+            raise JustGoError(f"Committee identity for {member_id} needs staff review before import.")
+        assignments[person["memberId"]] = member_id
+    return assignments
+
+
+async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=False, committee_map=None, history_reviewed=False):
     if sandbox_contacts:
         require_sandbox_emulator()
+    if committee_map is not None and (not sandbox_contacts or not history_reviewed):
+        raise JustGoError("Committee ID mapping requires sandbox contacts and a completed historical-reference review.")
     print("Starting Firestore sync...")
     now = as_utc(now) or dt.datetime.now(dt.timezone.utc)
     memberships = db.collection("memberships")
@@ -134,6 +165,21 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
     keys = [match_key(contact_email(person), person["dob"], person["firstName"], person["lastName"]) for person in people]
     if len(set(keys)) != len(keys):
         raise JustGoError("Duplicate people in JustGo require staff reconciliation.")
+    assignments = committee_assignments(people, committee_map, now.date()) if committee_map is not None else {}
+    for person, key in zip(people, keys):
+        target = assignments.get(person["memberId"])
+        if not target:
+            continue
+        matches = [document for document in (by_id.get(person["memberId"]), by_number.get(person["number"]), *by_person.get(key, [])) if document]
+        if any(document.id != target for document in matches):
+            raise JustGoError(f"Committee identity for {target} already matches a different local record; reconcile before import.")
+        occupied = memberships.document(target).get()
+        if occupied.exists and (not matches or occupied.to_dict().get("source") != "justgo-sandbox"
+                                or occupied.to_dict().get("affiliationNumber") != person["number"]
+                                or occupied.to_dict().get("dob") != person["dob"]
+                                or household_contact_key(occupied.to_dict().get("firstName"), "")[0] != household_contact_key(person["firstName"], "")[0]
+                                or household_contact_key(occupied.to_dict().get("lastName"), "")[0] != household_contact_key(person["lastName"], "")[0]):
+            raise JustGoError(f"Committee ID {target} is already occupied; reconcile before import.")
 
     writes = created = linked = skipped = 0
     touched = set()
@@ -242,7 +288,8 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             batch.update(existing.reference, fields, option=db.write_option(last_update_time=existing.update_time))
             touched.add(existing.id)
         else:
-            batch.create(memberships.document(allocate_record_id("memberships", "M", 4, minimum=9 if sandbox_contacts else 1)), fields)
+            member_id = assignments.get(person["memberId"]) or allocate_record_id("memberships", "M", 4, minimum=9 if sandbox_contacts else 1)
+            batch.create(memberships.document(member_id), fields)
         batch.commit()
         writes += 1
         created += 0 if existing else 1
@@ -281,8 +328,14 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sandbox-contacts", action="store_true", help="Import sandbox contacts only into a local demo Firestore emulator.")
+    parser.add_argument("--committee-map", help="Private JSON mapping for M0001 through M0008; sandbox contacts only.")
+    parser.add_argument("--confirm-id-history-reviewed", action="store_true", help="Confirm the reserved IDs' historical references have been reviewed.")
     args = parser.parse_args()
     if not JustGoClient.from_env().enabled:
         print("JustGo API is disabled (JUSTGO_API_ENABLED is not true); sync skipped, no request was sent.")
     else:
-        asyncio.run(run_sync(sandbox_contacts=args.sandbox_contacts))
+        mapping = None
+        if args.committee_map:
+            with open(args.committee_map, encoding="utf-8") as mapping_file:
+                mapping = json.load(mapping_file)
+        asyncio.run(run_sync(sandbox_contacts=args.sandbox_contacts, committee_map=mapping, history_reviewed=args.confirm_id_history_reviewed))
