@@ -210,7 +210,17 @@ export default function MyDetailsPage() {
     </section>
     {notice && <p role="status">{notice}</p>}
     {!session ? <EmailCodeSignIn purpose="details" askDob onVerified={(verified) => { setNotice(''); setError(''); setSession(verified); }}
-      intro="See your current purchases, ask to stop subscription payments, give or withdraw photo and video consent, and update the phone number, address, emergency contact or email address we hold for your membership. Enter the email you joined or bought with and your date of birth, and we will send you a 6-digit code. Booking for a child or family member? Use their date of birth instead. Name and date of birth changes: contact secretary@forthcanoeclub.co.uk." />
+      intro={<>
+        <p>Use My details to:</p>
+        <ul>
+          <li>View your current purchases</li>
+          <li>Request to stop subscription payments</li>
+          <li>Give or withdraw photo and video consent</li>
+          <li>Update your phone number, address, emergency contact or email address</li>
+        </ul>
+        <p>Sign in with the email address you used to join or buy and your date of birth. We’ll email you a 6-digit code. For a child or family member’s booking, enter their date of birth instead.</p>
+        <p>To change a name or date of birth, contact <a href="mailto:secretary@forthcanoeclub.co.uk">secretary@forthcanoeclub.co.uk</a>.</p>
+      </>} />
       : <>
         <p className="text_container">Signed in as {session.email}. <button className="EditorCommand" type="button" onClick={() => signOut()}>Sign out</button></p>
         {error && <p className="StatusTextError" role="alert">{error}</p>}

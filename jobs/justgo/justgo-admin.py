@@ -6,7 +6,7 @@ Writes (also need JUSTGO_API_WRITES_ENABLED=true and --confirm-write):
   update-club-role --member-id --role | remove-from-club --member-id --is-additional-club true|false
   add-membership --member-id --tier adult|junior --club-year YYYY | update-membership --membership-id --payload
 There is deliberately no command that deletes or suspends a JustGo account. remove-from-club only unlinks FCC.
-Printed results redact personal fields; record IDs and operational status remain available for reconciliation.
+Printed results expose operational identifiers and status only, never member contact details.
 Failure output never includes upstream messages or local file paths; uncertain writes must be reconciled before retry.
 """
 import argparse
@@ -19,26 +19,67 @@ from justgo_api import JustGoClient, JustGoError, JustGoReviewRequired, club_sna
 READS = ("discover", "find-member", "member", "snapshot")
 WRITES = ("create-member", "update-member", "add-to-club", "update-club-role", "remove-from-club", "add-membership", "update-membership")
 
-SENSITIVE_KEYS = frozenset({
-    "phone", "phonenumber", "contactnumber", "mobilenumber", "postcode",
-    "email", "emailaddress", "parentemailaddress",
-    "address", "address1", "address2", "town", "county", "country",
-    "guardian", "firstname", "lastname", "parentfirstname", "parentlastname",
-    "dob", "dateofbirth",
-})
+def member_summary(member):
+    return {
+        "memberId": member["memberId"],
+        "number": member["number"],
+        "status": member["status"],
+        "suspended": member["suspended"],
+        "validUntil": member["validUntil"],
+        "tier": member["tier"],
+        "membershipStatus": member["membershipStatus"],
+        "membershipName": member["membershipName"],
+        "accountStatus": member["accountStatus"],
+        "emailVerified": member["emailVerified"],
+        "clubRoles": member["clubRoles"],
+        "checks": member["checks"],
+    }
 
 
-def redact_sensitive(value, redact=False):
-    if redact:
-        return "[REDACTED]"
-    if isinstance(value, dict):
+def operator_output(action, result):
+    if action == "snapshot":
         return {
-            key: redact_sensitive(item, redact or str(key).lower() in SENSITIVE_KEYS)
-            for key, item in value.items()
+            "listedIds": sorted(result["listedIds"]),
+            "people": [member_summary(person) for person in result["people"]],
+            "problems": result["problems"],
         }
-    if isinstance(value, list):
-        return [redact_sensitive(item, redact) for item in value]
-    return value
+    if action == "find-member":
+        return [{
+            "id": member["id"],
+            "memberNumber": member.get("memberNumber", ""),
+            "memberStatus": member.get("memberStatus", ""),
+        } for member in result]
+    if action == "member":
+        return {
+            "id": result["id"],
+            "memberNumber": result.get("memberNumber", ""),
+            "memberStatus": result.get("memberStatus", ""),
+            "emailVerified": result.get("emailVerified"),
+            "suspensionLevel": result.get("suspensionLevel", ""),
+        }
+    if action == "discover":
+        return {
+            "organisationId": result["organisation"].get("id", ""),
+            "roles": result["roles"],
+            "membershipDefinitions": [
+                {"id": definition.get("id", ""), "name": definition.get("name", "")}
+                for definition in result["membershipDefinitions"]
+            ],
+            "credentialDefinitions": [
+                {"id": definition.get("id", ""), "name": definition.get("name", "")}
+                for definition in result["credentialDefinitions"]
+            ],
+            "memberSchemaFields": sorted(result["memberSchema"]),
+            "credentialSchemaFields": sorted(result["credentialSchema"]),
+        }
+
+    output = {"action": action, "success": True}
+    if isinstance(result, dict):
+        if "reference" in result:
+            output["reference"] = result["reference"]
+        elif "id" in result:
+            output["id"] = result["id"]
+    return output
 
 
 def payload(path):
@@ -123,7 +164,7 @@ def main():
             if args.is_additional_club is None:
                 raise JustGoError("Supply --is-additional-club true or false after checking the JustGo record.")
             result = client.remove_from_club(member_id, organisation, is_additional_club=args.is_additional_club == "true")
-    print(json.dumps(redact_sensitive(result), indent=2, default=str))
+    print(json.dumps(operator_output(args.action, result), indent=2, default=str))
 
 
 if __name__ == "__main__":
