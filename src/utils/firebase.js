@@ -126,13 +126,16 @@ const performWorkspaceSignIn = async () => {
   return result.user;
 };
 
-export const signInWithWorkspace = async () => {
-  try {
-    return await performWorkspaceSignIn();
-  } catch (error) {
-    if (error?.code === 'auth/network-request-failed') void reportClientError('auth-network');
-    throw error;
-  }
+// A second signInWithPopup cancels the pending one (auth/cancelled-popup-request), so repeat clicks share one sign-in.
+let workspaceSignIn = null;
+export const signInWithWorkspace = () => {
+  workspaceSignIn ||= performWorkspaceSignIn()
+    .catch((error) => {
+      if (error?.code === 'auth/network-request-failed') void reportClientError('auth-network');
+      throw error;
+    })
+    .finally(() => { workspaceSignIn = null; });
+  return workspaceSignIn;
 };
 
 export const validateDiscountCode = async (code) => {
