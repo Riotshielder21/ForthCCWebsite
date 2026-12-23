@@ -487,7 +487,7 @@ GDPR erasure automatically removes only the FCC club link, never the JustGo acco
 
 Linked records without a confirmed `justgoMemberId`, ambiguous club status, shared duplicate JustGo links, disabled integration or failed/unconfirmed removal block erasure with local member records retained. Reconcile the link and retry; a retry checks current JustGo state and skips already-removed FCC links. Stripe billing may already have stopped if unlinking fails after its initial validation. Wider JustGo/governing-body data erasure remains the person's separate privacy request. The [customer erasure-summary email (#140)](https://github.com/Riotshielder21/ForthCCWebsite/issues/140) is a separate follow-up, not sent by this implementation.
 
-Both jobs stay paused until their flags are set. Run the read-only discovery locally with the secret from Secret Manager:
+Both jobs stay paused until their flags are set and the live tenant is explicitly confirmed. Run the read-only discovery locally with the secret from Secret Manager:
 
 ```bash
 export JUSTGO_API_SECRET="$(gcloud secrets versions access latest --secret=justgo-api-secret)" JUSTGO_API_ENABLED=true JUSTGO_ORGANISATION_ID=...
@@ -495,7 +495,7 @@ venv/bin/python jobs/justgo/justgo-admin.py discover
 venv/bin/python jobs/justgo/justgo-admin.py snapshot
 ```
 
-From its output set the variables `JUSTGO_ORGANISATION_ID`, `JUSTGO_MEMBERSHIP_DEFINITIONS`, `JUSTGO_CREDENTIAL_DEFINITIONS`, `JUSTGO_ACTIVE_MEMBERSHIP_STATUSES`, `JUSTGO_ACTIVE_MEMBER_STATUSES`, `JUSTGO_CLUB_MEMBER_ROLE` and optionally `JUSTGO_UNSUSPENDED_LEVELS`. Check the snapshot, then set `JUSTGO_API_ENABLED=true` (starts the daily sync) and later `JUSTGO_API_WRITES_ENABLED=true` (starts the hourly upload). Run a job once with `gcloud run jobs execute fcc-justgo-sync --region europe-west2 --wait`; output is in the Cloud Run job logs. Output may contain personal IDs and free text: do not publish it.
+From its output set the variables `JUSTGO_ORGANISATION_ID`, `JUSTGO_MEMBERSHIP_DEFINITIONS`, `JUSTGO_CREDENTIAL_DEFINITIONS`, `JUSTGO_ACTIVE_MEMBERSHIP_STATUSES`, `JUSTGO_ACTIVE_MEMBER_STATUSES`, `JUSTGO_CLUB_MEMBER_ROLE` and optionally `JUSTGO_UNSUSPENDED_LEVELS`. Only after verifying the credentials and mappings belong to the live tenant, set both `JUSTGO_API_ENABLED=true` and `JUSTGO_LIVE_CONFIRMED=true` to start the daily sync. The confirmation is an operator attestation, not automatic detection of the key's tenant. Keep `JUSTGO_API_WRITES_ENABLED=false`: the uploader still needs adapting to the agreed permissions. Run a job once with `gcloud run jobs execute fcc-justgo-sync --region europe-west2 --wait`; output is in the Cloud Run job logs. Output may contain personal IDs and free text: do not publish it.
 
 Writes from `justgo-admin.py` need both the write flag and `--confirm-write`.
 

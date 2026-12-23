@@ -199,6 +199,10 @@ writing anything; a mismatch, duplicate or existing person under another ID stop
 Keep the mapping private and do not commit it. The confirmation is an operator attestation, not an automatic check of
 historical references, and the sandbox import is still blocked from production.
 
+Normal membership sync requires `JUSTGO_LIVE_CONFIRMED=true` in addition to the API read flag. It rejects a simultaneous
+sandbox confirmation. This is an operator attestation, not automatic tenant detection. A matching contact becomes a
+member only when the live API confirms active current FCC cover; mismatched identities or revoked records need review.
+
 ### Externally renewed memberships
 
 In a member's report, staff can tick **Membership renews externally** after verifying the arrangement. The change is

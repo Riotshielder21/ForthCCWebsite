@@ -168,6 +168,7 @@ jobs:
           # JustGo settings are repository variables; the schedules stay paused until the enable flags are true.
           JUSTGO_API_ENABLED: ${{ vars.JUSTGO_API_ENABLED }}
           JUSTGO_API_WRITES_ENABLED: ${{ vars.JUSTGO_API_WRITES_ENABLED }}
+          JUSTGO_LIVE_CONFIRMED: ${{ vars.JUSTGO_LIVE_CONFIRMED }}
           JUSTGO_ORGANISATION_ID: ${{ vars.JUSTGO_ORGANISATION_ID }}
           JUSTGO_MEMBERSHIP_DEFINITIONS: ${{ vars.JUSTGO_MEMBERSHIP_DEFINITIONS }}
           JUSTGO_CREDENTIAL_DEFINITIONS: ${{ vars.JUSTGO_CREDENTIAL_DEFINITIONS }}

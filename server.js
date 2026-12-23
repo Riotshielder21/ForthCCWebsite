@@ -432,7 +432,8 @@ const membershipMatchSummary = (match, now) => {
   const activity = membershipActivity(match, now);
   return { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
     active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil,
-    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly, externalMembershipRenewal: match.externalMembershipRenewal };
+    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly, externalMembershipRenewal: match.externalMembershipRenewal,
+    syncedContactNeedsReview: match.contactOnly === true && match.justgoSyncStatus === 'synced' && /^active$/i.test(String(match.status || '')) };
 };
 
 const findMembership = async (person, now = new Date()) => {
@@ -2734,6 +2735,10 @@ const startCheckout = async (req, res, credit = null) => {
       const membershipParts = person.lineIds.map((id) => lines.find((line) => line.lineId === id)).filter(isMembership)
         .map((line) => line.clubYearPart === 'next' ? 'next' : 'this');
       const buysMembership = membershipParts.length > 0;
+      if (!credit && existing?.syncedContactNeedsReview && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership needs staff review. Please contact secretary@forthcanoeclub.co.uk before buying another membership.` });
+      }
       if (!credit && existing?.externalMembershipRenewal && (buysMembership || getsMembership.has(person.id))) {
         return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
           error: `${person.firstName} ${person.lastName}'s membership is recorded as renewing externally. Please contact secretary@forthcanoeclub.co.uk before buying another membership. Other services can still be purchased separately.` });

@@ -746,6 +746,23 @@ await test('externally renewed membership cannot be bought again from an already
   assert.equal((await checkout(payer, build(['keyhire'], [details]))).status, 200, 'other services remain available');
 });
 
+await test('a contact-only record with active JustGo status needs review before membership purchase', async () => {
+  const payer = email('synced-contact-review');
+  const details = adultDetails({ firstName: 'Synced', lastName: 'Contact', email: payer });
+  await db.collection('memberships').doc(`synced-contact-review-${run}`).set({
+    firstName: details.firstName, lastName: details.lastName, dob: details.dob, email: payer,
+    contactOnly: true, source: 'justgo-sandbox', status: 'active', validUntil: new Date('2099-03-01T00:00:00Z'),
+    justgoSyncStatus: 'synced', lastJustgoSync: new Date()
+  });
+  const membership = await checkout(payer, build(['membership-adult'], [details]));
+  assert.equal(membership.status, 409);
+  assert.equal(membership.json.code, 'renewal_unconfirmed');
+  assert.match(membership.json.error, /staff review/);
+  const service = await checkout(payer, build(['keyhire'], [details]));
+  assert.equal(service.status, 409);
+  assert.equal(service.json.code, 'membership_required');
+});
+
 await test('staff can review sandbox contacts, filter a manual email and activate verified membership', async () => {
   const memberId = `sandbox-contact-${run}`;
   const householdId = `sandbox-household-${run}`;
@@ -1075,7 +1092,8 @@ await test('reports: one member register holds website and JustGo members, compl
   const contactEmails = new Map(households.docs.map((document) => [document.id, document.data().email]));
   const expectedIds = memberships.docs.filter((document) => {
     const member = document.data();
-    return member.contactOnly !== true && String(contactEmails.get(member.householdId) || member.email || '').endsWith(`.${run}@example.test`);
+    return (member.contactOnly !== true || member.source === 'justgo-sandbox')
+      && String(contactEmails.get(member.householdId) || member.email || '').endsWith(`.${run}@example.test`);
   }).map((document) => document.id).sort();
   assert.ok(expectedIds.length >= 19, 'this run creates the member and household fixtures');
   assert.deepEqual(mine.map((record) => record.id).sort(), expectedIds, 'every member in this run appears exactly once, including separate household contacts');

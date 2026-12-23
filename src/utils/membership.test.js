@@ -34,6 +34,14 @@ test('an expired or cancelled record is never active, whatever the sync says', (
   assert.equal(membershipActivity({ ...synced, status: 'cancelled', lastJustgoSync: new Date() }, new Date()), 'inactive');
 });
 
+test('a contact-only record never grants membership access, even if a sync wrote active status', () => {
+  const now = new Date(2027, 2, 1, 5, 0);
+  const contact = { ...synced, contactOnly: true, lastJustgoSync: new Date(2027, 2, 1, 4, 0) };
+  assert.equal(membershipActivity(contact, now), 'inactive');
+  assert.equal(membershipActivity({ ...contact, lifetimeMembership: { reason: 'Committee' } }, now), 'inactive');
+  assert.equal(membershipActivity({ ...contact, contactOnly: false }, now), 'active');
+});
+
 test('the confirmation window covers the first two weeks of the club year', () => {
   assert.equal(renewalConfirmationOpen(new Date(2027, 2, 5)), true);
   assert.equal(renewalConfirmationOpen(new Date(2027, 2, 20)), false);

@@ -84,7 +84,7 @@ bad.set({"firstName": "Bad", "lastName": "Data", "justgoMemberId": ids["bad"], "
 heartbeat = sync.db.collection("settings").document("justgoSync")
 heartbeat.delete()
 for attempt in range(2):  # the second run proves the sync is repeatable
-    asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+    asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
     assert heartbeat.get().to_dict()["lastSuccessAt"], "a completed run records its heartbeat"
     matches = list(memberships.where("email", "==", alex_email).stream())
     assert len(matches) == 1, f"run {attempt + 1}: expected one Alex record, found {len(matches)}"
@@ -113,7 +113,7 @@ assert held["affiliationNumber"] == number_ahead, "the JustGo number is linked"
 assert held["status"] == "active" and held["justgoSyncStatus"] == "pending" and held["renewalMethod"] == "website", \
     "a website renewal paid after JustGo's expiry stays active until it is uploaded"
 ahead.update({"justgoSyncStatus": "synced"})
-asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
 held = ahead.get().to_dict()
 assert held["status"] == "active" and held["validUntil"] == datetime.datetime(2099, 3, 1, tzinfo=datetime.timezone.utc), \
     "a previously synced website renewal keeps later paid coverage"
@@ -156,27 +156,27 @@ joiner = make_person(number_joiner, "Jo", "Joiner", "1992-04-04", joiner_email, 
 people[0] = {**people[0], "validUntil": datetime.date(2100, 3, 1)}
 people.append(joiner)
 snapshot["listedIds"].add(joiner["memberId"])
-asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
 assert website.get().to_dict().get("welcomeEmailDue") is True, "a JustGo renewal after the first sync is due a welcome email"
 joiner_record = only_record(number_joiner)
 assert joiner_record.to_dict().get("welcomeEmailDue") is True, "someone who joins through JustGo is due a welcome email"
 assert not ahead.get().to_dict().get("welcomeEmailDue"), "a membership JustGo has not renewed is not flagged"
 website.update({"welcomeEmailDue": False})
-asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
 assert website.get().to_dict().get("welcomeEmailDue") is False, "a repeat sync of the same term does not ask again"
 people.pop()
 
 # A lifetime membership keeps no expiry and stays active whatever JustGo says.
 website.update({"lifetimeMembership": {"reason": "Committee"}, "validUntil": gcf.DELETE_FIELD, "status": "active"})
 people[0] = {**people[0], "status": "expired", "validUntil": past}
-asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
 lifer = website.get().to_dict()
 assert lifer["status"] == "active" and "validUntil" not in lifer and not lifer.get("welcomeEmailDue"), lifer
 assert lifer["lastJustgoSync"] and lifer["justgoProfile"]["clubLinked"] is True, "profile details still sync"
 
 # A Paddle Scotland suspension blocks club activity even while a website renewal waits for upload.
 people[1] = {**people[1], "suspended": True, "suspension": "Full", "status": "Suspended"}
-asyncio.run(sync.sync_snapshot_to_firestore(snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(snapshot, live_confirmed=True))
 held = ahead.get().to_dict()
 assert held["status"] == "Suspended" and held["justgoSyncStatus"] == "pending" and held["justgoProfile"]["suspended"] is True
 
@@ -187,7 +187,7 @@ family_child = make_person(f"{base}9", "Young", "Family", "2015-02-01", "", far,
 other_adult = make_person(f"{base}0", "Riley", "Other", "1981-02-03", family_email, far, str(uuid.uuid4()))
 family_snapshot = {"people": [family_child, other_adult, family_parent], "problems": [],
                    "listedIds": snapshot["listedIds"] | {family_parent["memberId"], family_child["memberId"], other_adult["memberId"]}}
-asyncio.run(sync.sync_snapshot_to_firestore(family_snapshot))
+asyncio.run(sync.sync_snapshot_to_firestore(family_snapshot, live_confirmed=True))
 family_parent_record = only_record(family_parent["number"])
 family_child_record = only_record(family_child["number"])
 other_adult_record = only_record(other_adult["number"])
@@ -200,7 +200,7 @@ for household in ambiguous_households:
 ambiguous_child = make_person(f"{base}10", "Young", "Ambiguous", "2015-03-01", "", far, str(uuid.uuid4()),
                               guardian={"firstName": "Pat", "lastName": "Ambiguous", "email": ambiguous_email})
 asyncio.run(sync.sync_snapshot_to_firestore({"people": [ambiguous_child], "problems": [],
-                                             "listedIds": family_snapshot["listedIds"] | {ambiguous_child["memberId"]}}))
+                                             "listedIds": family_snapshot["listedIds"] | {ambiguous_child["memberId"]}}, live_confirmed=True))
 assert only_record(ambiguous_child["number"]) is None, "an ambiguous guardian household must be reviewed, not guessed"
 for household in ambiguous_households:
     household.delete()
@@ -208,6 +208,67 @@ for record in (family_parent_record, family_child_record, other_adult_record):
     household_id = record.to_dict()["householdId"]
     record.reference.delete()
     sync.db.collection("households").document(household_id).delete()
+
+live_db = gcf.Client(project=f"demo-fcc-live-transition-{run}", credentials=AnonymousCredentials())
+sync.db = live_db
+live_members = live_db.collection("memberships")
+live_people = [make_person(f"{base}{40 + index}", name, "Contact", "1980-01-02", f"{name.lower()}.{run}@example.test", until,
+                           str(uuid.uuid4()), **extra) for index, (name, until, extra) in enumerate([
+    ("Active", far, {}), ("Expired", past, {"status": "expired"}),
+    ("Suspended", far, {"status": "Suspended", "suspended": True, "suspension": "Full"})
+])]
+for entry in live_people:
+    live_members.document(entry["firstName"]).set({"source": "justgo-sandbox", "contactOnly": True,
+        "firstName": entry["firstName"], "lastName": entry["lastName"], "dob": entry["dob"], "email": entry["email"],
+        "affiliationNumber": entry["number"], "externalMembershipRenewal": {"verifiedBy": "staff"}, "medical": "Website data"})
+live_snapshot = {"people": live_people, "problems": [], "listedIds": {entry["memberId"] for entry in live_people}}
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore(live_snapshot))
+    raise AssertionError("an unconfirmed source must not update memberships")
+except sync.JustGoError:
+    pass
+assert live_members.document("Active").get().to_dict()["contactOnly"] is True
+with patch.dict(os.environ, {"JUSTGO_LIVE_CONFIRMED": "true", "JUSTGO_SANDBOX_CONFIRMED": "false"}):
+    with patch.object(sync, "firestore_database", return_value=live_db), \
+         patch.object(sync.JustGoClient, "from_env") as fake_live_client, \
+         patch.object(sync, "integration_config", return_value={}), \
+         patch.object(sync, "club_snapshot", return_value=live_snapshot):
+        asyncio.run(sync.run_sync())
+        fake_live_client.return_value.require_enabled.assert_called_once_with()
+activated = live_members.document("Active").get().to_dict()
+assert "contactOnly" not in activated and activated["status"] == "active" and activated["membershipTier"] == "adult", activated
+assert activated["externalMembershipRenewal"]["verifiedBy"] == "staff" and activated["medical"] == "Website data"
+assert "renewalMethod" not in activated, "live membership status does not establish a Direct Debit"
+assert live_members.document("Expired").get().to_dict()["contactOnly"] is True
+assert live_members.document("Suspended").get().to_dict()["contactOnly"] is True
+inconsistent = make_person(f"{base}45", "Inconsistent", "Contact", "1980-01-02", f"inconsistent.{run}@example.test", far,
+                           str(uuid.uuid4()), status="active", suspended=True, suspension="Full")
+inconsistent_ref = live_members.document("Inconsistent")
+inconsistent_ref.set({"source": "justgo-sandbox", "contactOnly": True, "firstName": inconsistent["firstName"],
+                      "lastName": inconsistent["lastName"], "dob": inconsistent["dob"], "email": inconsistent["email"],
+                      "affiliationNumber": inconsistent["number"]})
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [inconsistent], "problems": [], "listedIds": {inconsistent["memberId"]}}, live_confirmed=True))
+assert inconsistent_ref.get().to_dict()["contactOnly"] is True and inconsistent_ref.get().to_dict()["status"] == "Suspended"
+conflict = make_person(f"{base}44", "Wrong", "Contact", "1980-01-02", f"conflict.{run}@example.test", far, str(uuid.uuid4()))
+conflict_ref = live_members.document("Conflict")
+conflict_ref.set({"source": "justgo-sandbox", "contactOnly": True, "firstName": "Different", "lastName": "Contact",
+                  "dob": conflict["dob"], "email": conflict["email"], "affiliationNumber": conflict["number"]})
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore({"people": [conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
+    raise AssertionError("a number match with a different name must not activate a contact")
+except sync.JustGoError:
+    pass
+assert conflict_ref.get().to_dict()["contactOnly"] is True and "status" not in conflict_ref.get().to_dict()
+live_members.document("Active").update({"contactOnly": True, "membershipAccessEndsAt": datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)})
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore({"people": [live_people[0]], "problems": [], "listedIds": {live_people[0]["memberId"]}}, live_confirmed=True))
+    raise AssertionError("a revoked contact must not be reactivated automatically")
+except sync.JustGoError:
+    pass
+assert live_members.document("Active").get().to_dict()["contactOnly"] is True
+for collection in ("memberships", "settings"):
+    for document in live_db.collection(collection).stream():
+        document.reference.delete()
 
 sandbox_db = gcf.Client(project=f"demo-fcc-sandbox-contacts-{run}", credentials=AnonymousCredentials())
 sync.db = sandbox_db
@@ -321,6 +382,15 @@ for collection in ("memberships", "households", "counters"):
         document.reference.delete()
 
 sync.db = gcf.Client(project="fcc-production", credentials=AnonymousCredentials())
+for source_flags in ({"JUSTGO_LIVE_CONFIRMED": "false", "JUSTGO_SANDBOX_CONFIRMED": "false"},
+                     {"JUSTGO_LIVE_CONFIRMED": "true", "JUSTGO_SANDBOX_CONFIRMED": "true"}):
+    with patch.dict(os.environ, source_flags):
+        with patch.object(sync.JustGoClient, "from_env", side_effect=AssertionError("must reject before using JustGo")):
+            try:
+                asyncio.run(sync.run_sync())
+                raise AssertionError("the live tenant must be explicitly and unambiguously confirmed")
+            except sync.JustGoError:
+                pass
 try:
     asyncio.run(sync.sync_snapshot_to_firestore(contacts, sandbox_contacts=True))
     raise AssertionError("sandbox import must reject non-demo projects")

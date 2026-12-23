@@ -28,10 +28,12 @@ async def run_sync(*, sandbox_contacts=False, committee_map=None, history_review
     if committee_map is not None and (not sandbox_contacts or not history_reviewed):
         raise JustGoError("Committee ID mapping requires sandbox contacts and a completed historical-reference review.")
     if sandbox_contacts:
-        if os.environ.get("JUSTGO_SANDBOX_CONFIRMED") != "true":
+        if os.environ.get("JUSTGO_SANDBOX_CONFIRMED") != "true" or os.environ.get("JUSTGO_LIVE_CONFIRMED") == "true":
             raise JustGoError("Confirm that the JustGo API credentials are for the sandbox before importing.")
         db = firestore_database()
         require_sandbox_emulator()
+    elif os.environ.get("JUSTGO_LIVE_CONFIRMED") != "true" or os.environ.get("JUSTGO_SANDBOX_CONFIRMED") == "true":
+        raise JustGoError("Confirm that the JustGo API credentials are for the live tenant before syncing membership.")
     client = JustGoClient.from_env()
     client.require_enabled()
     snapshot = club_snapshot(client, integration_config())
@@ -39,7 +41,8 @@ async def run_sync(*, sandbox_contacts=False, committee_map=None, history_review
         raise JustGoError("JustGo returned an empty club; review the scope before confirming a sync.")
     if not sandbox_contacts:
         db = firestore_database()
-    await sync_snapshot_to_firestore(snapshot, sandbox_contacts=sandbox_contacts, committee_map=committee_map, history_reviewed=history_reviewed)
+    await sync_snapshot_to_firestore(snapshot, sandbox_contacts=sandbox_contacts, committee_map=committee_map,
+                                     history_reviewed=history_reviewed, live_confirmed=not sandbox_contacts)
 
 
 def match_key(email, dob, first, last):
@@ -126,11 +129,15 @@ def committee_assignments(people, mapping, today):
     return assignments
 
 
-async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=False, committee_map=None, history_reviewed=False):
+async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=False, committee_map=None, history_reviewed=False, live_confirmed=False):
+    if sandbox_contacts and live_confirmed:
+        raise JustGoError("A sandbox import cannot be treated as a live JustGo sync.")
     if sandbox_contacts:
         require_sandbox_emulator()
     if committee_map is not None and (not sandbox_contacts or not history_reviewed):
         raise JustGoError("Committee ID mapping requires sandbox contacts and a completed historical-reference review.")
+    if not sandbox_contacts and not live_confirmed:
+        raise JustGoError("Only a confirmed live JustGo sync may update membership status.")
     print("Starting Firestore sync...")
     now = as_utc(now) or dt.datetime.now(dt.timezone.utc)
     memberships = db.collection("memberships")
@@ -203,6 +210,17 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         held_until = as_utc(current.get("validUntil"))
         website_ahead = (current.get("justgoSyncStatus") == "pending" or current.get("renewalMethod") == "website") and held_until and (not valid_until or held_until > valid_until)
         staff_review = (current.get("justgoUpload") or {}).get("status") in ("revoked", "review", "processing")
+        activate_contact = not sandbox_contacts and current.get("contactOnly") is True and person["status"] == "active" and not person["suspended"]
+        if activate_contact:
+            matched_ids = {document.id for document in (by_id.get(person["memberId"]), by_number.get(number), *candidates) if document}
+            if len(matched_ids) != 1:
+                raise JustGoError("A contact matches multiple local records; staff reconciliation is required.")
+            same_name = all(household_contact_key(current.get(field), "")[0] == household_contact_key(person[field], "")[0]
+                            for field in ("firstName", "lastName"))
+            if not same_name or not current.get("dob") or current["dob"] != person["dob"]:
+                raise JustGoError("A contact's JustGo identity does not match their name and date of birth; staff reconciliation is required.")
+            if not valid_until or valid_until <= now or current.get("membershipAccessEndsAt") is not None or current.get("lifetimeMembership") or staff_review:
+                raise JustGoError("A contact's JustGo membership needs staff reconciliation before activation.")
         # A lifetime membership granted by staff has no expiry for JustGo to replace.
         lifetime = bool(current.get("lifetimeMembership"))
         fields = {
@@ -229,6 +247,10 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
                 "validUntil": valid_until, "status": person["status"], "justgoSyncStatus": "synced",
                 "justgoUpload": {**(current.get("justgoUpload") or {}), "status": "done", "needsStaff": False, "nextAttemptAt": None},
             })
+            if activate_contact:
+                fields["contactOnly"] = firestore.DELETE_FIELD
+                if not current.get("membershipTier") and person["tier"] in ("adult", "junior", "family"):
+                    fields["membershipTier"] = person["tier"]
             # The website sends it (POST /api/jobs/welcome-emails) and records the term, so a repeat sync never resends.
             if welcome_new_terms and person["status"] == "active" and valid_until and (not held_until or valid_until > held_until):
                 fields["welcomeEmailDue"] = True
