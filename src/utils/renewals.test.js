@@ -145,6 +145,17 @@ test('a verified external renewal is omitted from a mixed basket without droppin
   assert.doesNotMatch(email.body, /Ignore the basket/);
 });
 
+test('family members retain independent external renewal decisions', () => {
+  const basket = renewalBasket([
+    { id: 'm1', membershipTier: 'family', externalMembershipRenewal: { verifiedBy: 'staff' } },
+    { id: 'm2', membershipTier: 'family' }
+  ], catalog, 2027, counter());
+  const familyLine = basket.items.find((item) => item.id === 'membership-family');
+  assert.ok(familyLine);
+  assert.ok(!basket.people.find((person) => person.membershipId === 'm1').lineIds.includes(familyLine.lineId));
+  assert.ok(basket.people.find((person) => person.membershipId === 'm2').lineIds.includes(familyLine.lineId));
+});
+
 test('renewal basket lists the oldest first, so an adult is the family contact', () => {
   const members = [
     { id: 'child', membershipTier: 'family', dob: '2015-04-21' },

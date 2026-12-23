@@ -70,6 +70,20 @@ test('external renewal is an admin-only and audited membership setting', async (
   assert.equal(audit[2].action, 'external-renewal-remove');
 });
 
+test('external renewal is verified separately for each family member', async () => {
+  const { call, members, audit } = setup();
+  const path = '/api/admin/memberships/:id/external-renewal';
+  members.set('M1', { status: 'active', membershipTier: 'family', householdId: 'H1' });
+  members.set('M2', { status: 'active', membershipTier: 'family', householdId: 'H1' });
+  assert.equal((await call('POST', path, { external: true }, { id: 'M1' })).statusCode, 200);
+  assert.equal(members.get('M1').externalMembershipRenewal.verifiedBy, 'staff@example.test');
+  assert.equal(members.get('M2').externalMembershipRenewal, undefined, 'another family member is not marked automatically');
+  assert.equal(audit[0].membershipId, 'M1');
+  assert.equal((await call('POST', path, { external: true }, { id: 'M2' })).statusCode, 200);
+  assert.equal(members.get('M2').externalMembershipRenewal.verifiedBy, 'staff@example.test');
+  assert.equal(audit[1].membershipId, 'M2');
+});
+
 test('a renewal link sent before external renewal was verified keeps services but removes membership', async () => {
   const { call, members, terms, catalogue } = setup();
   members.set('M1', { status: 'active', externalMembershipRenewal: { reason: 'Verified' } });
