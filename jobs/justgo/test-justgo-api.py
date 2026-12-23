@@ -181,6 +181,10 @@ requested = jg.member_snapshot(detail(memberships=[{"id": "m-2", "definitionId":
                                                     "startDate": "2026-06-14", "endDate": "2027-02-28"}]), CONFIG, TODAY)
 assert requested["status"] == "JustGo Pending" and requested["membershipStatus"] == "Pending", "a join request made on JustGo is visible"
 assert jg.member_snapshot(detail(memberships=[]), CONFIG, TODAY)["status"] == "No FCC membership"
+next_term = detail(memberships=[{"id": "m-next", "definitionId": ADULT, "name": "FCC Adult", "status": "Active",
+                                "startDate": "2027-03-01", "endDate": "2028-02-29"}])
+assert jg.member_snapshot(next_term, CONFIG, dt.date(2027, 2, 28))["status"] != "active", "future cover is not yet current"
+assert jg.member_snapshot(next_term, CONFIG, dt.date(2027, 3, 1))["status"] == "active", "current FCC cover becomes active on 1 March"
 lapsed = jg.member_snapshot(detail(memberships=[{"id": "m-0", "definitionId": ADULT, "name": "FCC Adult", "status": "Active",
                                                  "startDate": "2025-03-01", "endDate": "2026-02-28"}]), CONFIG, TODAY)
 assert lapsed["status"] == "expired" and lapsed["validUntil"] == dt.date(2026, 3, 1)
@@ -200,6 +204,16 @@ fake.routes[("GET", "Members/" + M2)] = lambda body, query: ok(detail(M2))
 raises(jg.JustGoError, jg.club_snapshot, client(fake), CONFIG, TODAY)
 fake.routes[("GET", "Members/" + M2)] = lambda body, query: ok(detail(M1))
 raises(jg.JustGoError, jg.club_snapshot, client(fake), CONFIG, TODAY)
+
+fake = Fake({("GET", "Members/FindByAttributes"): lambda body, query: page([{"id": M1, "memberStatus": "Active"}]),
+             ("GET", "Members/" + M1): lambda body, query: ok(detail(memberStatus=None))})
+assert jg.club_snapshot(client(fake), CONFIG, TODAY)["people"][0]["accountStatus"] == "Active", "use list status when detail omits it"
+fake.routes[("GET", "Members/" + M1)] = lambda body, query: ok(detail(memberStatus="Inactive"))
+assert jg.club_snapshot(client(fake), CONFIG, TODAY)["people"][0]["accountStatus"] == "Inactive", "detail status takes precedence"
+fake.routes[("GET", "Members/FindByAttributes")] = lambda body, query: page([{"id": M1}])
+fake.routes[("GET", "Members/" + M1)] = lambda body, query: ok(detail(memberStatus=None))
+snapshot = jg.club_snapshot(client(fake), CONFIG, TODAY)
+assert not snapshot["people"] and len(snapshot["problems"]) == 1, "missing status in both responses needs review"
 
 
 # --- Uploader.
@@ -261,7 +275,7 @@ fake = Fake()
 raises(jg.JustGoError, upload, fake, website_member(), JUSTGO_API_WRITES_ENABLED="false")
 assert fake.calls == [], "the uploader checks the write guard before any request"
 
-# --- Operator output redacts personal fields at every nesting level without changing the API result.
+# --- Operator output includes operational details without exposing member contact information.
 spec = importlib.util.spec_from_file_location("justgo_admin", os.path.join(os.path.dirname(__file__), "justgo-admin.py"))
 operator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(operator)
@@ -275,15 +289,30 @@ private = {
     "status": "Active", "count": 1, "optional": None,
 }
 original = copy.deepcopy(private)
-redacted = operator.redact_sensitive(private)
-for key in ("EMAILAddress", "phoneNumber", "postCode", "contactNumber", "address", "guardian"):
-    assert redacted[key] == "[REDACTED]", key
-for key in ("firstName", "lastName", "dob", "parentFirstName", "parentLastName", "parentEmailAddress"):
-    assert redacted["members"][0][key] == "[REDACTED]", key
-assert redacted["members"][0]["id"] == M1
-assert redacted["members"][0]["memberships"][0]["name"] == "FCC Adult"
-assert (redacted["status"], redacted["count"], redacted["optional"]) == ("Active", 1, None)
-assert private == original, "redaction must not modify data used for API operations"
+summary = operator.operator_output("member", private)
+assert summary == {
+    "id": M1, "memberNumber": "", "memberStatus": "", "emailVerified": None, "suspensionLevel": ""
+}
+assert all(value not in json.dumps(summary) for value in (
+    "private@example.test", "07123456789", "EH1 1AA", "Private guardian", "Private parent"
+))
+snapshot = {
+    "listedIds": [M1],
+    "people": [{
+        "memberId": M1, "number": "12345", "status": "active", "suspended": False, "validUntil": "2027-03-01",
+        "tier": "adult", "membershipStatus": "Active", "membershipName": "FCC Adult",
+        "accountStatus": "Active", "emailVerified": True, "clubRoles": "Member", "checks": {},
+        "firstName": "Private", "lastName": "Person", "dob": "1990-01-01", "email": "private@example.test",
+        "phone": "07123456789", "address": "Private address", "guardian": {"email": "parent@example.test"},
+    }],
+    "problems": [],
+}
+snapshot_output = operator.operator_output("snapshot", snapshot)
+assert snapshot_output["people"] == [operator.member_summary(snapshot["people"][0])]
+assert all(value not in json.dumps(snapshot_output) for value in (
+    "Private", "1990-01-01", "private@example.test", "07123456789", "Private address", "parent@example.test"
+))
+assert private == original, "output formatting must not modify data used for API operations"
 
 fake = Fake({("GET", "Members/" + M1): lambda body, query: ok(private)})
 output = io.StringIO()
@@ -292,7 +321,7 @@ with mock.patch.object(jg.JustGoClient, "from_env", return_value=client(fake)), 
         mock.patch.object(sys, "argv", ["justgo-admin.py", "member", "--member-id", M1]), \
         contextlib.redirect_stdout(output):
     operator.main()
-assert json.loads(output.getvalue()) == redacted, "the CLI must print only the redacted JSON, not the raw result"
+assert json.loads(output.getvalue()) == summary, "the CLI must print the operator summary, not the raw result"
 assert "private@example.test" not in output.getvalue() and "07123456789" not in output.getvalue()
 
-print("JustGo API checks passed: guards, auth reuse, paging, write review, parsing, suspensions, credentials, uploader, redacted operator output.")
+print("JustGo API checks passed: guards, auth reuse, paging, write review, parsing, suspensions, credentials, uploader, safe operator output.")

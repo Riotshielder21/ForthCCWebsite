@@ -8,7 +8,8 @@ import { reportClientError } from './utils/reportClientError';
 import { reloadForNewBuild } from './utils/staleBuild';
 
 const removeErrorListeners = installClientErrorListeners(window, reportClientError, { recover: reloadForNewBuild });
-if (import.meta.hot) import.meta.hot.dispose(removeErrorListeners);
+const hot = import.meta.hot;
+if (hot) hot.dispose(removeErrorListeners);
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

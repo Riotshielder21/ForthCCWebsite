@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scheduled jobs on Google Cloud (replaces the old VM systemd timers):
-#   fcc-justgo-sync     Cloud Run job, daily 04:00   (paused unless JUSTGO_API_ENABLED=true)
+#   fcc-justgo-sync     Cloud Run job, daily 04:00   (paused unless reads and live-tenant confirmation are enabled)
 #   fcc-justgo-upload   Cloud Run job, hourly        (paused unless JUSTGO_API_WRITES_ENABLED=true too)
 #   fcc-renewals        POST <API_URL>/api/jobs/renewals, 09:00 on 1, 15 and 27 February
 #   fcc-welcome-emails  POST <API_URL>/api/jobs/welcome-emails, daily 06:00 (after JustGo sync; includes membership grace notices)
@@ -83,17 +83,18 @@ set_schedule_enabled() {
 
 deploy() {
   local api_url="${API_URL:?Set API_URL to the deployed API URL.}"
-  local reads="${JUSTGO_API_ENABLED:-false}" writes="${JUSTGO_API_WRITES_ENABLED:-false}"
+  local reads="${JUSTGO_API_ENABLED:-false}" writes="${JUSTGO_API_WRITES_ENABLED:-false}" live="${JUSTGO_LIVE_CONFIRMED:-false}"
   env_file="$(mktemp)"
   trap 'rm -f "$env_file"' EXIT
   # JSON is valid YAML, and keeps the JSON-valued settings intact.
   node --input-type=module -e '
-    const names = ["JUSTGO_API_ENABLED", "JUSTGO_API_WRITES_ENABLED", "JUSTGO_ORGANISATION_ID", "JUSTGO_MEMBERSHIP_DEFINITIONS",
+    const names = ["JUSTGO_API_ENABLED", "JUSTGO_API_WRITES_ENABLED", "JUSTGO_LIVE_CONFIRMED", "JUSTGO_ORGANISATION_ID", "JUSTGO_MEMBERSHIP_DEFINITIONS",
       "JUSTGO_CREDENTIAL_DEFINITIONS", "JUSTGO_ACTIVE_MEMBERSHIP_STATUSES", "JUSTGO_ACTIVE_MEMBER_STATUSES",
       "JUSTGO_CLUB_MEMBER_ROLE", "JUSTGO_UNSUSPENDED_LEVELS", "JUSTGO_UPLOAD_MAX_ATTEMPTS", "JUSTGO_UPLOAD_STAFF_AFTER"];
     const env = Object.fromEntries(names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
     env.JUSTGO_API_ENABLED ??= "false";
     env.JUSTGO_API_WRITES_ENABLED ??= "false";
+    env.JUSTGO_LIVE_CONFIRMED ??= "false";
     process.stdout.write(JSON.stringify(env));
   ' > "$env_file"
 
@@ -109,8 +110,8 @@ deploy() {
   local run_api="https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs"
   upsert_schedule fcc-justgo-sync '0 4 * * *' "$run_api/fcc-justgo-sync:run" --oauth-service-account-email "$JOBS_ACCOUNT"
   upsert_schedule fcc-justgo-upload '30 * * * *' "$run_api/fcc-justgo-upload:run" --oauth-service-account-email "$JOBS_ACCOUNT"
-  set_schedule_enabled fcc-justgo-sync "$reads"
-  set_schedule_enabled fcc-justgo-upload "$([ "$reads" = true ] && [ "$writes" = true ] && echo true || echo false)"
+  set_schedule_enabled fcc-justgo-sync "$([ "$reads" = true ] && [ "$live" = true ] && echo true || echo false)"
+  set_schedule_enabled fcc-justgo-upload "$([ "$reads" = true ] && [ "$writes" = true ] && [ "$live" = true ] && echo true || echo false)"
 
   local token header_flag=--headers
   token="$(gcloud secrets versions access latest --secret renewal-job-token "${cloud[@]}")"

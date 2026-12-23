@@ -39,7 +39,7 @@ export default function EmailCodeSignIn({ purpose, intro, buttonLabel = 'Email m
   });
 
   return <div className="FormContainer FormBody">
-    {intro && <p className="text_container">{intro}</p>}
+    {intro && (typeof intro === 'string' ? <p className="text_container">{intro}</p> : <div className="text_container">{intro}</div>)}
     {!sent ? <form onSubmit={requestCode}>
       <label className="FormLabel">Email address
         <input className="FormInput" type="email" autoComplete="email" maxLength="254" required value={email} onChange={(event) => setEmail(event.target.value)} />

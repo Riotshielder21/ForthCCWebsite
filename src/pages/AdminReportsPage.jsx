@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Search, Trash2, X, ArrowLeft, FileText, Mail, Users, ShoppingBag, AlertTriangle, CalendarClock, CircleSlash, ShieldX, ShieldCheck, KeyRound, HeartHandshake, Repeat, Banknote } from 'lucide-react';
 import { usePageEditor } from '../utils/PageContentContext';
 import { apiUrl, apiFetch } from '../utils/api';
-import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, justgoImportRows, justgoImportSheet, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
+import { reportCsv, reportDetailEntries, uniqueReportEmails, eventAttendeeHeaders, eventAttendeeRows, justgoUploadHeaders, justgoUploadRows, justgoImportRows, justgoImportSheet, justgoHelpEmail, PURCHASE_TYPES, purchaseMatches, PAID_VIA, paidViaMatches, takingsSummary, reportOptions, reportEventNames, onlyEvent, onlyEventPeriod, MEMBERSHIP_STATUSES, JUSTGO_STATES } from '../utils/adminReports';
 import { eventScheduleLabel } from '../utils/catalogue';
 import CustomerVouchers from '../components/CustomerVouchers';
 import ReasonInput from '../components/ReasonInput';
@@ -20,6 +20,8 @@ import AdminAccessPanel from '../components/AdminAccessPanel';
 import PurchasedItemActions from '../components/PurchasedItemActions';
 import KeyAccessControl from '../components/KeyAccessControl';
 import LifetimeMembershipControl from '../components/LifetimeMembershipControl';
+import ExternalRenewalControl from '../components/ExternalRenewalControl';
+import ImportedMemberControl from '../components/ImportedMemberControl';
 import NeedsAttentionPanel from '../components/NeedsAttentionPanel';
 import CreditItemsPanel from '../components/CreditItemsPanel';
 import DiscountCodesPanel from '../components/DiscountCodesPanel';
@@ -106,6 +108,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const [scheduleAcknowledged, setScheduleAcknowledged] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const [justgoHelpLink, setJustgoHelpLink] = useState('');
   const [purchaseType, setPurchaseType] = useState('all');
   const [paidVia, setPaidVia] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
@@ -212,6 +215,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     setScheduleConfirmation('');
     setScheduleAcknowledged(false);
     setReason('');
+    setJustgoHelpLink('');
     if (!selected) setScheduling(false);
   }, [selected?.id, scheduling]);
   const canCancel = (record) => kind === 'subscribers' && record?.status === 'Active' && Boolean(record.clubCustomerId);
@@ -221,7 +225,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const filtered = onlyEvent(periodRecords.filter((record) => {
     const haystack = `${record.id} ${record.clubCustomerId || ''} ${record.clubSubscriptionId || ''} ${record.email || ''} ${record.name || ''} ${(record.names || []).join(' ')} ${record.affiliationNumber || ''} ${record.membershipNumber || ''} ${record.phone || ''} ${record.address || ''} ${record.emergencyContact || ''} ${record.parent || ''} ${record.tier || ''} ${(record.privileges || []).join(' ')} ${(record.items || []).map((item) => item.name).join(' ')}`.toLowerCase();
     return haystack.includes(search.toLowerCase()) && (status === 'all' || record.status === status || (status === 'Active' && String(record.status).startsWith('Active')))
-      && (kind !== 'members' || ((sourceFilter === 'all' || record.justgo === sourceFilter) && (tierFilter === 'all' || record.tier === tierFilter)
+      && (kind !== 'members' || ((sourceFilter === 'all' || (sourceFilter === 'sandbox' ? record.source === 'justgo-sandbox' && record.contactOnly : record.justgo === sourceFilter)) && (tierFilter === 'all' || record.tier === tierFilter)
         && (includesFilter === 'all' || (includesFilter === 'none' ? !record.privileges.length : record.privileges.includes(includesFilter)))
         && (renewalFilter === 'all' || (record.renewalMethod || 'none') === renewalFilter)))
       && (kind !== 'orders' || (purchaseMatches(record, purchaseType) && paidViaMatches(record, paidVia)))
@@ -378,7 +382,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     <div className="ReportsFilters">
       <label className="ReportsSearch"><Search size={18} /><input aria-label="Search report" placeholder={purchaseReport ? 'Email, order, or product' : 'Name, email, or member ID'} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
       <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">All statuses</option>{(kind === 'subscribers' ? ['Active', 'Inactive'] : purchaseReport ? ['paid', 'pending', 'failed', 'cancelled'] : [...MEMBERSHIP_STATUSES, ...new Set(records.map((record) => record.status).filter((value) => value && !MEMBERSHIP_STATUSES.includes(value)))]).map((value) => <option key={value}>{value}</option>)}</select></label>
-      {kind === 'members' && <><label>JustGo<select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}><option value="all">All members</option>{JUSTGO_STATES.map((value) => <option key={value}>{value}</option>)}</select></label><label>Tier<select value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All tiers</option>{['adult', 'junior', 'family'].map((tier) => <option key={tier}>{tier}</option>)}</select></label></>}
+      {kind === 'members' && <><label>JustGo<select value={sourceFilter} onChange={(event) => { setSourceFilter(event.target.value); if (event.target.value === 'sandbox') setStatus('No'); }}><option value="all">All members</option><option value="sandbox">Sandbox contact records</option>{JUSTGO_STATES.map((value) => <option key={value}>{value}</option>)}</select></label><label>Tier<select value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}><option value="all">All tiers</option>{['adult', 'junior', 'family'].map((tier) => <option key={tier}>{tier}</option>)}</select></label></>}
       {kind === 'members' && <><label>Includes<select value={includesFilter} onChange={(event) => setIncludesFilter(event.target.value)}><option value="all">Anything</option><option value="none">Membership only</option>{reportOptions(records, (record) => record.privileges).map((value) => <option key={value}>{value}</option>)}</select></label>
         <label>Renews via<select value={renewalFilter} onChange={(event) => setRenewalFilter(event.target.value)}><option value="all">Any</option><option value="website">Website</option><option value="justgo">JustGo</option><option value="none">Not set</option></select></label></>}
       {kind === 'orders' && <label>Purchase<select value={purchaseType} onChange={(event) => setPurchaseType(event.target.value)}><option value="all">All purchases</option>{PURCHASE_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
@@ -415,7 +419,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     {message && <p role="status">{message}</p>}
     <div className="ReportsTableWrap" tabIndex={0} role="region" aria-label="Records, scroll horizontally for more columns"><table className="ReportsTable"><thead><tr>
       {['members', 'orders'].includes(kind) && <th scope="col"><label><input type="checkbox" aria-label="Select matching loaded records for deletion" checked={filtered.length > 0 && filtered.every((record) => deleteSelection.includes(record.id))} onChange={(event) => setDeleteSelection(event.target.checked ? [...new Set([...deleteSelection, ...filtered.map((record) => record.id)])] : deleteSelection.filter((id) => !filtered.some((record) => record.id === id)))} /> Select</label></th>}
-      {(kind === 'subscribers' ? ['Members', 'Order', 'Subscription', 'Status', 'Plans', 'Period end', ''] : purchaseReport ? ['Order', 'Customer email', kind === 'events' ? 'Event / course schedule' : 'Purchased', 'Status', kind === 'events' ? 'Tickets total' : 'Total', 'Created', ''] : ['Member', 'Email', 'Membership number', 'Tier', 'Status', 'Valid until', 'Includes', 'JustGo', '']).map((label, index) => <th key={index} scope="col" className={!label ? 'ReportsActionsCell' : undefined}>{label || 'Actions'}</th>)}
+      {(kind === 'subscribers' ? ['Members', 'Order', 'Subscription', 'Status', 'Plans', 'Period end', ''] : purchaseReport ? ['Order', 'Customer email', kind === 'events' ? 'Event / course schedule' : 'Purchased', 'Status', kind === 'events' ? 'Tickets total' : 'Total', 'Created', ''] : ['Member', 'Email', 'Affiliation Number', 'Tier', 'Status', 'Valid until', 'Includes', 'JustGo', '']).map((label, index) => <th key={index} scope="col" className={!label ? 'ReportsActionsCell' : undefined}>{label || 'Actions'}</th>)}
     </tr></thead><tbody>
       {filtered.map((record) => <tr key={record.id}>{['members', 'orders'].includes(kind) && <td><input type="checkbox" aria-label={`Select ${record.id} for deletion`} checked={deleteSelection.includes(record.id)} onChange={(event) => setDeleteSelection((current) => event.target.checked ? [...current, record.id] : current.filter((id) => id !== record.id))} /></td>}{purchaseReport ? <>
         <td><button className="ContentLink" onClick={() => setSelected(record)}>{record.id}</button></td><td>{record.email || 'Not recorded'}</td>
@@ -427,7 +431,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
         <td>{record.status}<div>{record.stripeStatus}</div>{record.reason && <span className="ReportWarning">{record.reason}</span>}{!record.refundCheckAvailable && <div className="ReportWarning">Refund check unavailable</div>}</td>
         <td>{record.items.map((item, index) => <div key={index}>{item.name}<br />{item.amount ?? 'Variable'} {item.currency.toUpperCase()} / {item.interval} {item.quantity > 1 ? `× ${item.quantity}` : ''}</div>)}</td>
         <td>{dateLabel(record.currentPeriodEnd)}{(record.cancelAt || record.cancelAtPeriodEnd) && <div>Ends: {dateLabel(record.cancelAt || record.currentPeriodEnd)}</div>}</td>
-      </> : <><td><button className="ContentLink" onClick={() => setSelected(record)}>{record.name || record.id}</button><br /><span className="text_container_note">{record.id}</span></td><td>{record.email || 'Not recorded'}</td><td>{record.membershipNumber || 'Awaiting Paddle Scotland sync'}</td><td>{record.tier || 'Not set'}{record.includedWith && <><br /><span className="text_container_note">Included with {record.includedWith}</span></>}</td><td>{record.status}</td><td>{dateLabel(record.expiry)}</td><td>{record.privileges.join(', ') || 'Membership only'}</td><td>{record.justgo}{record.renewalMethod === 'justgo' ? ' (renews via JustGo)' : ''}</td></>}
+      </> : <><td><button className="ContentLink" onClick={() => setSelected(record)}>{record.name || record.id}</button><br /><span className="text_container_note">{record.id}</span></td><td>{record.email || 'Not recorded'}</td><td>{record.membershipNumber || 'Sync Pending'}</td><td>{record.tier || 'Not set'}{record.includedWith && <><br /><span className="text_container_note">Included with {record.includedWith}</span></>}</td><td>{record.status}</td><td>{record.expiry ? dateLabel(record.expiry) : record.sandboxLastCoveredDay ? `Sandbox: ${dateLabel(record.sandboxLastCoveredDay)}` : 'Unknown'}</td><td>{record.privileges.join(', ') || (record.contactOnly ? 'No membership' : 'Membership only')}</td><td>{record.justgo}{record.renewalMethod === 'justgo' ? ' (renews via JustGo)' : ''}</td></>}
         <td className="ReportsActionsCell"><div className="ReportsRowActions"><button className="EditorIconButton" title="View details" aria-label={`Details for ${record.id}`} onClick={() => openRecord(record)}><FileText size={16} /></button>{canCancel(record) && <button className="EditorIconButton TileRemove" title="Stop billing immediately" aria-label={`Stop billing immediately for ${record.id}`} onClick={() => openRecord(record, true)}><CircleSlash size={16} /></button>}{!['subscribers', 'events'].includes(kind) && <button className="EditorIconButton TileRemove" title="Delete record" aria-label={`Delete ${record.id}`} onClick={() => beginDelete([record])}><Trash2 size={16} /></button>}</div></td>
       </tr>)}
       {!filtered.length && <tr><td colSpan="7">{loading ? 'Loading records…' : 'No matching records.'}</td></tr>}
@@ -454,6 +458,8 @@ export default function AdminReportsPage({ onNavigate, products }) {
         {purchaseReport && selected.status === 'paid' && <PurchasedItemActions key={`purchased-items:${selected.id}`} order={selected} adminUser={adminUser} onChanged={reloadSelected} />}
         {kind === 'members' && <KeyAccessControl key={`key-access:${selected.id}`} member={selected} adminUser={adminUser} onChanged={reloadSelected} />}
         {kind === 'members' && <LifetimeMembershipControl key={`lifetime:${selected.id}`} member={selected} adminUser={adminUser} onChanged={reloadSelected} />}
+        {kind === 'members' && <ExternalRenewalControl key={`external-renewal:${selected.id}`} member={selected} adminUser={adminUser} onChanged={reloadSelected} />}
+        {kind === 'members' && selected.source === 'justgo-sandbox' && selected.contactOnly && <ImportedMemberControl key={`activate-import:${selected.id}`} member={selected} adminUser={adminUser} onChanged={reloadSelected} />}
         {selected.people?.length > 0 && <div className="ReportPeople"><h4 className="CartItemTitle">People on this order</h4>{selected.people.map((person, index) => <dl key={index} className="ReportDetails">
           {[['Name', person.name], ['Date of birth', person.dob], ['Type', person.returningMember ? `${person.kind} (existing member)` : person.kind], ['Items', person.items.join(', ')], ['Email', person.email], ['Phone', person.phone], ['Address', person.address], ['Emergency contact', person.emergencyContact], ['Swimming', person.swimming], ['Medical', person.medical], ['Photo consent', person.photoConsent ? 'Yes' : 'No'], ['Membership ID', person.membershipId]].filter(([, value]) => value).map(([label, value]) => <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}
         </dl>)}</div>}
@@ -463,6 +469,15 @@ export default function AdminReportsPage({ onNavigate, products }) {
         {kind === 'members' && selected.justgoSync === 'pending' && <div className="ReportsRowActions">
           <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'retry')}>Retry JustGo upload</button>
           <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'manual')}>Manually added in JustGo</button>
+        </div>}
+        {kind === 'members' && selected.justgoSync === 'pending' && ['failed', 'review'].includes(selected.uploadStatus) && <div className="SpaceT4">
+          <label className="FormLabel">Verified JustGo club-association link
+            <input className="FormInput" type="url" value={justgoHelpLink} onChange={(event) => setJustgoHelpLink(event.target.value)} placeholder="https://" />
+          </label>
+          {!selected.email && <p className="StatusTextError">No contact email is recorded for this member.</p>}
+          {justgoHelpEmail(selected, justgoHelpLink)
+            ? <a className="EditorCommand" href={justgoHelpEmail(selected, justgoHelpLink)}><Mail size={18} /> Open email draft</a>
+            : <button className="EditorCommand" type="button" disabled><Mail size={18} /> Open email draft</button>}
         </div>}
         {kind === 'members' && <div className="ReportsRowActions"><button className="EditorCommand" type="button" onClick={() => sendRenewal(selected.id)}><Mail size={18} /> Send renewal email</button></div>}
         {(kind === 'orders' || kind === 'members') && <MonthlyPayments key={`monthly-payments:${selected.id}`} adminUser={adminUser}

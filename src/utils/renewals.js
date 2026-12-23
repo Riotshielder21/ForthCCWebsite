@@ -1,4 +1,5 @@
 import { clubYearDates, clubYearKind, clubYearOf, londonMidnight, recordClubYear, subscriptionCoversYear } from './clubYear.js';
+import { membershipActivity } from './membership.js';
 
 const millis = (value) => {
   if (!value) return 0;
@@ -39,9 +40,35 @@ export const needsRenewal = (member, now = new Date()) => {
   const end = clubYearDates(clubYear).end.getTime();
   const validUntil = millis(member?.validUntil);
   return !(member?.membershipAccessEndsAt !== undefined && millis(member.membershipAccessEndsAt) <= now.getTime())
-    && /^active$/i.test(String(member?.status || '')) && member.renewalMethod === 'website' && member.contactOnly !== true
+    && /^active$/i.test(String(member?.status || '')) && member.renewalMethod === 'website' && member.contactOnly !== true && !member.externalMembershipRenewal
     && validUntil > now.getTime() && validUntil <= end + 24 * 60 * 60 * 1000
     && !(member.clubYears || []).map(Number).includes(clubYear + 1);
+};
+
+export const needsExternalServiceRenewal = (member, now = new Date()) => Boolean(member?.externalMembershipRenewal)
+  && needsRenewal({ ...member, externalMembershipRenewal: null, renewalMethod: 'website' }, now);
+
+export const MANUAL_RENEWAL_GROUPS = ['active', 'expired-recent', 'expired-old', 'unconfirmed'];
+
+export const manualRenewalGroup = (member, now = new Date()) => {
+  if (!member || member.justgoProfile?.suspended || /^suspended$/i.test(String(member.status || ''))
+    || (member.membershipAccessEndsAt != null && millis(member.membershipAccessEndsAt) <= now.getTime())) return null;
+  const sandbox = member.source === 'justgo-sandbox' && member.contactOnly === true;
+  if (member.contactOnly && !sandbox) return null;
+  if (sandbox && /^active$/i.test(String(member.status || ''))) return null;
+  const activity = sandbox ? null : membershipActivity(member, now);
+  if (activity === 'active') return 'active';
+  if (activity === 'awaiting-renewal') return 'unconfirmed';
+  const end = millis(sandbox ? member.sandboxLastMembershipEnd : member.validUntil);
+  if (!end || end > now.getTime()) return sandbox ? 'unconfirmed' : null;
+  if (!sandbox && !/^(active|expired)$/i.test(String(member.status || ''))) return null;
+  const cutoff = new Date(now);
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCDate(1);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+  const monthEnd = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+  cutoff.setUTCDate(Math.min(day, monthEnd));
+  return end < cutoff.getTime() ? 'expired-old' : 'expired-recent';
 };
 
 const membershipProduct = (catalog, tier) => catalog.find((product) => product.category === 'MEMBERSHIP' && product.membershipTier === tier && product.type !== 'external');
@@ -63,7 +90,7 @@ export const renewalBasket = (unordered, catalog, clubYear, makeId) => {
     items.push({ id: product.id, lineId });
     holders.forEach((person) => { person.lineIds.push(lineId); });
   };
-  const membershipRenews = (member) => (member.subscriptionItems || []).some((item) =>
+  const membershipRenews = (member) => Boolean(member.externalMembershipRenewal) || (member.subscriptionItems || []).some((item) =>
     item.membershipAutoRenew === true && subscriptionCoversYear(item, clubYear + 1));
   const family = membershipProduct(catalog, 'family');
   const familyHolders = family ? people.filter((_, index) => members[index].membershipTier === 'family' && !membershipRenews(members[index])) : [];
@@ -162,6 +189,7 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
     const { people, items, catalog } = basket;
     const names = people.map((person) => [person.firstName, person.lastName].filter(Boolean).join(' ')).filter(Boolean);
     heading(basketHasMembership ? 'Membership and services' : 'Services');
+    if (basketHasMembership) paragraph('If your FCC membership renews by Direct Debit through JustGo, you do not need to renew that membership on our website. If you are unsure whether your Direct Debit is still active, contact the club before paying. Other services or subscriptions may still need your attention.');
     paragraph(`${basketHasMembership ? 'Renew' : 'Renew services for'} ${names.join(', ') || 'your membership'}: the link fills your basket with:`);
     list(items.map((item) => {
       const holders = people.filter((person) => person.lineIds.includes(item.lineId)).map((person) => person.firstName).filter(Boolean);
@@ -190,7 +218,7 @@ export const renewalEmail = ({ renewalYear, reminder = false, contact = '', bask
   }
 
   if (basket) {
-    paragraph(`${basket.items.some((item) => Number.isFinite(item.price)) ? 'Prices are next club year\'s; checkout takes off any discount you are due. ' : ''}Remove anything you no longer want from the basket, or add more, before paying. Nothing is charged until you check out. The basket link works until ${dayLabel(new Date(basket.expiresAt.getTime() - 1))}. Renewing through JustGo instead? Ignore the basket.`
+    paragraph(`${basket.items.some((item) => Number.isFinite(item.price)) ? 'Prices are next club year\'s; checkout takes off any discount you are due. ' : ''}Remove anything you no longer want from the basket, or add more, before paying. Nothing is charged until you check out. The basket link works until ${dayLabel(new Date(basket.expiresAt.getTime() - 1))}.${basketHasMembership ? ' Renewing through JustGo instead? Contact the club before paying for membership.' : ''}`
       + (basket.subscriptionsContinue && !subscriptions.length ? ' Subscriptions are not in the basket: they carry on by themselves, and whoever pays for them is asked about them.' : ''));
   }
   for (const entry of volunteers) {

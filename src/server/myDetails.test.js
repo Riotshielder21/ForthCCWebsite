@@ -39,6 +39,7 @@ const recoverySetup = (adminAllowed = true) => {
   const codes = new Map();
   const emailCodes = {
     allowPurpose: () => {},
+    requireEmailSession: async () => ({ email: 'sam@example.test', expiresAt: Date.now() + 60000 }),
     sendCode: async (purpose, email, extra = {}) => { sent.push({ purpose, email }); codes.set(`${purpose}:${email}`, { code: '123456', ...extra }); return true; },
     consumeCode: async (purpose, email, code) => {
       const key = `${purpose}:${email}`;
@@ -55,10 +56,10 @@ const recoverySetup = (adminAllowed = true) => {
     if (!adminAllowed) { res.status(403).json({ error: 'Admin access required.' }); return null; }
     return { uid: 'staff-1' };
   } });
-  const call = async (path, body, params = {}) => {
+  const call = async (path, body, params = {}, method = 'POST') => {
     const response = { statusCode: 200, headers: {}, set(name, value) { this.headers[name] = value; return this; },
       status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
-    await routes.get(`POST ${path}`)({ body, params }, response);
+    await routes.get(`${method} ${path}`)({ body, params }, response);
     return response;
   };
   return { call, documents, sent, attention, database };
@@ -95,6 +96,23 @@ test('membership recovery sends to the stored email and releases it only after t
   assert.equal((await call('/api/membership-recovery/verify', { token: start.body.token, code: '123456' })).statusCode, 400);
   documents.set('households/H0001', { email: 'changed@example.test' });
   assert.equal(await verifiedRecoveryRecord(database, start.body.token, identity), null);
+});
+
+test('a contact-only record can be recovered without becoming a membership', async () => {
+  const { call, database, documents } = recoverySetup();
+  documents.set('memberships/M0001', { ...documents.get('memberships/M0001'), contactOnly: true, source: 'justgo-sandbox' });
+  const identity = { firstName: 'Sam', lastName: 'Lee', dob: '1990-01-02', number: 'FCC-12345' };
+  const start = await call('/api/membership-recovery', identity);
+  assert.equal(start.body.hint, 's***@example.test');
+  await call('/api/membership-recovery/verify', { token: start.body.token, code: '123456' });
+  const recovered = await verifiedRecoveryRecord(database, start.body.token, identity);
+  assert.equal(recovered.data().contactOnly, true);
+  assert.equal(recovered.data().status, undefined);
+  assert.equal(recovered.data().renewalMethod, undefined);
+  const details = await call('/api/my-details', {}, {}, 'GET');
+  assert.equal(details.statusCode, 200);
+  assert.equal(details.body.households[0].people[0].membership, 'Not a member');
+  assert.deepEqual(details.body.monthlyPayments, []);
 });
 
 test('membership recovery rejects ambiguous, unmatched and changed records', async () => {

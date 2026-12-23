@@ -423,7 +423,8 @@ const toMembershipRecord = (document) => {
     firstName: data.firstName || '', lastName: data.lastName || '', status: data.status, validUntil: data.validUntil?.toMillis() || 0,
     membershipAccessEndsAt: data.membershipAccessEndsAt?.toMillis(),
     clubYears: Array.isArray(data.clubYears) ? data.clubYears.map(Number).filter(Number.isFinite) : [],
-    justgo: data.justgoSyncStatus === 'synced' || data.renewalMethod === 'justgo',
+    justgo: data.renewalMethod === 'justgo',
+    externalMembershipRenewal: Boolean(data.externalMembershipRenewal),
     renewalMethod: data.renewalMethod || '', justgoSyncStatus: data.justgoSyncStatus || '', lastJustgoSync: data.lastJustgoSync?.toMillis() || 0,
     stripeMembershipSubscriptionId: data.stripeMembershipSubscriptionId || '', stripeMembershipMode: data.stripeMembershipMode || '',
     familyTier: data.membershipTier === 'family', lifetimeMembership: Boolean(data.lifetimeMembership)
@@ -435,7 +436,8 @@ const membershipMatchSummary = (match, now) => {
   const activity = membershipActivity(match, now);
   return { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
     active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil,
-    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly };
+    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly, externalMembershipRenewal: match.externalMembershipRenewal,
+    syncedContactNeedsReview: match.contactOnly === true && match.justgoSyncStatus === 'synced' && /^active$/i.test(String(match.status || '')) };
 };
 
 const findMembership = async (person, now = new Date()) => {
@@ -1548,7 +1550,7 @@ app.post('/api/stripe/webhook', rateLimit(100, 60 * 1000), express.raw({ type: '
     const event = JSON.parse(req.body.toString());
     // A test event on the live site (or the reverse) is a misconfigured endpoint: acknowledge it, change nothing.
     if (typeof event.livemode === 'boolean' && event.livemode !== (stripeMode() === 'live')) {
-      console.warn(`Ignored a ${event.livemode ? 'live' : 'test'}-mode Stripe event ${event.id} on a ${stripeMode()}-mode site.`);
+      console.warn('Ignored a Stripe webhook with a mismatched live/test mode.');
       return res.json({ received: true, ignored: 'mode' });
     }
     if (event.type === 'checkout.session.expired') {
@@ -1785,7 +1787,7 @@ app.get('/api/admin/reports', rateLimit(60, 60 * 1000), async (req, res) => {
     const orders = req.query.kind === 'members' ? new Map()
       : new Map((await resolveOrderPeople(adminDb, documents.map((document) => ({ id: document.id, ...document.data() })))).map((order) => [order.id, order]));
     const [entitlements, purchases] = listed.length ? await Promise.all([loadEntitlements(adminDb, listed, null, { members: new Map(documents.map((document) => [document.id, document.data()])) }), loadPurchases(adminDb, listed)]) : [new Map(), new Map()];
-    const records = documents.filter((document) => req.query.kind !== 'members' || document.data().contactOnly !== true).map((document) => (req.query.kind === 'members'
+    const records = documents.filter((document) => req.query.kind !== 'members' || document.data().contactOnly !== true || document.data().source === 'justgo-sandbox').map((document) => (req.query.kind === 'members'
       ? membershipReport(document.id, { ...document.data(), entitlements: entitlements.get(document.id) || [], purchases: purchases.get(document.id) || [] }, now, households.get(document.data().householdId) || {}, justgoSync)
       : orderReport(document.id, orders.get(document.id), members)));
     res.json({ records: eventReport ? records.filter((record) => record.items.some((item) => item.category === 'EVENTS'))
@@ -2738,6 +2740,14 @@ const startCheckout = async (req, res, credit = null) => {
       const membershipParts = person.lineIds.map((id) => lines.find((line) => line.lineId === id)).filter(isMembership)
         .map((line) => line.clubYearPart === 'next' ? 'next' : 'this');
       const buysMembership = membershipParts.length > 0;
+      if (!credit && existing?.syncedContactNeedsReview && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership needs staff review. Please contact secretary@forthcanoeclub.co.uk before buying another membership.` });
+      }
+      if (!credit && existing?.externalMembershipRenewal && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership is recorded as renewing externally. Please contact secretary@forthcanoeclub.co.uk before buying another membership. Other services can still be purchased separately.` });
+      }
       // An active member is covered for next year once their renewal is recorded, and for this year unless they have only
       // bought next year (which covers this year too from 8 February). Records from before club years were recorded
       // count as this year's.
@@ -2748,11 +2758,11 @@ const startCheckout = async (req, res, credit = null) => {
         || (coversNextYear && now >= clubYearDates(currentClubYear).membershipSaleEnds)));
       const covers = (part) => part === 'this' ? coversThisYear : coversNextYear;
       const neededParts = membershipPartsNeeded(membershipLines, person, now).filter((part) => !covers(part));
-      // From 1 March every JustGo member is inactive until the weekly sync confirms their direct-debit renewal.
+      // Some JustGo-linked memberships need confirmation for the new club year.
       if (existing?.awaitingRenewal && renewalConfirmationOpen(now) && (buysMembership || neededParts.length || getsMembership.has(person.id))) {
         return res.status(409).json({
           code: 'renewal_unconfirmed', personIds: [person.id],
-          error: `${person.firstName} ${person.lastName}'s membership renews through JustGo direct debit and is still being confirmed for the new club year. This usually completes within a day, so please try again then or contact secretary@forthcanoeclub.co.uk. There is no need to buy a membership here.`
+          error: `${person.firstName} ${person.lastName}'s membership status is still being confirmed for the new club year. Please try again later or contact secretary@forthcanoeclub.co.uk before paying for another membership.`
         });
       }
       if (membershipParts.some(covers)) {

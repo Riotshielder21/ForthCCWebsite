@@ -146,7 +146,7 @@ try {
   assert.equal(guestIn.status, 200);
   assert.match(guestIn.data.message, /see the volunteer/);
   const guestRecord = (await db.collection('memberships').where('searchName', '==', 'gale guest').get()).docs[0];
-  assert.equal(guestRecord.id, 'M0003', 'guest gets a permanent member ID');
+  assert.equal(guestRecord.id, 'M0009', 'guest gets a permanent member ID outside the committee reservation');
   assert.equal(guestRecord.data().contactOnly, true);
   assert.match(guestRecord.data().householdId, /^H\d{5,}$/);
   assert.equal(guestRecord.data().swimming, 'basic');
