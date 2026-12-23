@@ -20,6 +20,9 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
   const [memberId, setMemberId] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryHint, setRecoveryHint] = useState('');
+  const [identityReview, setIdentityReview] = useState(null);
+  const [identityMemberId, setIdentityMemberId] = useState('');
+  const [identityVerified, setIdentityVerified] = useState(false);
   const [open, setOpen] = useState(true);
 
   const request = useCallback(async (path, method = 'GET', body) => {
@@ -105,6 +108,19 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
     finally { setBusy(''); }
   };
 
+  const confirmJustgoIdentity = async (event) => {
+    event.preventDefault(); setBusy(identityReview.id); setError(''); setMessage('');
+    try {
+      await request(`/api/admin/attention/${encodeURIComponent(identityReview.id)}/confirm-justgo-match`, 'POST', {
+        memberId: identityMemberId, reviewRevision: identityReview.revision, verified: identityVerified
+      });
+      setIdentityReview(null); setIdentityMemberId(''); setIdentityVerified(false);
+      setMessage('Identity confirmed. The next live JustGo sync will check it again before linking.');
+      await load();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(''); }
+  };
+
   return <section className="NeedsAttention" aria-labelledby="needs-attention-heading">
     <header className="NeedsAttentionHeader">
       <button type="button" className="NeedsAttentionToggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -124,12 +140,24 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
           {entry.data?.checkoutSessionId && <p className="NeedsAttentionMeta">Stripe Checkout Session: {entry.data.checkoutSessionId}</p>}
           {entry.kind === 'membership-recovery' && entry.data?.recoveryVerification?.state === 'verified'
             && <p className="StatusTextSuccess">Existing email verified for member {entry.data.recoveryVerification.memberId}.</p>}
+          {entry.kind === 'justgo-identity' && <ul className="ReportItems">{(entry.data?.candidates || []).map((candidate) => <li key={candidate.memberId}>
+            {candidate.memberId}: matching {candidate.matched?.join(', ') || 'none'}; conflicting {candidate.conflicts?.join(', ') || 'none'}
+          </li>)}</ul>}
+          {entry.kind === 'justgo-identity' && entry.data?.candidateCount > (entry.data?.candidates?.length || 0)
+            && <p className="StatusTextError">More possible matches exist than can be shown here. Reconcile them before confirming.</p>}
           <p className="NeedsAttentionMeta">{when(entry.createdAt)}
             {entry.orderRef && <> · Order {onOpenRecord ? <button type="button" className="ContentLink" onClick={() => onOpenRecord('orders', entry.orderRef)}>{entry.orderRef}</button> : entry.orderRef}</>}
             {entry.subscriptionId && <> · {entry.subscriptionId}</>}
             {entry.email && <> · {entry.email}</>}</p>
         </div>
-        {recovering?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={recovering.sent ? verifyRecoveryCode : sendRecoveryCode}>
+        {identityReview?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={confirmJustgoIdentity}>
+          <label className="FormLabel">Suggested website record<select className="FormInput" required value={identityMemberId} disabled={Boolean(busy)} onChange={(event) => setIdentityMemberId(event.target.value)}>
+            <option value="">Choose a record</option>{(entry.data?.candidates || []).map((candidate) => <option key={candidate.memberId} value={candidate.memberId}>{candidate.memberId}</option>)}
+          </select></label>
+          <label className="AdminCheckbox"><input type="checkbox" checked={identityVerified} disabled={Boolean(busy)} onChange={(event) => setIdentityVerified(event.target.checked)} /> I verified this is the same person in JustGo and the website record.</label>
+          <button className="EditorCommand" type="submit" disabled={Boolean(busy) || !identityMemberId || !identityVerified}><Check size={18} /> Confirm match</button>
+          <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => setIdentityReview(null)}>Cancel</button>
+        </form> : recovering?.id === entry.id ? <form className="NeedsAttentionResolve" onSubmit={recovering.sent ? verifyRecoveryCode : sendRecoveryCode}>
           {!recovering.sent ? <label className="FormLabel">Website member record ID
             <input className="FormInput" required maxLength={128} value={memberId} onChange={(event) => setMemberId(event.target.value)} />
           </label> : <>
@@ -173,6 +201,9 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
               setMemberId(entry.data?.recoveryVerification?.memberId || entry.data?.memberId || '');
               setRecoveryCode(''); setRecoveryHint(''); setRecovering({ id: entry.id, sent: entry.data?.recoveryVerification?.state === 'code-sent' });
             }}><Mail size={18} /> Verify existing email…</button>}
+            {entry.kind === 'justgo-identity' && entry.data?.source === 'live' && <button className="EditorCommand" type="button" disabled={Boolean(busy) || entry.data?.candidateCount > (entry.data?.candidates?.length || 0)} onClick={() => {
+              setIdentityMemberId(''); setIdentityVerified(false); setIdentityReview({ id: entry.id, revision: entry.data.reviewRevision });
+            }}><Check size={18} /> Review suggested match…</button>}
             <button className="EditorCommand" type="button" disabled={Boolean(busy)} onClick={() => { setResolving(entry); setNote(''); }}><Check size={18} /> Resolve…</button>
           </div>}
       </li>)}

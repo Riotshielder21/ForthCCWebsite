@@ -174,6 +174,41 @@ await test('admin endpoints reject anonymous requests', async () => {
   for (const path of ['/api/admin/reports?kind=orders', '/api/admin/customer?q=a@b.co', '/api/admin/discount-codes']) assert.equal((await call('GET', path)).status, 401);
 });
 
+await test('staff can confirm a current JustGo identity suggestion without changing membership immediately', async () => {
+  const memberId = `identity-review-${run}`;
+  const reviewId = `identity-attention-${run}`;
+  const householdId = `identity-household-${run}`;
+  const memberRef = db.collection('memberships').doc(memberId);
+  const householdRef = db.collection('households').doc(householdId);
+  await householdRef.set({ contactName: 'Identity Review', email: email('identity-review') });
+  await memberRef.set({ firstName: 'Identity', lastName: 'Review', householdId, contactOnly: true });
+  const version = (await memberRef.get()).updateTime;
+  const householdVersion = (await householdRef.get()).updateTime;
+  await db.collection('attention').doc(reviewId).set({ kind: 'justgo-identity', open: true, data: {
+    source: 'live', reviewRevision: 'a'.repeat(32), justgoMemberId: '00000000-0000-4000-8000-000000000001', justgoNumber: affiliationNumberFor(9),
+    identityVersion: 'b'.repeat(64), candidateCount: 1, candidates: [{ memberId, memberVersion: version, householdId, householdVersion,
+      localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] }]
+  } });
+  const path = `/api/admin/attention/${reviewId}/confirm-justgo-match`;
+  assert.equal((await call('POST', path, { body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } })).status, 401);
+  assert.equal((await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: false } })).status, 400);
+  await householdRef.update({ phone: '07700 900000' });
+  assert.equal((await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } })).status, 409,
+    'a changed household invalidates the displayed suggestion');
+  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [{ memberId, memberVersion: version, householdId,
+    householdVersion: (await householdRef.get()).updateTime, localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] }] });
+  const confirmed = await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  const review = (await db.collection('attention').doc(reviewId).get()).data();
+  assert.equal(review.open, false);
+  assert.equal(review.data.approvedMatch.memberId, memberId);
+  assert.deepEqual(review.data.approvedMatch.candidateIds, [memberId]);
+  assert.equal((await memberRef.get()).data().contactOnly, true, 'confirmation waits for the next live sync');
+  await db.collection('attention').doc(reviewId).delete();
+  await memberRef.delete();
+  await householdRef.delete();
+});
+
 await test('new catalogue IDs are short, unique and admin-only', async () => {
   const path = '/api/admin/products/reserve-id';
   assert.equal((await call('POST', path)).status, 401);

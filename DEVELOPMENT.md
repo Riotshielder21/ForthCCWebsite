@@ -203,6 +203,12 @@ Normal membership sync requires `JUSTGO_LIVE_CONFIRMED=true` in addition to the 
 sandbox confirmation. This is an operator attestation, not automatic tenant detection. A matching contact becomes a
 member only when the live API confirms active current FCC cover; mismatched identities or revoked records need review.
 
+Automatic identity matching requires the full name and date of birth, and checks other available identifiers, email,
+phone, postcode and address for conflicts. For juniors, the guardian's contact phone is not compared with the child's.
+Name-only or conflicting candidates appear under **Needs attention** without linking or creating a duplicate. Staff can
+confirm a live suggestion after verifying the person; the next sync uses the approval only if the relevant source and
+website identity details and candidate set are unchanged. Sandbox suggestions cannot approve a live match.
+
 ### Externally renewed memberships
 
 In a member's report, staff can tick **Membership renews externally** after verifying the arrangement. The change is

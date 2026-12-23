@@ -7,8 +7,11 @@ safety details) is never overwritten. Nothing is written to JustGo.
 import asyncio
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
+import re
+import uuid
 from urllib.parse import urlsplit
 
 from firebase_admin import firestore
@@ -98,6 +101,139 @@ def household_contact_key(name, email):
     return " ".join(str(name or "").casefold().split()), str(email or "").strip().casefold()
 
 
+def identity_evidence(person, member, household, today):
+    is_junior = person_is_junior(person, today)
+    remote_name = identity_name(person)
+    local_name = identity_name(member)
+    local_email = member.get("email") or household.get("email", "")
+    remote_email = contact_email(person)
+    fields = {
+        "name": (local_name, remote_name),
+        "date of birth": (member.get("dob", ""), person["dob"]),
+        "JustGo account": (str(member.get("justgoMemberId") or "").lower(), person["memberId"].lower()),
+        "Paddle Scotland number": (str(member.get("affiliationNumber") or "").strip(), person["number"]),
+        "email": (str(local_email or "").strip().casefold(), str(remote_email or "").strip().casefold()),
+    }
+    if not is_junior:
+        local_phone = member.get("phone") or (household.get("phone") if household_contact_key(household.get("contactName"), "")[0] == " ".join(local_name) else "")
+        normalise_phone = lambda value: str(value or "").replace("+44", "0", 1).replace("0044", "0", 1).translate(str.maketrans("", "", " ()-."))
+        fields["phone"] = (normalise_phone(local_phone), normalise_phone(person.get("phone")))
+        normalise_postcode = lambda value: "".join(str(value or "").upper().split())
+        fields["postcode"] = (normalise_postcode(member.get("postcode") or household.get("postcode")), normalise_postcode(person.get("postcode")))
+        normalise_address = lambda value: re.sub(r"[^\w]", "", str(value or "").split(",", 1)[0].split("\n", 1)[0].casefold())
+        fields["address"] = (normalise_address(member.get("address") or household.get("address")), normalise_address(person.get("address")))
+    available = lambda value: all(value) if isinstance(value, tuple) else bool(value)
+    matched = [name for name, (local, remote) in fields.items() if available(local) and available(remote) and local == remote]
+    conflicts = [name for name, (local, remote) in fields.items() if available(local) and available(remote) and local != remote]
+    return {"matched": matched, "conflicts": conflicts, "automatic": "name" in matched and "date of birth" in matched and not conflicts}
+
+
+def identity_name(person):
+    return tuple(household_contact_key(person.get(field), "")[0] for field in ("firstName", "lastName"))
+
+
+def identity_candidates(person, records, households, today):
+    possible = []
+    name = identity_name(person)
+    remote_email = str(contact_email(person) or "").strip().casefold()
+    for document in records:
+        member = document.to_dict()
+        household = households.get(member.get("householdId"), {})
+        local_email = str(member.get("email") or household.get("email") or "").strip().casefold()
+        same_id = str(member.get("justgoMemberId") or "").lower() == person["memberId"].lower()
+        same_number = bool(member.get("affiliationNumber")) and str(member["affiliationNumber"]) == person["number"]
+        local_name = identity_name(member)
+        same_name = all(name) and local_name == name
+        same_dob = bool(member.get("dob")) and member["dob"] == person["dob"]
+        same_email = bool(local_email and remote_email) and local_email == remote_email
+        same_name_part = any(local and local == remote for local, remote in zip(local_name, name))
+        plausible_partial = same_name_part and (same_dob or (same_email and not member.get("dob")))
+        if same_id or same_number or same_name or (same_dob and same_email) or plausible_partial:
+            possible.append({"document": document, "evidence": identity_evidence(person, member, household, today), "identifier": same_id or same_number})
+    automatic = [candidate for candidate in possible if candidate["evidence"]["automatic"]]
+    if len(automatic) == 1 and not any(candidate["identifier"] and candidate["document"].id != automatic[0]["document"].id for candidate in possible):
+        return {"match": automatic[0]["document"], "review": []}
+    return {"match": None, "review": possible}
+
+
+def identity_version(person):
+    values = {key: person.get(key) for key in ("memberId", "number", "firstName", "lastName", "dob", "email", "phone", "address", "postcode")}
+    values["guardianEmail"] = (person.get("guardian") or {}).get("email", "")
+    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+def local_identity_version(member, household):
+    keys = ("firstName", "lastName", "dob", "email", "phone", "address", "postcode", "affiliationNumber", "justgoMemberId",
+            "householdId", "contactOnly", "membershipAccessEndsAt", "externalMembershipRenewal")
+    values = {key: member.get(key) for key in keys}
+    values["household"] = {key: household.get(key) for key in ("contactName", "email", "phone", "address", "postcode")}
+    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=True, default=str).encode("utf-8")).hexdigest()
+
+
+def identity_review_reference(person, sandbox_contacts):
+    source = "sandbox" if sandbox_contacts else "live"
+    return db.collection("attention").document(f"justgo-identity-{source}-{person['memberId']}")
+
+
+def approved_identity_candidate(person, candidates, households):
+    document = identity_review_reference(person, False).get()
+    data = (document.to_dict() or {}).get("data") or {}
+    approval = data.get("approvedMatch") or {}
+    if data.get("identityVersion") != identity_version(person) or not approval.get("memberId"):
+        return None
+    if sorted(candidate["document"].id for candidate in candidates) != sorted(approval.get("candidateIds") or []):
+        return None
+    match = next((candidate for candidate in candidates if candidate["document"].id == approval["memberId"]), None)
+    if not match or any(candidate["identifier"] and candidate["document"].id != approval["memberId"] for candidate in candidates):
+        return None
+    candidate = match["document"]
+    household_id = candidate.to_dict().get("householdId") or ""
+    if (household_id != approval.get("householdId", "")
+            or local_identity_version(candidate.to_dict(), households.get(household_id, {})) != approval.get("localIdentityVersion")):
+        return None
+    return {"member": candidate, "review": document}
+
+
+def queue_identity_review(person, candidates, households, household_versions, sandbox_contacts):
+    reference = identity_review_reference(person, sandbox_contacts)
+    suggestions = []
+    for candidate in candidates[:20]:
+        document = candidate["document"]
+        household_id = document.to_dict().get("householdId") or ""
+        suggestions.append({"memberId": document.id, "matched": candidate["evidence"]["matched"],
+                            "conflicts": candidate["evidence"]["conflicts"], "memberVersion": document.update_time,
+                            "householdId": household_id, "householdVersion": household_versions.get(household_id),
+                            "localIdentityVersion": local_identity_version(document.to_dict(), households.get(household_id, {}))})
+    detail = f"JustGo number {person['number']} may match website records: " + ", ".join(item["memberId"] for item in suggestions)
+    detail += ". Verify identity before linking; no membership was changed."
+
+    @firestore.transactional
+    def save(transaction):
+        document = reference.get(transaction=transaction)
+        current = document.to_dict() or {}
+        transaction.set(reference, {"kind": "justgo-identity", "key": person["memberId"], "title": "JustGo identity needs review",
+                                   "detail": detail, "data": {"justgoMemberId": person["memberId"], "justgoNumber": person["number"],
+                                                              "source": "sandbox" if sandbox_contacts else "live",
+                                                              "identityVersion": identity_version(person), "reviewRevision": uuid.uuid4().hex,
+                                                              "candidates": suggestions, "candidateCount": len(candidates)},
+                                   "open": True, "createdAt": current.get("createdAt") if current.get("open") else firestore.SERVER_TIMESTAMP,
+                                   "lastSeenAt": firestore.SERVER_TIMESTAMP, "occurrences": int(current.get("occurrences", 0)) + 1,
+                                   "resolvedAt": None, "resolvedBy": "", "resolutionNote": ""})
+    save(db.transaction())
+
+
+def settle_identity_review(person, sandbox_contacts):
+    reference = identity_review_reference(person, sandbox_contacts)
+
+    @firestore.transactional
+    def settle(transaction):
+        document = reference.get(transaction=transaction)
+        if document.exists and document.to_dict().get("open"):
+            transaction.update(reference, {"open": False, "resolvedAt": firestore.SERVER_TIMESTAMP,
+                                           "resolvedBy": "justgo-sync", "resolutionNote": "Current identity details now match."})
+    settle(db.transaction())
+
+
 def person_is_junior(person, today):
     dob = dt.date.fromisoformat(person["dob"])
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) < 18
@@ -142,7 +278,9 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
     now = as_utc(now) or dt.datetime.now(dt.timezone.utc)
     memberships = db.collection("memberships")
     households = db.collection("households")
-    household_by_id = {document.id: document.to_dict() for document in households.stream()}
+    household_documents = list(households.stream())
+    household_by_id = {document.id: document.to_dict() for document in household_documents}
+    household_versions = {document.id: document.update_time for document in household_documents}
     households_by_contact = {}
     for household_id, data in household_by_id.items():
         key = household_contact_key(data.get("contactName"), data.get("email"))
@@ -177,6 +315,14 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         target = assignments.get(person["memberId"])
         if not target:
             continue
+        for other in people:
+            if other["memberId"] == person["memberId"]:
+                continue
+            same_name = identity_name(other) == identity_name(person)
+            same_dob = other["dob"] == person["dob"]
+            same_part = any(first and first == second for first, second in zip(identity_name(other), identity_name(person)))
+            if same_name or (same_dob and same_part):
+                raise JustGoError(f"Committee identity for {target} has a plausible duplicate in JustGo; review before import.")
         matches = [document for document in (by_id.get(person["memberId"]), by_number.get(person["number"]), *by_person.get(key, [])) if document]
         if any(document.id != target for document in matches):
             raise JustGoError(f"Committee identity for {target} already matches a different local record; reconcile before import.")
@@ -189,6 +335,7 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             raise JustGoError(f"Committee ID {target} is already occupied; reconcile before import.")
 
     writes = created = linked = skipped = 0
+    identity_problems = []
     touched = set()
     for person, key in zip(people, keys):
         number = person["number"]
@@ -196,11 +343,20 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
             print("Skipping a record: sandbox suspension requires staff review.")
             skipped += 1
             continue
-        candidates = by_person.get(key, [])
-        if len(candidates) > 1:
-            raise JustGoError("A JustGo member matches multiple local people; staff reconciliation is required.")
-        existing = by_id.get(person["memberId"]) or by_number.get(number) or (candidates[0] if candidates else None)
+        decision = identity_candidates(person, documents, household_by_id, now.date())
+        approved = None if sandbox_contacts else approved_identity_candidate(person, decision["review"], household_by_id) if decision["review"] else None
+        if approved:
+            decision = {"match": approved["member"], "review": []}
+        candidates = [candidate["document"] for candidate in decision["review"]]
+        if candidates:
+            queue_identity_review(person, decision["review"], household_by_id, household_versions, sandbox_contacts)
+            touched.update(document.id for document in candidates)
+            identity_problems.append({"justgoMemberId": person["memberId"], "problem": "Possible identity match needs staff review."})
+            skipped += 1
+            continue
+        existing = decision["match"]
         if sandbox_contacts and existing:
+            settle_identity_review(person, True)
             skipped += 1
             continue
         current = existing.to_dict() if existing else {}
@@ -212,12 +368,12 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         staff_review = (current.get("justgoUpload") or {}).get("status") in ("revoked", "review", "processing")
         activate_contact = not sandbox_contacts and current.get("contactOnly") is True and person["status"] == "active" and not person["suspended"]
         if activate_contact:
-            matched_ids = {document.id for document in (by_id.get(person["memberId"]), by_number.get(number), *candidates) if document}
+            matched_ids = {document.id for document in (by_id.get(person["memberId"]), by_number.get(number), existing) if document}
             if len(matched_ids) != 1:
                 raise JustGoError("A contact matches multiple local records; staff reconciliation is required.")
             same_name = all(household_contact_key(current.get(field), "")[0] == household_contact_key(person[field], "")[0]
                             for field in ("firstName", "lastName"))
-            if not same_name or not current.get("dob") or current["dob"] != person["dob"]:
+            if not approved and (not same_name or not current.get("dob") or current["dob"] != person["dob"]):
                 raise JustGoError("A contact's JustGo identity does not match their name and date of birth; staff reconciliation is required.")
             if not valid_until or valid_until <= now or current.get("membershipAccessEndsAt") is not None or current.get("lifetimeMembership") or staff_review:
                 raise JustGoError("A contact's JustGo membership needs staff reconciliation before activation.")
@@ -308,11 +464,35 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         if existing:
             # A checkout/refund racing the sync must fail the run, not lose its coverage or staff-review state.
             batch.update(existing.reference, fields, option=db.write_option(last_update_time=existing.update_time))
+            if approved:
+                resulting = {**current, **fields}
+                if resulting.get("contactOnly") is firestore.DELETE_FIELD:
+                    resulting.pop("contactOnly")
+                batch.update(approved["review"].reference, {"data.approvedMatch.localIdentityVersion": local_identity_version(resulting, household_by_id.get(current.get("householdId"), {})),
+                             "resolutionNote": "Identity verified by staff and linked by the live sync."},
+                             option=db.write_option(last_update_time=approved["review"].update_time))
             touched.add(existing.id)
         else:
             member_id = assignments.get(person["memberId"]) or allocate_record_id("memberships", "M", 4, minimum=9 if sandbox_contacts else 1)
-            batch.create(memberships.document(member_id), fields)
+            new_reference = memberships.document(member_id)
+            batch.create(new_reference, fields)
         batch.commit()
+        if not sandbox_contacts and not approved:
+            settle_identity_review(person, False)
+        if existing:
+            refreshed = existing.reference.get()
+            documents = [refreshed if document.id == refreshed.id else document for document in documents]
+            by_id[person["memberId"]] = refreshed
+            by_number[number] = refreshed
+        else:
+            new_document = new_reference.get()
+            documents.append(new_document)
+            if household_id not in household_versions:
+                household_versions[household_id] = households.document(household_id).get().update_time
+            if not sandbox_contacts:
+                by_id[person["memberId"]] = new_document
+            by_number[number] = new_document
+            by_person.setdefault(key, []).append(new_document)
         writes += 1
         created += 0 if existing else 1
         linked += 1 if existing else 0
@@ -338,10 +518,10 @@ async def sync_snapshot_to_firestore(snapshot, now=None, *, sandbox_contacts=Fal
         }, option=db.write_option(last_update_time=doc.update_time))
         unlinked += 1
 
-    problems = [{"justgoMemberId": problem["justgoMemberId"], "problem": problem["problem"][:200]} for problem in snapshot["problems"][:50]]
+    problems = [{"justgoMemberId": problem["justgoMemberId"], "problem": problem["problem"][:200]} for problem in [*snapshot["problems"], *identity_problems][:50]]
     db.collection("settings").document("justgoSync").set({
         "lastSuccessAt": firestore.SERVER_TIMESTAMP, "membersUpdated": writes, "membersSkipped": skipped + len(snapshot["problems"]),
-        "membersUnlinked": unlinked, "problems": problems, "problemCount": len(snapshot["problems"]),
+        "membersUnlinked": unlinked, "problems": problems, "problemCount": len(snapshot["problems"]) + len(identity_problems),
     }, merge=True)
     print(f"Sync complete. {writes} members updated ({created} new, {linked} matched); {skipped} need staff follow-up; "
           f"{len(snapshot['problems'])} JustGo records unusable; {unlinked} newly unlinked from FCC.")

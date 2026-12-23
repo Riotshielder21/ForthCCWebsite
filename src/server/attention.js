@@ -2,6 +2,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { rateLimit } from './rateLimit.js';
 import { staffCancellationAlertEmail } from '../utils/subscriptionCancellationEmails.js';
 import { isCodeEmail, maskedRecoveryEmail, normaliseCodeEmail, sha256 } from '../utils/emailCodes.js';
+import { auditEntry } from '../utils/auditLog.js';
 
 // What each kind of problem means for staff, and whether the website can safely redo it.
 export const ATTENTION_KINDS = {
@@ -18,6 +19,7 @@ export const ATTENTION_KINDS = {
   'discount-reused': { title: 'Single-use code used twice', retry: false },
   'membership-renewal-grace': { title: 'Membership renewal grace period needs attention', retry: false },
   'membership-recovery': { title: 'Member needs help accessing their record', retry: false },
+  'justgo-identity': { title: 'JustGo identity needs review', retry: false },
   'welcome-email': { title: 'Welcome email not sent', retry: false }
 };
 
@@ -118,6 +120,76 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCod
     } catch (error) {
       console.error('Could not resolve needs-attention entry:', error.message);
       res.status(500).json({ error: 'Could not mark the entry resolved.' });
+    }
+  });
+
+  app.post('/api/admin/attention/:id/confirm-justgo-match', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const loaded = await load(req, res);
+      if (!loaded) return;
+      const memberId = typeof req.body?.memberId === 'string' ? req.body.memberId : '';
+      const revision = typeof req.body?.reviewRevision === 'string' ? req.body.reviewRevision : '';
+      if (!/^[\w-]{1,128}$/.test(memberId) || !/^[a-f0-9]{32}$/.test(revision) || req.body?.verified !== true) {
+        return res.status(400).json({ error: 'Choose a suggested record and confirm that you verified the identity.' });
+      }
+      await db().runTransaction(async (transaction) => {
+        const review = await transaction.get(loaded.reference);
+        const entry = review.data();
+        const data = entry?.data || {};
+        if (!review.exists || !entry.open || entry.kind !== 'justgo-identity' || data.source !== 'live' || data.reviewRevision !== revision) {
+          throw Object.assign(new Error('The review changed. Refresh it before confirming.'), { status: 409 });
+        }
+        const candidate = (data.candidates || []).find((item) => item.memberId === memberId);
+        if (!candidate || data.candidateCount !== data.candidates?.length || !/^[a-f0-9]{64}$/.test(String(data.identityVersion || '')) || !/^[a-f0-9]{64}$/.test(String(candidate.localIdentityVersion || ''))) {
+          throw Object.assign(new Error('That record is no longer a suggested match.'), { status: 409 });
+        }
+        const reference = db().collection('memberships').doc(memberId);
+        const member = await transaction.get(reference);
+        if (!member.exists || !member.updateTime?.isEqual(candidate.memberVersion) || (member.data().householdId || '') !== (candidate.householdId || '')) {
+          throw Object.assign(new Error('The member record changed. Wait for the next sync and review it again.'), { status: 409 });
+        }
+        if (member.data().justgoMemberId && member.data().justgoMemberId !== data.justgoMemberId) {
+          throw Object.assign(new Error('This record is already linked to a different JustGo identity.'), { status: 409 });
+        }
+        if (candidate.householdId) {
+          const household = await transaction.get(db().collection('households').doc(candidate.householdId));
+          if (!household.exists || !household.updateTime?.isEqual(candidate.householdVersion)) {
+            throw Object.assign(new Error('The household changed. Wait for the next sync and review it again.'), { status: 409 });
+          }
+        }
+        for (const other of data.candidates.filter((item) => item.memberId !== memberId)) {
+          const otherMember = await transaction.get(db().collection('memberships').doc(other.memberId));
+          if (!otherMember.exists || !otherMember.updateTime?.isEqual(other.memberVersion) || (otherMember.data().householdId || '') !== (other.householdId || '')) {
+            throw Object.assign(new Error('A suggested record changed. Wait for the next sync and review it again.'), { status: 409 });
+          }
+          if (other.householdId) {
+            const otherHousehold = await transaction.get(db().collection('households').doc(other.householdId));
+            if (!otherHousehold.exists || !otherHousehold.updateTime?.isEqual(other.householdVersion)) {
+              throw Object.assign(new Error('A suggested household changed. Wait for the next sync and review it again.'), { status: 409 });
+            }
+          }
+        }
+        const [byId, byNumber] = await Promise.all([
+          transaction.get(db().collection('memberships').where('justgoMemberId', '==', data.justgoMemberId).limit(2)),
+          transaction.get(db().collection('memberships').where('affiliationNumber', '==', data.justgoNumber).limit(2))
+        ]);
+        if ([...byId.docs, ...byNumber.docs].some((document) => document.id !== memberId)) {
+          throw Object.assign(new Error('Another record already holds that JustGo identity or number. Reconcile it before confirming.'), { status: 409 });
+        }
+        const at = Timestamp.now();
+        transaction.update(loaded.reference, { open: false, resolvedAt: at, resolvedBy: loaded.admin.email || loaded.admin.uid,
+          resolutionNote: 'Identity verified by staff; awaiting the next live sync.', 'data.approvedMatch': { memberId,
+            memberVersion: candidate.memberVersion, householdId: candidate.householdId || '', householdVersion: candidate.householdVersion || null,
+            localIdentityVersion: candidate.localIdentityVersion, candidateIds: data.candidates.map((item) => item.memberId) } });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: 'confirm-justgo-identity',
+          reason: 'Identity verified by staff', actor: loaded.admin, at, membershipId: memberId, justgoMemberId: data.justgoMemberId }));
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error('Could not confirm JustGo identity:', error.message);
+      res.status(500).json({ error: 'Could not confirm the JustGo identity.' });
     }
   });
 

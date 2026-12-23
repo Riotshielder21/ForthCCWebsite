@@ -35,8 +35,12 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   let activationRequest;
   let manualEmailRequest;
   let manualGroupsQuery;
+  let identityRequest;
+  let identityOpen = true;
   const recoveryEntry = { id: 'recovery-1', kind: 'membership-recovery', title: 'Member needs help accessing their record',
     detail: 'Unverified request from Sam Lee.', email: 'contact@example.test', data: { memberId: 'M0001' }, open: true };
+  const identityEntry = { id: 'identity-1', kind: 'justgo-identity', title: 'JustGo identity needs review', detail: 'Check the suggested record.', open: true,
+    data: { source: 'live', reviewRevision: 'a'.repeat(32), candidates: [{ memberId: 'M0042', matched: ['name'], conflicts: [] }] } };
 
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -89,7 +93,12 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
         end: Date.parse('2025-03-01T00:00:00Z') }], remaining: 0, nextCursor: '' } });
     }
     if (path === '/api/admin/receipt-email') return route.fulfill({ json: { personFields: [] } });
-    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry], count: 1 } });
+    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry, ...(identityOpen ? [identityEntry] : [])], count: identityOpen ? 2 : 1 } });
+    if (path === '/api/admin/attention/identity-1/confirm-justgo-match') {
+      identityRequest = route.request().postDataJSON();
+      identityOpen = false;
+      return route.fulfill({ json: { success: true } });
+    }
     if (path === '/api/admin/attention/recovery-1/membership-code') {
       recoveryRequest = route.request().postDataJSON();
       recoveryEntry.data.recoveryVerification = { memberId: 'M0001', state: 'code-sent' };
@@ -175,6 +184,15 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await recovery.getByRole('button', { name: 'Verify code' }).click();
   expect(recoveryVerification).toEqual({ code: '123456' });
   await expect(recovery.getByText('Existing email verified for member M0001.')).toBeVisible();
+  const identity = page.locator('.NeedsAttentionItem').filter({ hasText: 'JustGo identity needs review' });
+  await expect(identity.getByText('M0042: matching name; conflicting none')).toBeVisible();
+  await identity.getByRole('button', { name: 'Review suggested match…' }).click();
+  await identity.getByLabel('Suggested website record').selectOption('M0042');
+  await expect(identity.getByRole('button', { name: 'Confirm match' })).toBeDisabled();
+  await identity.getByRole('checkbox', { name: /I verified this is the same person/ }).check();
+  await identity.getByRole('button', { name: 'Confirm match' }).click();
+  await expect.poll(() => identityRequest).toEqual({ memberId: 'M0042', reviewRevision: 'a'.repeat(32), verified: true });
+  await expect(page.getByText('Identity confirmed. The next live JustGo sync will check it again before linking.')).toBeVisible();
   expect(reportRequests).toBe(1);
   expect(tokenRefreshes).toBe(0);
 

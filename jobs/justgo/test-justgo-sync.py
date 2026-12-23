@@ -61,10 +61,47 @@ def person(number, first, last, dob, email, valid_until, member_id, *, guardian=
 
 make_person = person
 
+identity_person = person(f"{base}90", "Alex", "Example", "1988-05-05", "alex@example.test", datetime.date(2099, 3, 1), str(uuid.uuid4()),
+                phone="+44 7700 900123", postcode="EH1 1AA", address="1 River Road, Edinburgh")
+identity_local = {"firstName": "Alex", "lastName": "Example", "dob": "1988-05-05", "email": "alex@example.test",
+            "affiliationNumber": identity_person["number"], "phone": "07700 900123", "postcode": "EH11AA", "address": "1 River Road"}
+evidence = sync.identity_evidence(identity_person, identity_local, {}, datetime.date(2026, 12, 23))
+assert evidence["automatic"] and set(evidence["matched"]) == {"name", "date of birth", "Paddle Scotland number", "email", "phone", "postcode", "address"}
+assert not sync.identity_evidence(identity_person, {**identity_local, "dob": ""}, {}, datetime.date(2026, 12, 23))["automatic"], "name alone needs review"
+assert "date of birth" in sync.identity_evidence(identity_person, {**identity_local, "dob": "1989-05-05"}, {}, datetime.date(2026, 12, 23))["conflicts"]
+assert "email" in sync.identity_evidence(identity_person, {**identity_local, "email": "changed@example.test"}, {}, datetime.date(2026, 12, 23))["conflicts"]
+for field, value in (("phone", "07700 900999"), ("postcode", "EH2 2AA"), ("address", "2 Other Road")):
+    assert field in sync.identity_evidence(identity_person, {**identity_local, field: value}, {}, datetime.date(2026, 12, 23))["conflicts"]
+assert "JustGo account" in sync.identity_evidence(identity_person, {**identity_local, "justgoMemberId": str(uuid.uuid4())}, {}, datetime.date(2026, 12, 23))["conflicts"]
+junior_identity = {**identity_person, "dob": "2015-01-01", "guardian": {"firstName": "Pat", "lastName": "Parent", "email": "parent@example.test"}}
+junior_local = {"firstName": "Alex", "lastName": "Example", "dob": "2015-01-01"}
+assert sync.identity_evidence(junior_identity, junior_local, {"email": "parent@example.test", "phone": "0123456789"}, datetime.date(2026, 12, 23))["automatic"], \
+    "a guardian's phone is not compared with a junior's own phone"
+class IdentityDocument:
+    def __init__(self, member_id, fields):
+        self.id, self.fields = member_id, fields
+
+    def to_dict(self):
+        return self.fields
+
+exact = IdentityDocument("exact", identity_local)
+weak = IdentityDocument("weak", {"firstName": "Alex", "lastName": "Example"})
+assert sync.identity_candidates(identity_person, [exact], {}, datetime.date(2026, 12, 23))["match"].id == "exact"
+assert sync.identity_candidates(identity_person, [weak], {}, datetime.date(2026, 12, 23))["review"][0]["document"].id == "weak"
+partial = IdentityDocument("partial", {"firstName": "Alex", "dob": "1988-05-05"})
+assert sync.identity_candidates(identity_person, [partial], {}, datetime.date(2026, 12, 23))["review"][0]["document"].id == "partial"
+different_sibling = IdentityDocument("sibling", {"firstName": "Different", "lastName": "Example", "dob": "1990-01-01", "email": "alex@example.test"})
+assert not sync.identity_candidates(identity_person, [different_sibling], {}, datetime.date(2026, 12, 23))["review"], \
+    "a shared family email and surname do not make a different birth date a match"
+conflicting_number = IdentityDocument("other", {"firstName": "Other", "lastName": "Person", "affiliationNumber": identity_person["number"]})
+assert len(sync.identity_candidates(identity_person, [exact, conflicting_number], {}, datetime.date(2026, 12, 23))["review"]) == 2, \
+    "a conflicting number must not be bypassed by another person's matching name and date of birth"
+assert not sync.identity_candidates(identity_person, [], {}, datetime.date(2026, 12, 23))["review"]
+
 ids = {key: str(uuid.uuid4()) for key in ("alex", "ahead", "new", "junior", "missing", "gone", "bad")}
 far, past = datetime.date(2099, 3, 1), datetime.date(2020, 3, 1)
 people = [
-    person(number_existing, "Alex", "Tester", "1988-05-05", alex_email, far, ids["alex"], phone="07111 111111", address="99 JustGo Rd", postcode="EH9 9JG"),
+    person(number_existing, "Alex", "Tester", "1988-05-05", alex_email, far, ids["alex"], phone="07700 900111", address="1 River Road, Edinburgh", postcode="EH1 1AA"),
     person(number_ahead, "Ada", "Ahead", "1985-03-03", ahead_email, past, ids["ahead"], status="expired"),
     person(number_new, "New", "Person", "1990-02-01", new_email, past, ids["new"], status="expired", phone="07333 333333", address="5 Sync Street", postcode="EH5 5SS"),
     person(number_junior, "Young", "Member", "2015-02-01", f"child.{run}@example.test", far, ids["junior"],
@@ -182,7 +219,7 @@ assert held["status"] == "Suspended" and held["justgoSyncStatus"] == "pending" a
 
 family_email = f"family.{run}@example.test"
 family_parent = make_person(f"{base}8", "Pat", "Family", "1980-01-02", family_email, far, str(uuid.uuid4()))
-family_child = make_person(f"{base}9", "Young", "Family", "2015-02-01", "", far, str(uuid.uuid4()),
+family_child = make_person(f"{base}9", "Little", "Family", "2015-02-01", "", far, str(uuid.uuid4()),
                             guardian={"firstName": "Pat", "lastName": "Family", "email": family_email})
 other_adult = make_person(f"{base}0", "Riley", "Other", "1981-02-03", family_email, far, str(uuid.uuid4()))
 family_snapshot = {"people": [family_child, other_adult, family_parent], "problems": [],
@@ -208,6 +245,43 @@ for record in (family_parent_record, family_child_record, other_adult_record):
     household_id = record.to_dict()["householdId"]
     record.reference.delete()
     sync.db.collection("households").document(household_id).delete()
+
+review_db = gcf.Client(project=f"demo-fcc-identity-review-{run}", credentials=AnonymousCredentials())
+sync.db = review_db
+review_members = review_db.collection("memberships")
+weak_person = make_person(f"{base}60", "Plausible", "Person", "1980-01-02", f"plausible.{run}@example.test", far, str(uuid.uuid4()))
+weak_reference = review_members.document("M0042")
+weak_reference.set({"firstName": "Plausible", "lastName": "Person", "email": weak_person["email"], "contactOnly": True})
+weak_snapshot = {"people": [weak_person], "problems": [], "listedIds": {weak_person["memberId"]}}
+for _ in range(2):
+    asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+    assert len(list(review_members.stream())) == 1 and "justgoMemberId" not in weak_reference.get().to_dict(), "a name-only match must not link or duplicate"
+    entry = review_db.collection("attention").document(f"justgo-identity-live-{weak_person['memberId']}").get().to_dict()
+    assert entry["open"] and entry["data"]["candidates"][0]["memberId"] == "M0042" and "name" in entry["data"]["candidates"][0]["matched"]
+assert entry["occurrences"] == 2, "repeat runs update one review entry"
+weak_reference.update({"dob": weak_person["dob"]})
+asyncio.run(sync.sync_snapshot_to_firestore(weak_snapshot, live_confirmed=True))
+assert weak_reference.get().to_dict()["status"] == "active"
+assert review_db.collection("attention").document(f"justgo-identity-live-{weak_person['memberId']}").get().to_dict()["open"] is False, \
+    "a review settles when the corrected records meet the automatic match rule"
+first = make_person(f"{base}61", "Similar", "Person", "1982-02-02", f"first.{run}@example.test", far, str(uuid.uuid4()))
+second = make_person(f"{base}62", "Similar", "Person", "1982-02-02", f"second.{run}@example.test", far, str(uuid.uuid4()))
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [first, second], "problems": [], "listedIds": {first["memberId"], second["memberId"]}}, live_confirmed=True))
+similar = list(review_members.where("firstName", "==", "Similar").stream())
+assert len(similar) == 1, "similar source records in one run must not create duplicates"
+same_run_review = review_db.collection("attention").document(f"justgo-identity-live-{second['memberId']}").get().to_dict()
+assert same_run_review["open"] and same_run_review["data"]["candidates"][0]["memberId"] == similar[0].id
+single = review_members.document("single-existing")
+single.set({"firstName": "Single", "lastName": "Holder", "dob": "1983-03-03"})
+first_link = make_person(f"{base}63", "Single", "Holder", "1983-03-03", f"link1.{run}@example.test", far, str(uuid.uuid4()))
+second_link = make_person(f"{base}64", "Single", "Holder", "1983-03-03", f"link2.{run}@example.test", far, str(uuid.uuid4()))
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [first_link, second_link], "problems": [],
+                                             "listedIds": {first_link["memberId"], second_link["memberId"]}}, live_confirmed=True))
+assert single.get().to_dict()["justgoMemberId"] == first_link["memberId"], "a second source person cannot replace a link made earlier in the run"
+assert review_db.collection("attention").document(f"justgo-identity-live-{second_link['memberId']}").get().to_dict()["open"] is True
+for collection in ("memberships", "households", "counters", "settings", "attention"):
+    for document in review_db.collection(collection).stream():
+        document.reference.delete()
 
 live_db = gcf.Client(project=f"demo-fcc-live-transition-{run}", credentials=AnonymousCredentials())
 sync.db = live_db
@@ -249,16 +323,44 @@ inconsistent_ref.set({"source": "justgo-sandbox", "contactOnly": True, "firstNam
                       "affiliationNumber": inconsistent["number"]})
 asyncio.run(sync.sync_snapshot_to_firestore({"people": [inconsistent], "problems": [], "listedIds": {inconsistent["memberId"]}}, live_confirmed=True))
 assert inconsistent_ref.get().to_dict()["contactOnly"] is True and inconsistent_ref.get().to_dict()["status"] == "Suspended"
-conflict = make_person(f"{base}44", "Wrong", "Contact", "1980-01-02", f"conflict.{run}@example.test", far, str(uuid.uuid4()))
+conflict = make_person(f"{base}44", "Wrong", "Distinct", "1980-01-02", f"conflict.{run}@example.test", far, str(uuid.uuid4()))
 conflict_ref = live_members.document("Conflict")
-conflict_ref.set({"source": "justgo-sandbox", "contactOnly": True, "firstName": "Different", "lastName": "Contact",
+conflict_ref.set({"source": "justgo-sandbox", "contactOnly": True, "firstName": "Different", "lastName": "Distinct",
                   "dob": conflict["dob"], "email": conflict["email"], "affiliationNumber": conflict["number"]})
-try:
-    asyncio.run(sync.sync_snapshot_to_firestore({"people": [conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
-    raise AssertionError("a number match with a different name must not activate a contact")
-except sync.JustGoError:
-    pass
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
 assert conflict_ref.get().to_dict()["contactOnly"] is True and "status" not in conflict_ref.get().to_dict()
+conflict_review = live_db.collection("attention").document(f"justgo-identity-live-{conflict['memberId']}").get().to_dict()
+assert conflict_review["open"] and conflict_review["data"]["candidates"][0]["memberId"] == "Conflict"
+assert "name" in conflict_review["data"]["candidates"][0]["conflicts"]
+conflict_review_ref = live_db.collection("attention").document(f"justgo-identity-live-{conflict['memberId']}")
+
+def approve_conflict():
+    review = conflict_review_ref.get().to_dict()
+    candidate = review["data"]["candidates"][0]
+    conflict_review_ref.update({"open": False, "data.approvedMatch": {"memberId": candidate["memberId"],
+        "memberVersion": candidate["memberVersion"], "householdId": candidate["householdId"], "householdVersion": candidate["householdVersion"],
+        "localIdentityVersion": candidate["localIdentityVersion"], "candidateIds": [entry["memberId"] for entry in review["data"]["candidates"]]}})
+
+approve_conflict()
+conflict_ref.update({"phone": "07700 900999"})
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
+assert conflict_ref.get().to_dict()["contactOnly"] is True and conflict_review_ref.get().to_dict()["open"] is True, \
+    "a changed local record invalidates the approval"
+approve_conflict()
+changed_conflict = {**conflict, "email": f"changed.{run}@example.test"}
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [changed_conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
+assert conflict_ref.get().to_dict()["contactOnly"] is True and conflict_review_ref.get().to_dict()["open"] is True, \
+    "a changed JustGo identity invalidates the approval"
+approve_conflict()
+for _ in range(2):
+    asyncio.run(sync.sync_snapshot_to_firestore({"people": [changed_conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
+    assert conflict_ref.get().to_dict()["status"] == "active" and "contactOnly" not in conflict_ref.get().to_dict()
+    review_state = conflict_review_ref.get().to_dict()
+    assert review_state["open"] is False, "a verified, unchanged match remains approved on repeated syncs"
+live_members.document("NewCandidate").set({"firstName": changed_conflict["firstName"], "lastName": changed_conflict["lastName"],
+                                           "dob": changed_conflict["dob"], "email": f"other-candidate.{run}@example.test"})
+asyncio.run(sync.sync_snapshot_to_firestore({"people": [changed_conflict], "problems": [], "listedIds": {conflict["memberId"]}}, live_confirmed=True))
+assert conflict_review_ref.get().to_dict()["open"] is True, "a new plausible candidate invalidates the earlier approval"
 live_members.document("Active").update({"contactOnly": True, "membershipAccessEndsAt": datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)})
 try:
     asyncio.run(sync.sync_snapshot_to_firestore({"people": [live_people[0]], "problems": [], "listedIds": {live_people[0]["memberId"]}}, live_confirmed=True))
@@ -266,7 +368,7 @@ try:
 except sync.JustGoError:
     pass
 assert live_members.document("Active").get().to_dict()["contactOnly"] is True
-for collection in ("memberships", "settings"):
+for collection in ("memberships", "settings", "attention"):
     for document in live_db.collection(collection).stream():
         document.reference.delete()
 
@@ -311,9 +413,9 @@ for collection in ("memberships", "households", "counters"):
 
 committee_db = gcf.Client(project=f"demo-fcc-committee-{run}", credentials=AnonymousCredentials())
 sync.db = committee_db
-committee_people = [make_person(f"{base}{20 + index}", f"Committee{index}", "Tester", "1980-01-02",
+committee_people = [make_person(f"{base}{20 + index}", f"Committee{index}", "Tester", f"1980-01-{index:02d}",
                                f"committee{index}.{run}@example.test", far, str(uuid.uuid4())) for index in range(1, 9)]
-regular = make_person(f"{base}30", "Regular", "Tester", "1980-01-02", f"regular.{run}@example.test", far, str(uuid.uuid4()))
+regular = make_person(f"{base}30", "Regular", "Tester", "1979-02-02", f"regular.{run}@example.test", far, str(uuid.uuid4()))
 committee_snapshot = {"people": [regular, *reversed(committee_people)], "problems": [],
                       "listedIds": {person["memberId"] for person in [regular, *committee_people]}}
 committee_map = {f"M{index:04d}": {"firstName": f"COMMITTEE{index}", "lastName": "tester"} for index in range(1, 9)}
@@ -342,6 +444,15 @@ try:
 except sync.JustGoError:
     pass
 assert not list(committee_db.collection("memberships").stream()), "ambiguous mappings fail before writes"
+partial_duplicate = {**committee_people[0], "firstName": "Another", "memberId": str(uuid.uuid4()), "number": f"{base}33",
+                     "email": f"another-duplicate.{run}@example.test"}
+try:
+    asyncio.run(sync.sync_snapshot_to_firestore({**committee_snapshot, "people": [*committee_snapshot["people"], partial_duplicate]},
+                                                sandbox_contacts=True, committee_map=committee_map, history_reviewed=True))
+    raise AssertionError("a plausible committee duplicate must stop the import before writing")
+except sync.JustGoError:
+    pass
+assert not list(committee_db.collection("memberships").stream())
 same_name = {**committee_people[0], "memberId": str(uuid.uuid4()), "number": f"{base}32", "email": f"another.{run}@example.test"}
 try:
     sync.committee_assignments([*committee_people, same_name], committee_map, datetime.date(2026, 12, 23))
