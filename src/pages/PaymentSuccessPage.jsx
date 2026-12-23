@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { apiUrl, apiFetch } from '../utils/api';
+import { trackShopPurchase } from '../utils/adConversions';
 import PurchaseReceipt from '../components/PurchaseReceipt';
 import { takeReceiptParams } from '../utils/receiptSession';
 
@@ -60,7 +61,10 @@ export default function PaymentSuccessPage({ onPaymentConfirmed, onReturnToBaske
             const receiptResponse = await apiFetch(apiUrl(`/api/checkout-receipt?session_id=${encodeURIComponent(sessionId)}&receipt_token=${encodeURIComponent(receiptToken)}`), { cache: 'no-store' });
             const receiptResult = await receiptResponse.json();
             if (!receiptResponse.ok) throw new Error(receiptResult.error || 'Could not load receipt.');
-            if (active) setReceipt(receiptResult);
+            if (active) {
+              setReceipt(receiptResult);
+              trackShopPurchase(receiptResult.receipt);
+            }
           } catch {
             if (active) setReceiptUnavailable(true);
           }

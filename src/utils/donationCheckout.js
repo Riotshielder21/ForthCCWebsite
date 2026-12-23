@@ -27,8 +27,13 @@ export function donationCheckoutUrl(campaignUrl, amount, origin) {
   url.searchParams.set('amount', amount.toFixed(2));
   url.searchParams.set('currency', 'GBP');
   url.searchParams.set('reference', 'AccessProjectWeb');
-  url.searchParams.set('exitUrl', `${origin}${DONATION_THANKS_PATH}?jgDonationId=${DONATION_ID_PLACEHOLDER}`);
+  url.searchParams.set('exitUrl', `${origin}${DONATION_THANKS_PATH}?amount=${amount.toFixed(2)}&jgDonationId=${DONATION_ID_PLACEHOLDER}`);
   return url.href;
+}
+
+/** The amount chosen on our donate page, carried through JustGiving's return link; the donor may change it there. */
+export function donationAmountFrom(search) {
+  return parseDonationAmount(new URLSearchParams(search).get('amount'));
 }
 
 /** JustGiving donation IDs are numeric; an unreplaced placeholder or anything else is ignored. */
