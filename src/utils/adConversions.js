@@ -4,8 +4,7 @@ import { analyticsAllowed } from './analyticsConsent.js';
 export const GOOGLE_ADS_ID = 'AW-18649984465';
 export const ADS_CONVERSION_LABELS = {
   purchase: 'Y46OCMnPpNIdENHbgL1F',
-  // "Access-Donation" conversion action; until its label is set, donations reach Google Ads only via GA4.
-  donation: ''
+  donation: 'ybziCP_K_9IdENHbgL1F'
 };
 export const DONATION_ITEM_NAME = 'Access Project donation';
 
