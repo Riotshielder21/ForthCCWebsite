@@ -254,9 +254,9 @@ test('on a phone, the donation page takes ad visits to a pre-filled checkout wit
   await expect(page).toHaveURL((url) => url.href.startsWith(SDI_CHECKOUT));
   const checkout = new URL(page.url());
   expect(checkout.searchParams.get('amount')).toBe('15.50');
-  expect(checkout.searchParams.get('exitUrl')).toBe('http://127.0.0.1:4175/access-project-thank-you?jgDonationId=JUSTGIVING-DONATION-ID');
+  expect(checkout.searchParams.get('exitUrl')).toBe('http://127.0.0.1:4175/access-project-thank-you?amount=15.50&jgDonationId=JUSTGIVING-DONATION-ID');
 
-  await page.goto('/access-project-thank-you?jgDonationId=1234567');
+  await page.goto('/access-project-thank-you?amount=15.50&jgDonationId=1234567');
   await expect(page.locator('#donation-thanks-heading')).toBeVisible();
   await expect(page.locator('main')).toContainText('1234567');
   await expect(page).toHaveURL(/\/access-project-thank-you$/);

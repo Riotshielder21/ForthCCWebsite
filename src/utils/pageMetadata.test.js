@@ -23,6 +23,7 @@ test('public pages have unique titles, descriptions and canonical URLs; private 
     assert.equal(pageMetadata(page).robots, 'noindex, nofollow');
     assert.equal(pageMetadata(page).canonical, null);
   }
+  for (const page of Object.keys(PRIVATE_ROUTES)) assert.doesNotMatch(pageMetadata(page).title, /^Page not found/, page);
 });
 
 test('sitemap contains exactly public routes and robots references it', () => {

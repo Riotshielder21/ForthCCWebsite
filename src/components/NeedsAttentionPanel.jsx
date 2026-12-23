@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw, RotateCcw, Check, Mail } from 'lucide-react';
+import { AlertTriangle, Bell, RefreshCw, RotateCcw, Check, Mail } from 'lucide-react';
 import { apiUrl, apiFetch } from '../utils/api';
 
 const when = (value) => value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -105,6 +105,15 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
     finally { setBusy(''); }
   };
 
+  if (!error && !entries.length) {
+    return <section className="NeedsAttentionClear" aria-label="Needs attention">
+      {message && <p className="StatusTextSuccess" role="status">{message}</p>}
+      <button type="button" className="EditorIconButton NeedsAttentionBell" disabled={loading} onClick={load}
+        title={loading ? 'Checking for alerts…' : 'Nothing needs attention. Check again'}
+        aria-label={loading ? 'Checking for alerts' : 'Nothing needs attention. Check again'}><Bell size={16} /></button>
+    </section>;
+  }
+
   return <section className="NeedsAttention" aria-labelledby="needs-attention-heading">
     <header className="NeedsAttentionHeader">
       <button type="button" className="NeedsAttentionToggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -114,8 +123,6 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord }) {
     </header>
     {message && <p className="StatusTextSuccess" role="status">{message}</p>}
     {error && <p className="StatusTextError" role="alert">{error}</p>}
-    {open && loading && <p role="status">Checking for alerts...</p>}
-    {open && !loading && !error && !entries.length && <p className="StatusTextSuccess" role="status">Nothing needs attention.</p>}
     {open && entries.length > 0 && <ul className="NeedsAttentionList">
       {entries.map((entry) => <li key={entry.id} className="NeedsAttentionItem">
         <div>
