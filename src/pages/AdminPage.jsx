@@ -52,6 +52,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
   const editor = usePageEditor();
   const { adminUser, authReady, authError, authRetrying, retryAuth } = editor;
   const [attentionCount, setAttentionCount] = useState(0);
+  const [signingIn, setSigningIn] = useState(false);
   useEffect(() => {
     if (!adminUser) return undefined;
     let current = true;
@@ -144,11 +145,15 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
   }));
 
   const handleLogin = async () => {
+    if (signingIn) return;
     setError('');
+    setSigningIn(true);
     try {
       await editor.login();
     } catch (loginError) {
       setError(loginError.message || 'Sign-in failed. Check the account and admin access.');
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -318,7 +323,7 @@ export default function AdminPage({ products, onNavigate, tripDiscounts }) {
           <form onSubmit={(event) => { event.preventDefault(); handleLogin(); }} className="SpaceY4">
             {(authError || error) && <p className="StatusText StatusTextError" role="alert">{authError || error}</p>}
             {authError && <button className="EditorCommand" type="button" disabled={authRetrying} onClick={retryAuth}>{authRetrying ? 'Retrying session…' : 'Retry existing session'}</button>}
-            <button className="FormSubmitButton" type="submit">{import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true' ? 'Sign in as local test admin' : 'Continue with Google'}</button>
+            <button className="FormSubmitButton" type="submit" disabled={signingIn}>{signingIn ? 'Finish signing in the Google window…' : import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true' ? 'Sign in as local test admin' : 'Continue with Google'}</button>
           </form>
         </div>
       </div>
