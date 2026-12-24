@@ -3023,6 +3023,31 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   assert.equal((await call('GET', `/api/renewal-confirmation/${'0'.repeat(64)}`, { headers: january })).status, 404);
 });
 
+await test('Confirm all continues recurring billing and opens a service-only basket for a JustGo-renewed member', async () => {
+  const payer = email('justgo-service-confirm-all');
+  const details = adultDetails({ firstName: 'June', lastName: 'JustGo', email: payer });
+  const order = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub', 'boat-hire'], [details]), 'this'),
+    { billingMode: 'monthly' }, autumn));
+  const [memberId] = order.membershipIds;
+  const [subscriptionId] = order.stripeSubscriptionIds;
+  await db.collection('memberships').doc(memberId).update({ renewalMethod: 'justgo', externalMembershipRenewal: { verifiedBy: 'staff@example.test' } });
+
+  assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
+  const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
+  assert.match(mail.html, /Confirm all and go to the basket/);
+  assert.match(mail.html, /Renew services for/);
+  assert.doesNotMatch(mail.html, /CLUB MEMBERSHIP/);
+  const [, confirmationKey, basketToken] = /\/subscription\?all=([a-f0-9]{64})&basket=([a-f0-9]{64})/.exec(mail.body);
+  const confirmed = await call('POST', `/api/renewal-confirmation/${confirmationKey}`, { body: {}, headers: january });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  assert.equal(confirmed.json.subscriptions[0].status, 'confirmed', 'Confirm all confirms recurring billing');
+  const basket = await call('GET', `/api/renewals/${basketToken}`, { headers: january });
+  assert.equal(basket.status, 200, basket.text);
+  assert.deepEqual(basket.json.items.map((item) => item.id), ['boat-hire'], 'the prefilled basket contains services only');
+  assert.equal(basket.json.people.length, 1);
+  assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().continuation.status, 'confirmed');
+});
+
 await test('next club year\'s price is quoted and charged for next year, this year\'s still applies in January, and it is the price from 1 March', async () => {
   const gold = db.collection('products').doc('gold-sub');
   await gold.update({ nextYearPrice: 35, nextYearPriceFrom: autumnYear + 1 });
