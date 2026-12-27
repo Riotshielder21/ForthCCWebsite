@@ -1,6 +1,7 @@
 {
   "title": "Disciplines",
   "intro": "From competitive racing to relaxed touring, Forth Canoe Club covers a wide range of paddling disciplines. All Single day sessions led or coached are included in the Session subscriptions.",
+  "communityBody": "Club members can join our WhatsApp community, where paddlers discuss session details and plan trips. You don't need to be a member to try up to three free sessions. Please [get in touch](/contact-us) first if you can, or come along to a regular session.",
   "slalomTitle": "Slalom",
   "slalomBody": "Navigate downstream through hanging gates against the clock.\nA technical challenge that develops precise boat control. Included in session subscriptions.",
   "poloTitle": "Canoe Polo",
@@ -14,7 +15,7 @@
   "surfTitle": "Surf Kayaking",
   "surfBody": "Ride sea swells and enjoy coastal paddling. FCC has produced world-class surf kayakers including Neil Baxter. Feel the adrenaline and fresh sea air.",
   "canoeTitle": "Open Canoeing",
-  "canoeBody": "Hi David, try writing a description here as an admin",
+  "canoeBody": "From developing skills on the canal, to river trips, to multi-day adventures, our canoeists get up to all sorts.",
   "paddleboardingTitle": "",
   "paddleboardingBody": "",
   "supportedTitle": "Supported and adaptive paddling",
