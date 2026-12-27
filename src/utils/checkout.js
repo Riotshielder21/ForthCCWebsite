@@ -109,7 +109,7 @@ export const returningVerificationMatches = (person, email) => !person.returning
 
 // Boxes ticked from the matched record go with the match, so they never carry over to someone else.
 export const invalidatePersonVerification = (person) => ({
-  ...person, verifiedDob: '', verifiedEmail: '', verifiedName: '', volunteerPreview: null, tripHeld: [], sex: '',
+  ...person, verifiedDob: '', verifiedEmail: '', verifiedName: '', volunteerPreview: null, tripHeld: [], sex: '', needsContactReview: false,
   ...(person.prefill ? { prefill: null, disclaimerAccepted: false, photoConsent: false } : {})
 });
 
@@ -367,6 +367,20 @@ export const peopleGrantedMembership = (lines, people) => people.filter((person)
 
 export const normaliseName = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const recordName = (record) => normaliseName(`${record.firstName || ''} ${record.lastName || ''}`);
+
+export const importReviewRequiresStaff = (person, records, matchedId, householdIds = []) => {
+  const name = normaliseName(`${person.firstName || ''} ${person.lastName || ''}`);
+  const email = contactEmail(person);
+  return records.some((record) => {
+    const review = record.importReview || {};
+    if (record.contactOnly !== true || !(review.identityUnconfirmed || review.dateOfBirthUnconfirmed || review.emailUnconfirmed || review.guardianUnconfirmed)) return false;
+    if (matchedId === record.id) return true;
+    if (review.emailUnconfirmed && name && recordName(record) === name) return true;
+    if (matchedId) return false;
+    const sameContact = (email && normaliseName(record.email) === email) || householdIds.includes(record.householdId);
+    return Boolean(sameContact && (review.identityUnconfirmed || (name && recordName(record) === name)));
+  });
+};
 
 const bestRecord = (records, now) => records.find((record) => record.status === 'active' && !(record.validUntil && record.validUntil <= now)) || records[0] || null;
 

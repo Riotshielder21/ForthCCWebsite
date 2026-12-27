@@ -32,15 +32,18 @@ export const renewalRound = (now = new Date()) => {
 };
 
 /**
- * Website members whose cover ends with this club year and who have not renewed (JustGo members renew there). Anyone
- * already holding next year's membership is never emailed, even if they chose not to renew this year's extras.
+ * Members whose cover ends this club year and whose membership is renewed through the website or was verified by staff
+ * as requiring a basket renewal. Anyone already holding next year's membership is never emailed for membership.
  */
 export const needsRenewal = (member, now = new Date()) => {
   const clubYear = clubYearOf(now);
   const end = clubYearDates(clubYear).end.getTime();
   const validUntil = millis(member?.validUntil);
+  const verifiedBasket = Boolean(member?.basketMembershipRenewal?.verifiedBy) && !member?.stripeMembershipSubscriptionId
+    && !(member?.subscriptionItems || []).some((item) => item.membershipAutoRenew === true && subscriptionCoversYear(item, clubYear + 1));
   return !(member?.membershipAccessEndsAt !== undefined && millis(member.membershipAccessEndsAt) <= now.getTime())
-    && /^active$/i.test(String(member?.status || '')) && member.renewalMethod === 'website' && member.contactOnly !== true && !member.externalMembershipRenewal
+    && /^active$/i.test(String(member?.status || '')) && (member.renewalMethod === 'website' || verifiedBasket)
+    && member.contactOnly !== true && !member.externalMembershipRenewal
     && validUntil > now.getTime() && validUntil <= end + 24 * 60 * 60 * 1000
     && !(member.clubYears || []).map(Number).includes(clubYear + 1);
 };
@@ -105,7 +108,7 @@ export const renewalBasket = (unordered, catalog, clubYear, makeId) => {
     items.push({ id: product.id, lineId });
     holders.forEach((person) => { person.lineIds.push(lineId); });
   };
-  const membershipRenews = (member) => Boolean(member.externalMembershipRenewal) || (member.subscriptionItems || []).some((item) =>
+  const membershipRenews = (member) => Boolean(member.externalMembershipRenewal || member.stripeMembershipSubscriptionId) || (member.subscriptionItems || []).some((item) =>
     item.membershipAutoRenew === true && subscriptionCoversYear(item, clubYear + 1));
   const family = membershipProduct(catalog, 'family');
   const familyHolders = family ? people.filter((_, index) => members[index].membershipTier === 'family' && !membershipRenews(members[index])) : [];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toPence, toPounds, newOrderGroups, orderPersonReference, resolvedOrderPerson, UNRESOLVED_PERSON_NAME } from './orders.js';
+import { toPence, toPounds, newOrderGroups, orderPersonReference, resolvedOrderPerson, orderDisplayId, UNRESOLVED_PERSON_NAME } from './orders.js';
 
 test('order money converts between pounds and whole pence without float drift', () => {
   assert.equal(toPence(19.99), 1999);
@@ -9,6 +9,12 @@ test('order money converts between pounds and whole pence without float drift', 
   assert.equal(toPence(undefined), 0);
   assert.equal(toPounds(1999), 19.99);
   assert.equal(toPounds(undefined), 0);
+});
+
+test('Humanitix orders display their source reference while other orders retain their record ID', () => {
+  assert.equal(orderDisplayId('humanitix-long-id', { importSource: 'humanitix', payment: { reference: 'K4QGW9TR' } }), 'K4QGW9TR');
+  assert.equal(orderDisplayId('FCC-123', { payment: { reference: 'K4QGW9TR' } }), 'FCC-123');
+  assert.equal(orderDisplayId('humanitix-long-id', { importSource: 'humanitix', payment: { reference: '../invalid' } }), 'humanitix-long-id');
 });
 
 test('new orders start with empty Stripe, fulfilment and payment-failure groups', () => {

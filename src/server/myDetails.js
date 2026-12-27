@@ -3,15 +3,15 @@ import { rateLimit } from './rateLimit.js';
 import { membershipActivity } from '../utils/membership.js';
 import { memberIsJunior } from '../utils/households.js';
 import { CODE_TTL_MS, createSessionToken, isCodeEmail, maskedRecoveryEmail, normaliseCodeEmail, sha256 } from '../utils/emailCodes.js';
-import { validateDetailsUpdate, changedFields, managedByJustgo } from '../utils/myDetails.js';
+import { validateDetailsUpdate, validateEmergencyContact, contactReviewComplete, importedIdentityNeedsStaff, changedFields, managedByJustgo } from '../utils/myDetails.js';
 import { buildLinkedReceipt } from '../utils/receipt.js';
 import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
 import { activeSubscriptionItems, continuationLabel, itemPrice } from '../utils/subscriptions.js';
 import { resolveOrderPeople } from './orderPeople.js';
 import { loadCheckoutConsent } from './policies.js';
 import { loadNotices } from './notices.js';
-import { noticeVersionMap } from '../utils/notices.js';
-import { noticeVersionEntries, photoConsentRecord, photoHistoryAdditions, wordingMatches } from '../utils/consents.js';
+import { checkNoticeAgreement, noticeVersionMap } from '../utils/notices.js';
+import { consentPrefill, noticeVersionEntries, photoConsentRecord, photoHistoryAdditions, wordingMatches } from '../utils/consents.js';
 import { cancellationRequestEmail } from '../utils/subscriptionCancellationEmails.js';
 import { isSexOption } from '../utils/sex.js';
 import { isValidPersonName, normaliseName } from '../utils/personalDetails.js';
@@ -98,16 +98,19 @@ export const updateStripeCustomerEmails = async (request, subscriptions, email) 
 /** Members verify their email with a code, then view and update their household's contact details. */
 export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripeRequest, raiseAttention = async () => {}, live = () => false }) => {
   const households = () => db().collection('households');
-  const householdsFor = async (email) => (await households().where('email', '==', email).limit(10).get()).docs;
+  const householdsFor = async (email) => (await households().where('email', '==', email).limit(11).get()).docs;
   const peopleIn = async (householdId) => (await db().collection('memberships').where('householdId', '==', householdId).limit(20).get()).docs;
   // A code is only sent when the date of birth matches someone in a household that uses this email.
   emailCodes.allowPurpose('details', async (email, req) => {
     const dob = typeof req.body?.dob === 'string' ? req.body.dob : '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) return false;
-    for (const household of await householdsFor(email)) {
-      if ((await peopleIn(household.id)).some((person) => person.data().dob === dob)) return true;
+    const candidates = await householdsFor(email);
+    if (candidates.length > 10) return false;
+    const matches = [];
+    for (const household of candidates) {
+      if ((await peopleIn(household.id)).some((person) => person.data().dob === dob)) matches.push(household.id);
     }
-    return false;
+    return matches.length === 1 ? { householdId: matches[0] } : false;
   }, 'The email address and/or date of birth do not match a membership or purchase record. Use the email you joined or bought with, and your date of birth or the attendee’s (for example your child’s).');
 
   app.post('/api/membership-recovery', rateLimit(5, 60 * 1000), async (req, res) => {
@@ -185,10 +188,11 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     }
   });
   /** Paid orders with this email since renewals opened for the current club year, as the same limited receipt the emailed link shows. */
-  const purchasesFor = async (email) => {
+  const purchasesFor = async (email, memberIds) => {
     const start = clubYearDates(clubYearOf() - 1).renewalOpens;
     const orders = (await db().collection('orders').where('email', '==', email).limit(100).get()).docs
-      .filter((order) => order.data().status === 'paid' && order.data().createdAt?.toDate?.() >= start)
+      .filter((order) => order.data().status === 'paid' && order.data().createdAt?.toDate?.() >= start
+        && order.data().people?.length && order.data().people.every((person) => memberIds.has(person.membershipId)))
       .sort((a, b) => b.data().createdAt.toMillis() - a.data().createdAt.toMillis());
     const resolved = await resolveOrderPeople(db(), orders.map((order) => order.data()));
     return orders.map((order, index) => ({ ...buildLinkedReceipt(order.id, resolved[index]), createdAt: order.data().createdAt.toDate() }));
@@ -207,7 +211,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     return [...found.values()].filter((document) => document.data().status === 'active').map((document) => {
       const data = document.data();
       const pays = data.email === email;
-      const items = activeSubscriptionItems(data).filter((item) => (pays || (item.membershipIds || []).some((id) => memberIds.has(id))));
+      const items = activeSubscriptionItems(data).filter((item) => item.membershipIds?.length && item.membershipIds.every((id) => memberIds.has(id)));
       const requested = new Set((data.cancelRequests || []).flatMap((request) => request.lineKeys || []));
       return { subscriptionId: document.id, paidByYou: pays, continuation: pays ? continuationLabel(data) : '',
         items: items.map((item) => ({ key: `${item.orderRef || data.orderRef || ''}/${item.lineId}`, name: item.name || '', names: item.names || [],
@@ -215,34 +219,64 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     }).filter((subscription) => subscription.items.length);
   };
   const describe = async (household) => {
-    const people = await peopleIn(household.id);
+    const [people, consent, notices] = await Promise.all([peopleIn(household.id), loadCheckoutConsent(db(), live()), loadNotices(db())]);
+    const noticeVersions = noticeVersionMap(notices);
     const data = household.data();
     return {
       id: household.id, contactName: data.contactName || '', contactRelationship: data.contactRelationship || '', email: data.email || '',
       phone: data.phone || '', address: data.address || '', postcode: data.postcode || '', emergencyContact: data.emergencyContact || null,
       justgo: people.some((person) => managedByJustgo(person.data())),
+      canEditContacts: people.every((person) => !managedByJustgo(person.data()) || person.data().importReview?.contactUnconfirmed === true),
       people: people.map((person) => {
         const member = person.data();
         const photo = member.consents?.photoVideo?.accepted;
+        const prefill = consentPrefill(member, consent.policies, noticeVersions);
+        const photoCurrent = typeof photo === 'boolean' && member.consents?.photoVideo?.version === consent.policies.photoVideo.version;
+        const needsIdentityReview = importedIdentityNeedsStaff(member);
         return { memberId: person.id, firstName: member.firstName || '', lastName: member.lastName || '', dob: member.dob || '',
           junior: memberIsJunior(member), swimming: member.swimming || '', sex: isSexOption(member.sex) ? member.sex : '',
-          photoConsent: typeof photo === 'boolean' ? photo : null,
-          membership: member.contactOnly ? 'Not a member' : membershipActivity(member) === 'active' ? 'Active member' : 'Membership not active' };
+          photoConsent: typeof photo === 'boolean' ? photo : null, needsContactReview: member.importReview?.contactUnconfirmed === true,
+          needsIdentityReview, needsConsents: !needsIdentityReview && (!prefill.disclaimer || !prefill.notices || !photoCurrent),
+          emergencyContact: member.emergencyContact || (memberIsJunior(member) ? { name: data.contactName || '', relationship: data.contactRelationship || '', phone: data.phone || '' } : data.emergencyContact || null),
+          membership: needsIdentityReview ? 'Needs staff review' : member.contactOnly ? 'Not a member' : membershipActivity(member) === 'active' ? 'Active member' : 'Membership not active' };
       })
     };
   };
   /** The household, if the verified email is its contact address and it may be edited here. */
-  const ownedHousehold = async (req, res, email) => {
-    if (!ID.test(req.params.householdId)) { res.status(400).json({ error: 'Choose a household.' }); return null; }
+  const scopedHousehold = async (session) => {
+    if (!ID.test(session.householdId || '')) return null;
+    const household = await households().doc(session.householdId).get();
+    return household.exists && household.data().email === session.email ? household : null;
+  };
+  const ownedHousehold = async (req, res, session, { allowImportedContactReview = false } = {}) => {
+    if (!ID.test(req.params.householdId) || req.params.householdId !== session.householdId) { res.status(404).json({ error: 'Household not found.' }); return null; }
     const reference = households().doc(req.params.householdId);
     const household = await reference.get();
-    if (!household.exists || household.data().email !== email) { res.status(404).json({ error: 'Household not found.' }); return null; }
-    if ((await peopleIn(household.id)).some((person) => managedByJustgo(person.data()))) {
+    if (!household.exists || household.data().email !== session.email) { res.status(404).json({ error: 'Household not found.' }); return null; }
+    if ((await peopleIn(household.id)).some((person) => managedByJustgo(person.data())
+      && !(allowImportedContactReview && person.data().importReview?.contactUnconfirmed === true))) {
       res.status(409).json({ error: 'Your membership is managed in JustGo. Please update your details in JustGo.' });
       return null;
     }
     return { reference, household };
   };
+  const resolveContactReview = async (session, memberId) => db().runTransaction(async (transaction) => {
+    const householdReference = households().doc(session.householdId);
+    const memberReference = db().collection('memberships').doc(memberId);
+    const [household, member] = await transaction.getAll(householdReference, memberReference);
+    if (!household.exists || household.data().email !== session.email || !member.exists || member.data().householdId !== household.id
+      || !contactReviewComplete(member.data(), household.data())) return;
+    const review = member.data().importReview;
+    const attentionReference = ID.test(review.attentionId || '') ? db().collection('attention').doc(review.attentionId) : null;
+    const attention = attentionReference ? await transaction.get(attentionReference) : null;
+    const at = Timestamp.now();
+    transaction.update(memberReference, { 'importReview.contactUnconfirmed': false, 'importReview.sourceEmergencyPhone': FieldValue.delete(),
+      'importReview.sourceBuyerPhone': FieldValue.delete(), updatedAt: at });
+    if (attention?.exists && attention.data().open && attention.data().kind === 'membership-import' && attention.data().data?.memberId === memberId
+      && !review.identityUnconfirmed && !review.dateOfBirthUnconfirmed && !review.emailUnconfirmed && !review.guardianUnconfirmed) {
+      transaction.update(attentionReference, { open: false, resolvedAt: at, resolvedBy: 'member', resolutionNote: 'Contact details updated by the member.' });
+    }
+  });
 
   app.get('/api/my-details', rateLimit(30, 60 * 1000), async (req, res) => {
     try {
@@ -250,12 +284,57 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
       res.set('Cache-Control', 'no-store');
-      const householdDocs = await householdsFor(session.email);
+      const household = await scopedHousehold(session);
+      if (!household) return res.status(401).json({ error: 'Your code session has ended. Request a new email code.', sessionExpired: true });
+      const householdDocs = [household];
+      const memberIds = new Set((await peopleIn(household.id)).map((person) => person.id));
       res.json({ email: session.email, expiresAt: session.expiresAt, households: await Promise.all(householdDocs.map(describe)),
-        purchases: await purchasesFor(session.email), monthlyPayments: await monthlyPaymentsFor(session.email, householdDocs) });
+        purchases: await purchasesFor(session.email, memberIds), monthlyPayments: await monthlyPaymentsFor(session.email, householdDocs) });
     } catch (error) {
       console.error('Could not load member details:', error.message);
       res.status(500).json({ error: 'Could not load your details.' });
+    }
+  });
+
+  app.put('/api/my-details/:householdId/consents/:memberId', rateLimit(20, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
+      const session = await emailCodes.requireEmailSession(req, res, 'details');
+      if (!session) return;
+      if (!ID.test(req.params.memberId || '') || req.params.householdId !== session.householdId) return res.status(404).json({ error: 'Person not found.' });
+      if (req.body?.disclaimerAccepted !== true || req.body?.noticesAccepted !== true || typeof req.body?.photoConsent !== 'boolean') {
+        return res.status(400).json({ error: 'Accept the disclaimer and notices, and choose a photo consent answer.' });
+      }
+      const consent = await loadCheckoutConsent(db(), live());
+      if (Object.values(consent.policies).some((policy) => !(typeof policy.version === 'string' && policy.version)
+        && !(Number.isInteger(policy.version) && policy.version > 0))) {
+        return res.status(503).json({ error: 'Consent wording is not available yet. Please try again later.' });
+      }
+      if (!wordingMatches(req.body.wording, consent.wording)) return res.status(409).json({ code: 'wording_changed', error: 'The consent wording has changed. Reload the page and try again.' });
+      const notices = checkNoticeAgreement(await loadNotices(db()), req.body.noticeVersions);
+      if (notices.error) return res.status(409).json({ code: notices.code, error: notices.error });
+      const householdReference = households().doc(req.params.householdId);
+      const memberReference = db().collection('memberships').doc(req.params.memberId);
+      const at = Timestamp.now();
+      const saved = await db().runTransaction(async (transaction) => {
+        const [household, member] = await transaction.getAll(householdReference, memberReference);
+        if (!household.exists || household.data().email !== session.email || !member.exists || member.data().householdId !== household.id || importedIdentityNeedsStaff(member.data())) return false;
+        const by = memberIsJunior(member.data()) ? 'guardian' : 'household-contact';
+        const photo = photoConsentRecord({ policy: consent.policies.photoVideo, accepted: req.body.photoConsent, at, by,
+          source: 'my-details', notices: notices.versions });
+        const history = photoHistoryAdditions(member.data().consents, photo);
+        transaction.update(memberReference, { 'consents.disclaimer': { ...consent.policies.disclaimer, acceptedAt: at, by },
+          'consents.notices': { versions: notices.versions, by }, 'consents.photoVideo': photo,
+          ...(history.length ? { 'consents.photoVideoHistory': FieldValue.arrayUnion(...history) } : {}), updatedAt: at });
+        transaction.set(db().collection('selfServiceChanges').doc(), { householdId: household.id, memberId: member.id, fields: ['consents'], at });
+        return true;
+      });
+      if (!saved) return res.status(404).json({ error: 'Person not found in this household.' });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, household: await describe(await householdReference.get()) });
+    } catch (error) {
+      console.error('Could not save member consents:', error.message);
+      res.status(500).json({ error: 'Could not save your consent answers.' });
     }
   });
 
@@ -265,7 +344,9 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
-      const subscription = (await monthlyPaymentsFor(session.email, await householdsFor(session.email)))
+      const household = await scopedHousehold(session);
+      if (!household) return res.status(401).json({ error: 'Your code session has ended. Request a new email code.', sessionExpired: true });
+      const subscription = (await monthlyPaymentsFor(session.email, [household]))
         .find((candidate) => candidate.subscriptionId === req.params.subscriptionId);
       if (!subscription) return res.status(404).json({ error: 'Those subscription payments were not found.' });
       const keys = Array.isArray(req.body?.itemKeys) ? req.body.itemKeys.filter((key) => typeof key === 'string').slice(0, 20) : [];
@@ -300,6 +381,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
       if (!ID.test(req.params.householdId) || !ID.test(req.params.memberId)) return res.status(400).json({ error: 'Choose a person.' });
+      if (req.params.householdId !== session.householdId) return res.status(404).json({ error: 'Household not found.' });
       if (typeof req.body?.accepted !== 'boolean') return res.status(400).json({ error: 'Choose whether to give photo and video consent.' });
       const { accepted } = req.body;
       const consent = await loadCheckoutConsent(db(), live());
@@ -314,7 +396,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       const at = Timestamp.now();
       const changed = await db().runTransaction(async (transaction) => {
         const member = await transaction.get(reference);
-        if (!member.exists || member.data().householdId !== household.id) return null;
+        if (!member.exists || member.data().householdId !== household.id || importedIdentityNeedsStaff(member.data())) return null;
         const record = photoConsentRecord({ policy: policies.photoVideo, accepted, at, by: memberIsJunior(member.data()) ? 'guardian' : 'household-contact',
           source: 'my-details', notices: noticeVersionEntries(noticeVersions) });
         const additions = photoHistoryAdditions(member.data().consents, record);
@@ -332,12 +414,43 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
     }
   });
 
+  app.put('/api/my-details/:householdId/emergency-contact/:memberId', rateLimit(20, 60 * 1000), async (req, res) => {
+    try {
+      if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
+      const session = await emailCodes.requireEmailSession(req, res, 'details');
+      if (!session) return;
+      if (!ID.test(req.params.memberId || '') || req.params.householdId !== session.householdId) return res.status(404).json({ error: 'Person not found.' });
+      const owned = await ownedHousehold(req, res, session, { allowImportedContactReview: true });
+      if (!owned) return;
+      const contact = validateEmergencyContact(req.body);
+      if (contact.error) return res.status(400).json({ error: contact.error });
+      const reference = db().collection('memberships').doc(req.params.memberId);
+      const at = Timestamp.now();
+      const changed = await db().runTransaction(async (transaction) => {
+        const [household, member] = await transaction.getAll(owned.reference, reference);
+        if (!household.exists || household.data().email !== session.email || !member.exists || member.data().householdId !== household.id || importedIdentityNeedsStaff(member.data())) return null;
+        if (JSON.stringify(member.data().emergencyContact || null) === JSON.stringify(contact.value)) return false;
+        transaction.update(reference, { emergencyContact: contact.value, updatedAt: at });
+        transaction.set(db().collection('selfServiceChanges').doc(), { householdId: household.id, memberId: member.id, fields: ['emergencyContact'], at });
+        return true;
+      });
+      if (changed === null) return res.status(404).json({ error: 'Person not found.' });
+      await resolveContactReview(session, req.params.memberId).catch((error) => console.error('Could not complete contact review:', error.message));
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, changed, household: await describe(await owned.reference.get()) });
+    } catch (error) {
+      console.error('Could not update emergency contact:', error.message);
+      res.status(500).json({ error: 'Could not save the emergency contact.' });
+    }
+  });
+
   app.put('/api/my-details/:householdId/sex/:memberId', rateLimit(20, 60 * 1000), async (req, res) => {
     try {
       if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
       if (!ID.test(req.params.householdId) || !ID.test(req.params.memberId)) return res.status(400).json({ error: 'Choose a person.' });
+      if (req.params.householdId !== session.householdId) return res.status(404).json({ error: 'Household not found.' });
       if (typeof req.body?.sex !== 'string' || (req.body.sex !== '' && !isSexOption(req.body.sex))) {
         return res.status(400).json({ error: 'Choose one of the listed Sex options or leave it blank.' });
       }
@@ -348,7 +461,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       const changed = await db().runTransaction(async (transaction) => {
         const [household, member] = await transaction.getAll(householdReference, memberReference);
         if (!household.exists || household.data().email !== session.email) return null;
-        if (!member.exists || member.data().householdId !== household.id) return null;
+        if (!member.exists || member.data().householdId !== household.id || importedIdentityNeedsStaff(member.data())) return null;
         if ((member.data().sex || '') === req.body.sex) return false;
         transaction.update(memberReference, {
           sex: req.body.sex ? req.body.sex : FieldValue.delete(),
@@ -373,7 +486,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
-      const owned = await ownedHousehold(req, res, session.email);
+      const owned = await ownedHousehold(req, res, session, { allowImportedContactReview: true });
       if (!owned) return;
       const { error, value } = validateDetailsUpdate(req.body, owned.household.data());
       if (error) return res.status(400).json({ error });
@@ -382,6 +495,8 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
         await owned.reference.update({ ...value, updatedAt: Timestamp.now(), updatedBy: 'self-service' });
         await db().collection('selfServiceChanges').add({ householdId: owned.household.id, fields, at: Timestamp.now() });
       }
+      await Promise.all((await peopleIn(owned.household.id)).map((person) => resolveContactReview(session, person.id)
+        .catch((error) => console.error('Could not complete contact review:', error.message))));
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, changed: fields, household: await describe(await owned.reference.get()) });
     } catch (error) {
@@ -395,7 +510,7 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
-      const owned = await ownedHousehold(req, res, session.email);
+      const owned = await ownedHousehold(req, res, session);
       if (!owned) return;
       const newEmail = normaliseCodeEmail(req.body?.newEmail);
       if (!isCodeEmail(newEmail) || newEmail === session.email) return res.status(400).json({ error: 'Enter a different, valid email address.' });
@@ -413,15 +528,24 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
       if (!db()) return res.status(503).json({ error: 'Member details are not available right now.' });
       const session = await emailCodes.requireEmailSession(req, res, 'details');
       if (!session) return;
-      const owned = await ownedHousehold(req, res, session.email);
+      const owned = await ownedHousehold(req, res, session);
       if (!owned) return;
       const newEmail = normaliseCodeEmail(req.body?.newEmail);
       const record = isCodeEmail(newEmail) ? await emailCodes.consumeCode('email-change', newEmail, String(req.body?.code || '').trim()) : null;
       if (!record || record.householdId !== owned.household.id || record.fromEmail !== session.email) {
         return res.status(400).json({ error: 'That code is wrong or has expired. Request a new code if needed.' });
       }
-      const payerSubscriptions = (await db().collection('subscriptions').where('email', '==', session.email).limit(100).get()).docs
+      const people = await peopleIn(owned.household.id);
+      const memberIds = new Set(people.map((person) => person.id));
+      const activePayerSubscriptions = (await db().collection('subscriptions').where('email', '==', session.email).limit(100).get()).docs
         .filter((document) => document.data().status === 'active');
+      if (activePayerSubscriptions.length && (await householdsFor(session.email)).some((household) => household.id !== owned.household.id)) {
+        return res.status(409).json({ error: 'This email is shared with another household and has active payments. Please contact the club to change it.' });
+      }
+      const payerSubscriptions = activePayerSubscriptions.filter((document) => (document.data().membershipIds || []).some((id) => memberIds.has(id)));
+      if (payerSubscriptions.some((document) => document.data().membershipIds.some((id) => !memberIds.has(id)))) {
+        return res.status(409).json({ error: 'A subscription also covers another household. Please contact the club to change this email.' });
+      }
       if (payerSubscriptions.length) {
         try {
           if (!stripeRequest) throw new Error('Stripe is not configured.');
@@ -435,7 +559,6 @@ export const registerMyDetailsRoutes = (app, { db, sendEmail, emailCodes, stripe
         }
       }
       // Keep the club record and its active billing mirrors consistent after Stripe accepts the new email.
-      const people = await peopleIn(owned.household.id);
       const at = Timestamp.now();
       const batch = db().batch();
       batch.update(owned.reference, { email: newEmail, updatedAt: at, updatedBy: 'self-service' });

@@ -3,14 +3,15 @@ import { loadEmailSession, clearEmailSession, sessionRequest } from '../utils/em
 import { validateDetailsUpdate } from '../utils/myDetails';
 import { checkoutWording } from '../utils/consents';
 import { useConsentWording } from '../utils/consentWordingClient';
-import { NoticeDocument } from '../components/NoticeDocument';
+import { NoticeDocument, PolicyTick } from '../components/NoticeDocument';
 import EmailCodeSignIn from '../components/EmailCodeSignIn';
 import PurchaseReceipt from '../components/PurchaseReceipt';
 import { SEX_OPTIONS } from '../utils/sex';
+import { watchPublishedNotices } from '../utils/noticesClient';
+import { noticeVersionMap } from '../utils/notices';
 
 const formFor = (household) => ({
-  phone: household.phone, address: household.address, postcode: household.postcode,
-  emergencyContact: household.emergencyContact ? { ...household.emergencyContact } : null
+  phone: household.phone, address: household.address, postcode: household.postcode
 });
 
 /** Each person's photo and video consent, saved as soon as it changes. JustGo households answer here too. */
@@ -19,6 +20,7 @@ function PhotoConsentChoices({ household, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const people = household.people.filter((person) => !person.needsConsents && !person.needsIdentityReview);
   const change = (person) => async (event) => {
     const accepted = event.target.checked;
     setBusy(true); setError(''); setMessage('');
@@ -29,6 +31,7 @@ function PhotoConsentChoices({ household, onSaved }) {
       setMessage(`${person.firstName} ${person.lastName}: photo and video consent ${accepted ? 'given' : 'withdrawn'}.`);
     } catch (saveError) { setError(saveError.message); } finally { setBusy(false); }
   };
+  if (!people.length) return null;
   return <fieldset className="CheckoutFieldset SpaceT4">
     <legend>{PHOTO_CONSENT.title}</legend>
     <p className="text_container">{PHOTO_CONSENT.label} Tick or untick each person; the change is saved straight away.</p>
@@ -37,13 +40,55 @@ function PhotoConsentChoices({ household, onSaved }) {
       <div className="PolicyTickBody"><NoticeDocument body={PHOTO_CONSENT.body} /></div>
     </details>
     <p className="CartItemMeta">How the club uses your information: <a href="/notices#privacy-notice">Privacy Notice</a> · <a href="/notices">all notices</a>.</p>
-    {household.people.map((person) => <label key={person.memberId} className="CheckoutCheck">
+    {people.map((person) => <label key={person.memberId} className="CheckoutCheck">
       <input type="checkbox" checked={person.photoConsent === true} disabled={busy} onChange={change(person)} />
       {' '}{person.firstName} {person.lastName}{person.junior ? ' (under 18)' : ''}{person.photoConsent === null ? ' (not answered yet)' : ''}
     </label>)}
     {error && <p className="StatusTextError" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
   </fieldset>;
+}
+
+function MemberConsentForm({ household, person, onSaved }) {
+  const { disclaimer, photoVideo } = useConsentWording();
+  const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
+  const [photo, setPhoto] = useState('');
+  const [notices, setNotices] = useState({ notices: null, error: '' });
+  const [agreedVersions, setAgreedVersions] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => watchPublishedNotices(setNotices), []);
+  const versions = notices.notices ? noticeVersionMap(notices.notices) : null;
+  const versionKey = versions ? JSON.stringify(versions) : '';
+  const noticesAccepted = Boolean(versionKey) && agreedVersions === versionKey;
+  const submit = async (event) => {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const result = await sessionRequest('details', `/api/my-details/${encodeURIComponent(household.id)}/consents/${encodeURIComponent(person.memberId)}`,
+        { method: 'PUT', body: { disclaimerAccepted, noticesAccepted, photoConsent: photo === 'yes', noticeVersions: versions,
+          wording: checkoutWording({ disclaimer, photoVideo }) } });
+      onSaved(result.household);
+    } catch (saveError) { setError(saveError.message); } finally { setBusy(false); }
+  };
+  return <form className="FormContainer FormBody SpaceT4" onSubmit={submit}>
+    <h4 className="FormLabel">Consents for {person.firstName} {person.lastName}</h4>
+    <PolicyTick wording={disclaimer} checked={disclaimerAccepted} onChange={(event) => setDisclaimerAccepted(event.target.checked)} required disabled={busy} />
+    <fieldset className="CheckoutFieldset">
+      <legend>{photoVideo.title}</legend>
+      <p className="text_container">{photoVideo.label}</p>
+      <details className="PolicyTickView"><summary>View the {photoVideo.title}</summary><div className="PolicyTickBody"><NoticeDocument body={photoVideo.body} /></div></details>
+      <label className="CheckoutCheck"><input type="radio" name={`photo-${person.memberId}`} value="yes" checked={photo === 'yes'} onChange={() => setPhoto('yes')} required disabled={busy} /> Yes</label>
+      <label className="CheckoutCheck"><input type="radio" name={`photo-${person.memberId}`} value="no" checked={photo === 'no'} onChange={() => setPhoto('no')} disabled={busy} /> No</label>
+    </fieldset>
+    <label className="CheckoutCheck"><input type="checkbox" checked={noticesAccepted} disabled={!versions || busy} required
+      onChange={(event) => setAgreedVersions(event.target.checked ? versionKey : '')} /> I have read and agree to the club notices.</label>
+    {notices.notices?.length > 0 && <ul className="NoticeAgreementList">{notices.notices.map((notice) => <li key={notice.id}>
+      <a href={`/notices#${encodeURIComponent(notice.id)}`} target="_blank" rel="noopener noreferrer">View the {notice.title}</a> (version {notice.currentVersion})
+    </li>)}</ul>}
+    {notices.error && <p className="StatusTextError" role="alert">The club notices could not be loaded. Please try again later.</p>}
+    {error && <p className="StatusTextError" role="alert">{error}</p>}
+    <button className="FormSubmitButton" type="submit" disabled={busy || !disclaimerAccepted || !noticesAccepted || !photo}>Save consent answers</button>
+  </form>;
 }
 
 function SexChoices({ household, onSaved }) {
@@ -62,7 +107,7 @@ function SexChoices({ household, onSaved }) {
   };
   return <fieldset className="CheckoutFieldset SpaceT4">
     <legend>Sex</legend>
-    {household.people.map((person) => <label key={person.memberId} className="FormLabel">
+    {household.people.filter((person) => !person.needsIdentityReview).map((person) => <label key={person.memberId} className="FormLabel">
       Sex for {person.firstName} {person.lastName}{person.junior ? ' (under 18)' : ''}
       <select className="FormInput" value={person.sex} disabled={busy} onChange={change(person)}>
         <option value="">Choose</option>
@@ -72,6 +117,32 @@ function SexChoices({ household, onSaved }) {
     {error && <p className="StatusTextError" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
   </fieldset>;
+}
+
+function EmergencyContactEditor({ household, person, onSaved }) {
+  const [form, setForm] = useState(() => person.emergencyContact || { name: '', relationship: '', phone: '' });
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
+  const save = async (event) => {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      const result = await sessionRequest('details', `/api/my-details/${encodeURIComponent(household.id)}/emergency-contact/${encodeURIComponent(person.memberId)}`,
+        { method: 'PUT', body: form });
+      onSaved(result.household);
+      setMessage(result.changed ? 'Emergency contact saved.' : 'No changes to save.');
+    } catch (saveError) { setError(saveError.message); } finally { setBusy(false); }
+  };
+  return <form className="FormContainer FormBody SpaceT4" onSubmit={save}>
+    <h4 className="FormLabel">Emergency contact for {person.firstName} {person.lastName}</h4>
+    <label className="FormLabel">Name<input className="FormInput" maxLength="120" required value={form.name || ''} onChange={set('name')} /></label>
+    <label className="FormLabel">Relationship<input className="FormInput" maxLength="60" required value={form.relationship || ''} onChange={set('relationship')} /></label>
+    <label className="FormLabel">Phone<input className="FormInput" type="tel" maxLength="40" required value={form.phone || ''} onChange={set('phone')} /></label>
+    <button className="FormSubmitButton" type="submit" disabled={busy}>Save emergency contact</button>
+    {error && <p className="StatusTextError" role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+  </form>;
 }
 
 function HouseholdEditor({ household, onSaved, onEmailChanged }) {
@@ -89,8 +160,6 @@ function HouseholdEditor({ household, onSaved, onEmailChanged }) {
     try { await action(); } catch (actionError) { setError(actionError.message); } finally { setBusy(false); }
   };
   const set = (field) => (event) => setForm({ ...form, [field]: event.target.value });
-  const setContact = (field) => (event) => setForm({ ...form, emergencyContact: { ...form.emergencyContact, [field]: event.target.value } });
-
   const save = run(async () => {
     const validation = validateDetailsUpdate(form, household);
     if (validation.error) throw new Error(validation.error);
@@ -110,23 +179,21 @@ function HouseholdEditor({ household, onSaved, onEmailChanged }) {
   return <section className="main_tile SpaceT4">
     <h3 className="tile_heading_bold_2">{household.contactName || 'Your household'}</h3>
     <ul className="text_container">{household.people.map((person) => <li key={person.memberId}>
-      {person.firstName} {person.lastName} ({person.memberId}) · {person.membership}
+      {person.needsIdentityReview && !person.firstName ? 'Name awaiting staff review' : `${person.firstName} ${person.lastName}`} ({person.memberId}) · {person.membership}
     </li>)}</ul>
+    {household.people.some((person) => person.needsContactReview) && <p className="StatusText" role="status">Please check and update your contact and emergency details.</p>}
+    {household.people.filter((person) => person.needsConsents).map((person) => <MemberConsentForm key={person.memberId} household={household} person={person} onSaved={onSaved} />)}
     <SexChoices household={household} onSaved={onSaved} />
     <PhotoConsentChoices household={household} onSaved={onSaved} />
-    {household.justgo ? <p className="text_container">This membership is managed in JustGo. Please update your details in JustGo; changes reach the club at the next sync.</p> : <>
+    {household.justgo && !household.canEditContacts ? <p className="text_container">This membership is managed in JustGo. Please update your details in JustGo; changes reach the club at the next sync.</p> : <>
       <form className="FormContainer FormBody" onSubmit={save}>
         <label className="FormLabel">Phone<input className="FormInput" type="tel" autoComplete="tel" maxLength="40" required value={form.phone} onChange={set('phone')} /></label>
         <label className="FormLabel">Address<input className="FormInput" autoComplete="street-address" maxLength="300" required value={form.address} onChange={set('address')} /></label>
         <label className="FormLabel">Postcode<input className="FormInput" autoComplete="postal-code" maxLength="12" required value={form.postcode} onChange={set('postcode')} /></label>
-        {form.emergencyContact ? <>
-          <label className="FormLabel">Emergency contact name<input className="FormInput" maxLength="120" required value={form.emergencyContact.name} onChange={setContact('name')} /></label>
-          <label className="FormLabel">Emergency contact relationship<input className="FormInput" maxLength="60" required value={form.emergencyContact.relationship} onChange={setContact('relationship')} /></label>
-          <label className="FormLabel">Emergency contact phone<input className="FormInput" type="tel" maxLength="40" required value={form.emergencyContact.phone} onChange={setContact('phone')} /></label>
-        </> : <p className="text_container">The parent/guardian above is the emergency contact.</p>}
         <button className="FormSubmitButton" type="submit" disabled={busy}>Save details</button>
       </form>
-      <form className="FormContainer FormBody SpaceT4" onSubmit={codeSent ? confirmEmail : sendEmailCode}>
+      {household.people.filter((person) => !person.needsIdentityReview).map((person) => <EmergencyContactEditor key={person.memberId} household={household} person={person} onSaved={onSaved} />)}
+      {!household.justgo && <form className="FormContainer FormBody SpaceT4" onSubmit={codeSent ? confirmEmail : sendEmailCode}>
         <p className="text_container">Contact email: <strong>{household.email}</strong>. To change it, we send a code to the new address.</p>
         <label className="FormLabel">New email address
           <input className="FormInput" type="email" autoComplete="email" maxLength="254" required disabled={codeSent} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
@@ -138,7 +205,7 @@ function HouseholdEditor({ household, onSaved, onEmailChanged }) {
           <button className="FormSubmitButton" type="submit" disabled={busy}>{codeSent ? 'Confirm new email' : 'Send code to new email'}</button>
           {codeSent && <button className="EditorCommand" type="button" disabled={busy} onClick={() => { setCodeSent(false); setCode(''); }}>Change address</button>}
         </div>
-      </form>
+      </form>}
     </>}
     {error && <p className="StatusTextError" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}

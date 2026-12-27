@@ -4,6 +4,9 @@ import { memberIsJunior } from './households.js';
 export const toPence = (pounds) => Math.round(Number(pounds || 0) * 100);
 export const toPounds = (pence) => Number(pence || 0) / 100;
 
+export const orderDisplayId = (id, order) => order?.importSource === 'humanitix' && /^[A-Z0-9]{6,32}$/.test(order.payment?.reference || '')
+  ? order.payment.reference : id;
+
 /** The Stripe, fulfilment and payment-failure groups a new order starts with. */
 export const newOrderGroups = (sessionId = '') => ({
   stripe: { sessionId, mode: '', paymentIntentId: '', setupIntentId: '', processing: false, processingSince: null, reconciledAt: null },

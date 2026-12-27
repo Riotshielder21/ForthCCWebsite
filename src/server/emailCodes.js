@@ -79,7 +79,7 @@ export const registerEmailCodeRoutes = (app, { db, sendEmail }) => {
       res.status(401).json({ error: 'Your code session has ended. Request a new email code.', sessionExpired: true });
       return null;
     }
-    return { email: session.email, expiresAt: session.expiresAt };
+    return { email: session.email, expiresAt: session.expiresAt, ...(session.householdId ? { householdId: session.householdId } : {}) };
   };
 
   const endSession = async (req) => {
@@ -96,7 +96,7 @@ export const registerEmailCodeRoutes = (app, { db, sendEmail }) => {
       res.set('Cache-Control', 'no-store');
       const allowed = await eligible[purpose](email, req);
       if (!allowed && refusals[purpose]) return res.status(404).json({ error: refusals[purpose], notFound: true });
-      if (allowed) await sendCode(purpose, email);
+      if (allowed) await sendCode(purpose, email, allowed.householdId ? { householdId: allowed.householdId } : {});
       res.json({ success: true, message: SENT_MESSAGE });
     } catch (error) {
       console.error('Could not send email code:', error.message);
@@ -110,12 +110,15 @@ export const registerEmailCodeRoutes = (app, { db, sendEmail }) => {
       const email = normaliseCodeEmail(req.body?.email);
       const purpose = req.body?.purpose;
       if (!isCodeEmail(email) || !Object.hasOwn(eligible, purpose)) return res.status(400).json({ error: 'Enter a valid email address.' });
-      if (!await consumeCode(purpose, email, String(req.body?.code || '').trim())) return res.status(400).json({ error: WRONG_MESSAGE });
+      const codeRecord = await consumeCode(purpose, email, String(req.body?.code || '').trim());
+      if (!codeRecord) return res.status(400).json({ error: WRONG_MESSAGE });
       // Eligibility is checked again: a volunteer could have been deactivated since the code was sent.
-      if (!await eligible[purpose](email, req)) return res.status(403).json({ error: refusals[purpose] || 'This email address cannot use this any more.' });
+      const allowed = await eligible[purpose](email, req);
+      if (!allowed || (allowed.householdId && codeRecord.householdId !== allowed.householdId)) return res.status(403).json({ error: refusals[purpose] || 'This email address cannot use this any more.' });
       const token = createSessionToken();
       const expiresAt = Date.now() + EMAIL_CODE_PURPOSES[purpose].sessionMs;
-      await sessions().doc(sha256(token)).set({ email, purpose, expiresAt, ttlAt: Timestamp.fromMillis(expiresAt), createdAt: Date.now() });
+      await sessions().doc(sha256(token)).set({ email, purpose, expiresAt, ttlAt: Timestamp.fromMillis(expiresAt), createdAt: Date.now(),
+        ...(allowed.householdId ? { householdId: allowed.householdId } : {}) });
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, token, email, expiresAt });
     } catch (error) {

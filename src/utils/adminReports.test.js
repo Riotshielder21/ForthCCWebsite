@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import writeExcelFile from 'write-excel-file/node';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
-import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, justgoImportRows, justgoImportHeaders, justgoImportSheet, justgoHelpEmail, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
+import { membershipStatus, MEMBERSHIP_STATUSES, memberReport, membershipReport, personReport, includeMemberInReport, memberReviewFields, orderReport, reportCsv, reportDate, reportDetailEntries, uniqueReportEmails, subscriptionWarning, eventAttendeeRows, eventAttendeeHeaders, justgoUploadRows, justgoUploadHeaders, justgoImportRows, justgoImportHeaders, justgoImportSheet, justgoHelpEmail, onlyEventPeriod, onlyEvent, reportEventNames, takingsSummary, paidViaMatches } from './adminReports.js';
 
 test('a failed JustGo upload can prepare a manual email with a verified HTTPS link', () => {
   const record = { justgoSync: 'pending', uploadStatus: 'failed', email: 'parent@example.test' };
@@ -53,11 +53,49 @@ test('member details leave key access state and its reason to the single access 
   assert.deepEqual(details, [['id', 'M1'], ['name', 'Casey Member']]);
 });
 
+test('member details put identity and contact fields before system statuses without an empty adult parent field', () => {
+  const record = membershipReport('M1', { firstName: 'Alex', lastName: 'Member', membershipTier: 'adult', status: 'active',
+    affiliationNumber: '12345', source: 'humanitix' }, new Date(), { contactName: 'Alex Member', contactRelationship: 'Member' });
+  const keys = reportDetailEntries(record).map(([key]) => key);
+  assert.deepEqual(keys.slice(0, 4), ['name', 'id', 'membershipNumber', 'affiliationNumber']);
+  assert.equal(keys.includes('parent'), false);
+  assert.ok(keys.indexOf('name') < keys.indexOf('status'));
+  assert.ok(keys.indexOf('emergencyContact') < keys.indexOf('justgoSync'));
+  const junior = membershipReport('M2', { membershipTier: 'junior' });
+  assert.equal(reportDetailEntries(junior).some(([key]) => key === 'parent'), true);
+});
+
 test('sandbox contacts are distinguishable from active memberships and retain historical expiry', () => {
   const record = membershipReport('M0009', { contactOnly: true, source: 'justgo-sandbox', sandboxLastMembershipEnd: '2025-03-01' });
   assert.equal(record.status, 'No');
   assert.equal(record.contactOnly, true);
   assert.equal(record.sandboxLastCoveredDay, '2025-02-28');
+});
+
+test('paid imports awaiting identity review appear as pending in the member register', () => {
+  const pending = { source: 'humanitix', contactOnly: true, importReview: { attentionId: 'review', identityUnconfirmed: true } };
+  assert.equal(includeMemberInReport(pending), true);
+  assert.equal(membershipStatus(pending), 'Pending');
+  assert.equal(membershipReport('M1', pending).name, 'Name awaiting staff review');
+  assert.equal(includeMemberInReport({ contactOnly: true, source: 'club-night' }), false);
+  assert.equal(includeMemberInReport({ contactOnly: true, source: 'justgo-sandbox' }), true);
+});
+
+test('import review markers identify each affected field without flagging unrelated fields', () => {
+  const member = { membershipTier: 'junior', importReview: { identityUnconfirmed: true, contactUnconfirmed: true },
+    emergencyContact: { name: 'Pat', relationship: 'Mother', phone: '' } };
+  const household = { phone: '07911 123456', address: '1 Road', postcode: 'EH1 1AA' };
+  const fields = memberReviewFields(member, household);
+  assert.deepEqual(Object.keys(fields).sort(), ['dob', 'emergencyContact', 'firstName', 'lastName', 'name']);
+  assert.match(fields.dob, /unconfirmed identity/);
+  assert.equal(reportDetailEntries(membershipReport('M1', member, new Date(), household)).some(([key]) => key === 'reviewFields'), false);
+  assert.ok(memberReviewFields({ openImportConsentReview: true }).medical);
+  assert.ok(memberReviewFields({ importReview: { guardianUnconfirmed: true } }).parent);
+  assert.ok(memberReviewFields({ importReview: { guardianUnconfirmed: true } }).phone);
+  const junior = { membershipTier: 'junior', importReview: { contactUnconfirmed: true } };
+  assert.equal(memberReviewFields(junior, { ...household, contactName: 'Pat Member', contactRelationship: 'Mother' }).emergencyContact, undefined);
+  const combined = memberReviewFields({ importReview: { identityUnconfirmed: true, dateOfBirthUnconfirmed: true, sourceDateOfBirth: '2010-01-02' } });
+  assert.match(combined.dob, /unconfirmed identity.*2010-01-02/);
 });
 
 test('record detail controls have distinct React keys for the same record', () => {
@@ -134,6 +172,12 @@ test('attendee reports use versioned photo consent with legacy and checkout fall
     assert.equal(report.people[0].photoConsent, expected);
     assert.equal(eventAttendeeRows([report], () => '')[0][9], expected ? 'Yes' : 'No');
   }
+});
+
+test('unanswered photo consent remains unknown in membership and purchase reports', () => {
+  assert.equal(membershipReport('M1', {}).photoConsent, null);
+  assert.equal(personReport({ firstName: 'Sam', lastName: 'Member', lineIds: [] }, [], {}).photoConsent, null);
+  assert.equal(membershipReport('M1', { consents: { photoVideo: { accepted: false } } }).photoConsent, false);
 });
 
 test('one membership report covers JustGo and website records', () => {
@@ -254,6 +298,32 @@ test('separate households may share an external emergency contact without sharin
     ['one@example.test', '1', 'Same Friend, Friend, 999'],
     ['two@example.test', '2', 'Same Friend, Friend, 999']
   ]);
+});
+
+test('a member-specific emergency contact takes precedence over the shared household contact', () => {
+  const member = { firstName: 'Ann', lastName: 'Example', dob: '1990-01-01', emergencyContact: { name: 'Individual', relationship: 'Friend', phone: '123' } };
+  const household = { emergencyContact: { name: 'Shared', relationship: 'Partner', phone: '456' } };
+  assert.equal(membershipReport('M1', member, new Date('2026-01-01'), household).emergencyContact, 'Individual, Friend, 123');
+  assert.equal(personReport({ firstName: 'Ann', lastName: 'Example', lineIds: [] }, [], { ...member, household }).emergencyContact, 'Individual, Friend, 123');
+});
+
+test('only juniors display the household contact as their parent or guardian', () => {
+  const household = { contactName: 'Alex Parent', contactRelationship: 'Parent', phone: '07911123456',
+    emergencyContact: { name: 'Bo Friend', relationship: 'Friend', phone: '07911123457' } };
+  assert.equal(membershipReport('M1', { firstName: 'Alex', lastName: 'Parent', membershipTier: 'adult' }, new Date(), household).parent, '');
+  assert.equal(membershipReport('M2', { firstName: 'Sam', lastName: 'Child', membershipTier: 'junior',
+    emergencyContact: { name: 'Casey', relationship: 'Aunt', phone: '07911123458' } }, new Date(), household).parent, 'Alex Parent, Parent, 07911123456');
+  assert.equal(membershipReport('M2', { membershipTier: 'junior', emergencyContact: { name: 'Casey', relationship: 'Aunt', phone: '07911123458' } },
+    new Date(), household).emergencyContact, 'Casey, Aunt, 07911123458');
+});
+
+test('an incomplete individual emergency contact is not replaced by a different household contact', () => {
+  const member = { firstName: 'Sam', lastName: 'Child', membershipTier: 'junior',
+    emergencyContact: { name: 'Casey', relationship: 'Aunt', phone: '' } };
+  const household = { contactName: 'Alex Parent', contactRelationship: 'Parent', phone: '07911123456' };
+  const expected = 'Casey, Aunt, Phone not recorded';
+  assert.equal(membershipReport('M1', member, new Date(), household).emergencyContact, expected);
+  assert.equal(personReport({ firstName: 'Sam', lastName: 'Child', lineIds: [] }, [], { ...member, household }).emergencyContact, expected);
 });
 
 test('JustGo status follows the upload attempts, and the staff list holds only members needing staff', () => {

@@ -84,6 +84,24 @@ test('members who already hold next year are not emailed, even without their ext
   assert.equal(needsRenewal({ ...member, clubYears: ['2028'] }, january), false);
 });
 
+test('verified basket renewals work for imported members without assuming their payment route', () => {
+  const member = { status: 'active', validUntil: end, membershipTier: 'adult', source: 'justgo', justgoSyncStatus: 'synced' };
+  assert.equal(needsRenewal(member, january), false, 'an import alone does not establish a payment route');
+  const verified = { ...member, basketMembershipRenewal: { verifiedBy: 'staff@example.test' } };
+  assert.equal(needsRenewal(verified, january), true);
+  assert.equal(needsRenewal({ ...verified, externalMembershipRenewal: { verifiedBy: 'staff' } }, january), false);
+  assert.equal(needsRenewal({ ...verified, contactOnly: true }, january), false);
+  const basket = renewalBasket([verified], catalog, 2027, counter());
+  assert.deepEqual(basket.items.map((item) => item.id), ['membership-adult']);
+  assert.equal(basket.subscriptionsContinue, false);
+  const automatic = { ...verified, subscriptionItems: [{ productId: 'membership-adult', clubYear: 2028, interval: 'year', status: 'active', membershipAutoRenew: true }] };
+  assert.equal(needsRenewal(automatic, january), false, 'a later automatic membership renewal takes precedence');
+  assert.equal(needsRenewal({ ...verified, stripeMembershipSubscriptionId: 'sub_legacy' }, january), false);
+  assert.deepEqual(renewalBasket([{ ...verified, stripeMembershipSubscriptionId: 'sub_legacy' }], catalog, 2027, counter()).items, [],
+    'a legacy automatic membership does not appear on an existing basket link');
+  assert.deepEqual(renewalBasket([automatic], catalog, 2027, counter()).items, [], 'an active automatic renewal is not bought again');
+});
+
 test('scheduled emails go on 1 February and a reminder on 15 February only', () => {
   assert.equal(renewalRound(january), null);
   assert.equal(renewalRound(new Date('2028-01-31T23:59:00Z')), null);

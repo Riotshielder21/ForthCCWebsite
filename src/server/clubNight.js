@@ -290,7 +290,7 @@ export const registerClubNightRoutes = (app, { requireAdmin, db, emailCodes, req
       const member = (await db().collection('memberships').doc(checkin.memberId).get()).data();
       const household = member?.householdId ? (await db().collection('households').doc(member.householdId).get()).data() : null;
       const junior = memberIsJunior(member || {});
-      const contact = junior || !household?.emergencyContact?.phone
+      const contact = member?.emergencyContact?.phone ? member.emergencyContact : junior || !household?.emergencyContact?.phone
         ? { name: household?.contactName || '', relationship: household?.contactRelationship || 'Parent/Guardian', phone: household?.phone || '' }
         : household.emergencyContact;
       await db().collection('clubNightAccessLog').add({ kind: 'emergency-contact', checkinId: req.params.id, memberId: checkin.memberId,

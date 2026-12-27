@@ -68,7 +68,7 @@ export const receiptPersonWithRecord = (person, receiptEmail, member, household 
     affiliationNumber: member.affiliationNumber,
     swimming: member.swimming,
     medical: member.medical,
-    emergencyContact: junior ? null : contact('emergencyContact'),
+    emergencyContact: member.emergencyContact || (junior ? null : contact('emergencyContact')),
     guardian: junior ? (member.guardian || { name: household.contactName, relationship: household.contactRelationship, phone: household.phone }) : null,
     photoConsent: typeof photo === 'boolean' ? photo : member.photoConsent
   };

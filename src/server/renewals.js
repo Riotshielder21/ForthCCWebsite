@@ -35,6 +35,39 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
   live = () => false, continuations = null, contact = '', renewVolunteering = null, reprice = null, replacementVolunteerReminders = null }) => {
   const memberships = () => db().collection('memberships');
 
+  app.post('/api/admin/memberships/:id/basket-renewal', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const admin = await requireAdmin(req, res);
+      if (!admin) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const { basket, verified } = req.body || {};
+      if (!/^[\w-]{1,128}$/.test(req.params.id) || typeof basket !== 'boolean' || (basket && verified !== true)) {
+        return res.status(400).json({ error: 'Confirm that the membership has no automatic renewal.' });
+      }
+      const reference = memberships().doc(req.params.id);
+      await db().runTransaction(async (transaction) => {
+        const document = await transaction.get(reference);
+        if (!document.exists) throw Object.assign(new Error('Member not found.'), { status: 404 });
+        const member = document.data();
+        if (basket && (member.externalMembershipRenewal || member.stripeMembershipSubscriptionId
+            || (member.subscriptionItems || []).some((item) => item.membershipAutoRenew === true && !['cancelled', 'canceled', 'ended'].includes(String(item.status || '').toLowerCase())))) {
+          throw Object.assign(new Error('An automatic membership renewal is recorded. Reconcile it before marking this member for a basket renewal.'), { status: 409 });
+        }
+        if (Boolean(member.basketMembershipRenewal?.verifiedBy) === basket) return;
+        const at = Timestamp.now();
+        transaction.update(reference, { basketMembershipRenewal: basket ? { verifiedAt: at, verifiedBy: admin.email || admin.uid } : FieldValue.delete(), updatedAt: at });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: basket ? 'basket-renewal-set' : 'basket-renewal-remove',
+          reason: basket ? 'Staff verified membership requires a basket renewal' : 'Basket renewal verification removed', actor: admin, at, membershipId: document.id }));
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error('Could not update basket renewal:', error.message);
+      res.status(500).json({ error: 'Could not update basket renewal.' });
+    }
+  });
+
   app.post('/api/admin/memberships/:id/external-renewal', rateLimit(10, 60 * 1000), async (req, res) => {
     try {
       const admin = await requireAdmin(req, res);
@@ -52,7 +85,8 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
           throw Object.assign(new Error('A website membership auto-renewal is recorded. Reconcile or stop it before marking this membership as externally renewed.'), { status: 409 });
         }
         const at = Timestamp.now();
-        transaction.update(reference, { externalMembershipRenewal: external ? { verifiedAt: at, verifiedBy: admin.email || admin.uid } : FieldValue.delete(), updatedAt: at });
+        transaction.update(reference, { externalMembershipRenewal: external ? { verifiedAt: at, verifiedBy: admin.email || admin.uid } : FieldValue.delete(),
+          ...(external ? { basketMembershipRenewal: FieldValue.delete() } : {}), updatedAt: at });
         transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: external ? 'external-renewal-set' : 'external-renewal-remove',
           reason: external ? 'External renewal marked by staff' : 'External renewal unmarked by staff', actor: admin, at, membershipId: document.id }));
       });
@@ -467,7 +501,9 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       const renewedBy = clubYearDates(invite.renewalYear).end.getTime();
       const members = (await db().getAll(...invite.membershipIds.map((id) => memberships().doc(id))))
         .filter((member) => member.exists).map((member) => ({ ...member.data(), id: member.id }))
-        .filter((member) => !(member.clubYears || []).includes(invite.renewalYear) && !((member.validUntil?.toMillis() || 0) >= renewedBy));
+        .filter((member) => member.contactOnly !== true && /^active$/i.test(String(member.status || ''))
+          && (member.renewalMethod === 'website' || member.basketMembershipRenewal?.verifiedBy || member.externalMembershipRenewal)
+          && !(member.clubYears || []).includes(invite.renewalYear) && !((member.validUntil?.toMillis() || 0) >= renewedBy));
       if (!members.length) return res.status(410).json({ code: 'renewal_done', error: 'No one on this renewal link currently needs a website membership renewal.' });
       let index = 0;
       const entitlements = await loadEntitlements(db(), members.map((member) => member.id), null, { members: new Map(members.map((member) => [member.id, member])) });

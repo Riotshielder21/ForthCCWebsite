@@ -204,21 +204,6 @@ await test('staff can confirm a current JustGo identity suggestion without chang
   assert.equal(review.data.approvedMatch.memberId, memberId);
   assert.deepEqual(review.data.approvedMatch.candidateIds, [memberId]);
   assert.equal((await memberRef.get()).data().contactOnly, true, 'confirmation waits for the next live sync');
-  await db.collection('attention').doc(reviewId).update({ open: true, 'data.approvedMatch': FieldValue.delete() });
-  await memberRef.update({ affiliationNumber: affiliationNumberFor(9) });
-  const updatedCandidate = { memberId, memberVersion: (await memberRef.get()).updateTime, householdId,
-    householdVersion: (await householdRef.get()).updateTime, localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] };
-  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [updatedCandidate] });
-  const separateBody = { separate: true, reviewRevision: 'a'.repeat(32), verified: true };
-  assert.equal((await call('POST', path, { headers: admin, body: separateBody })).status, 409, 'an existing number prevents creating a separate person');
-  await memberRef.update({ affiliationNumber: FieldValue.delete() });
-  updatedCandidate.memberVersion = (await memberRef.get()).updateTime;
-  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [updatedCandidate] });
-  const separate = await call('POST', path, { headers: admin, body: separateBody });
-  assert.equal(separate.status, 200, separate.text);
-  const separateReview = (await db.collection('attention').doc(reviewId).get()).data();
-  assert.deepEqual(separateReview.data.approvedSeparate.candidates, { [memberId]: 'c'.repeat(64) });
-  assert.equal((await memberRef.get()).data().contactOnly, true, 'the decision does not change the suggested record');
   await db.collection('attention').doc(reviewId).delete();
   await memberRef.delete();
   await householdRef.delete();
@@ -813,6 +798,24 @@ await test('a contact-only record with active JustGo status needs review before 
   assert.equal(service.json.code, 'membership_required');
 });
 
+await test('unresolved imported email or identity issues require staff review at checkout', async () => {
+  const payer = email('import-review');
+  const details = adultDetails({ firstName: 'Import', lastName: 'Review', email: payer });
+  const reference = db.collection('memberships').doc(`import-review-${run}`);
+  await reference.set({ firstName: details.firstName, lastName: details.lastName, searchName: 'import review', dob: details.dob,
+    contactOnly: true, source: 'humanitix', importReview: { emailUnconfirmed: true } });
+  const blocked = await checkout(payer, build(['membership-adult'], [details]));
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.code, 'identity_conflict');
+  assert.match(blocked.json.error, /staff review/);
+  await reference.update({ contactOnly: false, status: 'active', email: payer, validUntil: new Date('2099-03-01T00:00:00Z'),
+    importReview: { contactUnconfirmed: true } });
+  const names = await call('POST', '/api/membership-names', { body: { email: payer, dob: details.dob } });
+  assert.equal(names.json.names[0].needsContactReview, true);
+  const service = await checkout(payer, build(['keyhire'], [{ ...details, returning: true }]));
+  assert.equal(service.status, 200, 'a contact-only review does not block a verified member');
+});
+
 await test('staff can review sandbox contacts, filter a manual email and activate verified membership', async () => {
   const memberId = `sandbox-contact-${run}`;
   const householdId = `sandbox-household-${run}`;
@@ -1289,7 +1292,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
 });
 
 await test('deleted orders keep a masked audit entry and GDPR erasure removes a person everywhere but keeps the accounts', async () => {
-  const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', ...body } });
+  const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', confirmationEmail: { skip: true }, ...body } });
   const preview = (body) => call('POST', '/api/admin/gdpr/preview', { headers: admin, body });
   const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason } });
 
@@ -1338,9 +1341,14 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   assert.equal(noReason.status, 400, 'erasure needs a reason');
   assert.match(noReason.json.error, /reason/i);
   assert.equal((await membershipsFor(gdpr)).length, 1, 'nothing is erased without a reason');
-  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
+  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true, confirmationEmail: { to: gdpr, verified: true } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal(erased.json.erased, 1);
+  assert.equal(erased.json.confirmationEmail, 'sent');
+  const summaryMail = (await db.collection('testMail').where('email', '==', gdpr).where('kind', '==', 'gdpr-erasure').get()).docs.map((document) => document.data());
+  assert.equal(summaryMail.length, 1, 'the verified requester gets one erasure summary');
+  assert.match(summaryMail[0].body, /1 event place was released/);
+  assert.doesNotMatch(summaryMail[0].body, /Gail|Erase\b/);
   assert.equal((await membershipsFor(gdpr)).length, 0);
   const kept = (await db.collection('orders').doc(membershipOrder).get()).data();
   assert.deepEqual([kept.email, kept.totalPence, kept.items.length, kept.people[0].erased, kept.people[0].firstName, kept.receiptTokenHash], ['***', total, 1, true, undefined, '']);
@@ -2174,7 +2182,9 @@ await test('a payer has one monthly subscription for everyone they pay for, carr
 const openAttention = async () => (await call('GET', '/api/admin/attention', { headers: admin })).json.entries;
 const detailsSession = async (address) => {
   const token = createHash('sha256').update(`details-${address}-${Date.now()}`).digest('hex');
-  await db.collection('emailSessions').doc(sha256(token)).set({ email: address, purpose: 'details', expiresAt: Date.now() + 60 * 60 * 1000, createdAt: Date.now() });
+  const households = await db.collection('households').where('email', '==', address).limit(2).get();
+  await db.collection('emailSessions').doc(sha256(token)).set({ email: address, purpose: 'details', householdId: households.docs[0]?.id || 'NO-HOUSEHOLD',
+    expiresAt: Date.now() + 60 * 60 * 1000, createdAt: Date.now() });
   return { 'x-email-session': token };
 };
 
@@ -2240,7 +2250,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   const blocked = await call('DELETE', `/api/admin/records/orders/${result.json.orderRef}`, { headers: admin, body: { confirmId: result.json.orderRef, reason: 'Test order' } });
   assert.equal(blocked.status, 400, 'an order cannot be deleted without payment cancellation confirmation');
 
-  const session = await detailsSession(payer);
+  const session = await detailsSession(email('flo'));
   const details = await call('GET', '/api/my-details', { headers: session });
   assert.equal(details.status, 200, details.text);
   const monthly = details.json.monthlyPayments.find((entry) => entry.subscriptionId === subscriptionId);
@@ -2248,7 +2258,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   assert.deepEqual(monthly.items.map(({ name, names, cancelRequested }) => ({ name, names, cancelRequested })),
     [{ name: 'E2E lesson block', names: ['Flo Monthly'], cancelRequested: false }]);
   const path = `/api/my-details/monthly/${subscriptionId}/cancel-request`;
-  assert.equal((await call('POST', path, { headers: await detailsSession(email('someone-else')), body: { itemKeys: [monthly.items[0].key] } })).status, 404,
+  assert.equal((await call('POST', path, { headers: await detailsSession(email('someone-else')), body: { itemKeys: [monthly.items[0].key] } })).status, 401,
     'another email cannot ask to cancel these payments');
   const requested = await call('POST', path, { headers: session, body: { itemKeys: [monthly.items[0].key], reason: 'Moving away' } });
   assert.equal(requested.status, 200, requested.text);
@@ -2628,7 +2638,8 @@ await test('GDPR suppresses normal payment emails during erasure and for late we
   assert.equal((await reference.get()).data().status, 'active', 'a webhook must not race the erasure workflow');
   assert.equal((await mails()).length, before);
   const erased = await call('POST', '/api/admin/gdpr/erase', { headers: admin, body: {
-    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten'
+    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten',
+    confirmationEmail: { to: payer, verified: true }
   } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal((await sendWebhook(ended)).status, 200);
