@@ -189,11 +189,46 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       if (!await requireAdmin(req, res)) return;
       if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
       const contacts = req.body?.contacts;
+      const mode = req.body?.mode || 'review';
       if (req.body?.verifiedAddresses !== true || !Array.isArray(contacts) || !contacts.length || contacts.length > 100
+        || !['review', 'renewal'].includes(mode)
         || contacts.some((entry) => typeof entry?.id !== 'string' || !/^[\w-]{1,128}$/.test(entry.id)
           || typeof entry.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email) || !MANUAL_RENEWAL_GROUPS.includes(entry.group))
         || new Set(contacts.map((entry) => entry.id)).size !== contacts.length) {
         return res.status(400).json({ error: 'Select up to 100 records and confirm their contact addresses were checked.' });
+      }
+      if (mode === 'renewal') {
+        const now = requestNow(req);
+        if (now < renewalWindow(now).opens) return res.status(400).json({ code: 'renewals_closed', error: 'Renewal emails can be sent from 1 January.' });
+        const catalog = await loadCatalogue(now);
+        let sent = 0, skipped = 0, failures = 0;
+        const handledAddresses = new Set();
+        for (const entry of contacts) {
+          if (['unconfirmed', 'unknown-method'].includes(entry.group)) { skipped += 1; continue; }
+          const reference = memberships().doc(entry.id);
+          const document = await reference.get();
+          const member = document.data();
+          if (!document.exists || !manualRenewalMatchesGroup(member, entry.group, now) || member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) {
+            skipped += 1; continue;
+          }
+          const household = member.householdId ? await db().collection('households').doc(member.householdId).get() : null;
+          const email = normaliseEmail(household?.data()?.email || member.email);
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email !== normaliseEmail(entry.email)) { skipped += 1; continue; }
+          if (handledAddresses.has(email)) { skipped += 1; continue; }
+          const group = (await renewalGroups(now, { membershipId: entry.id })).find((candidate) => candidate.email === email
+            && candidate.members.some((candidateMember) => candidateMember.id === entry.id));
+          if (!group) { skipped += 1; continue; }
+          handledAddresses.add(email);
+          try {
+            if (await sendGroup(group, now, catalog)) sent += 1;
+            else skipped += 1;
+          } catch (error) {
+            failures += 1;
+            console.error('Could not send a selected renewal email:', error.message);
+          }
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json({ sent, skipped, failures, mode });
       }
       let sent = 0, skipped = 0, failures = 0;
       const deliveredAddresses = new Set();

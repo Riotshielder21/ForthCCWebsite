@@ -89,6 +89,7 @@ const download = (name, text) => {
 };
 
 const justgoSyncWarning = (sync) => `${sync.lastSuccessAt ? `Last completed: ${new Date(sync.lastSuccessAt).toLocaleString('en-GB')}.` : 'No completed run reported.'} Unconfirmed JustGo renewals show as Unavailable, not Expired. Check the sync job and API.`;
+const DEFAULT_JUSTGO_ASSOCIATION_URL = 'https://sca.justgo.com/?club=AC79795F5AF105002EEC015A298AC0C97BBD0E8B';
 
 export default function AdminReportsPage({ onNavigate, products }) {
   const { adminUser, authReady } = usePageEditor();
@@ -108,7 +109,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
   const [scheduleAcknowledged, setScheduleAcknowledged] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const [justgoHelpLink, setJustgoHelpLink] = useState('');
+  const [justgoHelpLink, setJustgoHelpLink] = useState(DEFAULT_JUSTGO_ASSOCIATION_URL);
   const [purchaseType, setPurchaseType] = useState('all');
   const [paidVia, setPaidVia] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
@@ -227,7 +228,7 @@ export default function AdminReportsPage({ onNavigate, products }) {
     setScheduleConfirmation('');
     setScheduleAcknowledged(false);
     setReason('');
-    setJustgoHelpLink('');
+    setJustgoHelpLink(DEFAULT_JUSTGO_ASSOCIATION_URL);
     if (!selected) setScheduling(false);
   }, [selected?.id, scheduling]);
   const canCancel = (record) => kind === 'subscribers' && record?.status === 'Active' && Boolean(record.clubCustomerId);
@@ -496,10 +497,13 @@ export default function AdminReportsPage({ onNavigate, products }) {
         {kind === 'members' && selected.status === 'Unavailable' && <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div><strong>Membership status unavailable</strong><p>Not confirmed this club year. Check their membership in JustGo.</p></div></div>}
         {kind === 'members' && ['Suspended in JustGo', 'Not linked to FCC in JustGo'].includes(selected.justgo) && <div className="ReportDeleteWarning"><AlertTriangle size={22} /><div><strong>{selected.justgo}</strong><p>{selected.justgo === 'Suspended in JustGo' ? 'Club activity is blocked. Check the Paddle Scotland suspension in JustGo.' : selected.justgoReview || 'Check in JustGo whether this was intended.'}</p></div></div>}
         {kind === 'members' && selected.justgoSync === 'pending' && <div className="ReportsRowActions">
-          <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'retry')}>Retry JustGo upload</button>
-          <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'manual')}>Manually added in JustGo</button>
+          {['queued', 'failed'].includes(selected.uploadStatus) && <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'retry')}>Retry JustGo upload</button>}
+          <button className="EditorCommand" type="button" onClick={() => justgoAction(selected.id, 'manual')}>
+            {selected.createdAccount && selected.needsStaffUpload ? 'FCC setup complete in JustGo' : 'Manually added in JustGo'}
+          </button>
         </div>}
-        {kind === 'members' && selected.justgoSync === 'pending' && ['failed', 'review'].includes(selected.uploadStatus) && <div className="SpaceT4">
+        {kind === 'members' && selected.justgoSync === 'pending' && (['failed', 'review'].includes(selected.uploadStatus)
+          || (selected.uploadStatus === 'submitted' && selected.createdAccount && selected.needsStaffUpload)) && <div className="SpaceT4">
           <label className="FormLabel">Verified JustGo club-association link
             <input className="FormInput" type="url" value={justgoHelpLink} onChange={(event) => setJustgoHelpLink(event.target.value)} placeholder="https://" />
           </label>

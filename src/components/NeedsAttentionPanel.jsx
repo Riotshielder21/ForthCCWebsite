@@ -8,13 +8,13 @@ function ImportedIdentityForm({ entry, busy, onCancel, onSave }) {
   const [values, setValues] = useState({ firstName: '', lastName: '', dob: '', email: entry.email || '', note: '', verified: false, guardianVerified: false });
   const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.type === 'checkbox' ? event.target.checked : event.target.value }));
   return <form className="NeedsAttentionResolve" onSubmit={(event) => { event.preventDefault(); onSave(values); }}>
-    <p>Verify the member's identity and contact email before activating record {entry.data.memberId}.</p>
+    <p>Confirm the member's identity and contact email directly with them or their authorized guardian before updating record {entry.data.memberId}.</p>
     <label className="FormLabel">First name<input className="FormInput" required maxLength={80} value={values.firstName} onChange={set('firstName')} /></label>
     <label className="FormLabel">Last name<input className="FormInput" required maxLength={80} value={values.lastName} onChange={set('lastName')} /></label>
     <label className="FormLabel">Date of birth<input className="FormInput" type="date" required value={values.dob} onChange={set('dob')} /></label>
     <label className="FormLabel">Contact email<input className="FormInput" type="email" required maxLength={254} value={values.email} onChange={set('email')} /></label>
-    <label className="FormLabel">How the details were verified<input className="FormInput" required maxLength={500} value={values.note} onChange={set('note')} /></label>
-    <label className="AdminCheckbox"><input type="checkbox" checked={values.verified} onChange={set('verified')} /> I verified the member's identity and contact email.</label>
+    <label className="FormLabel">How the member or guardian confirmed the details<input className="FormInput" required maxLength={500} value={values.note} onChange={set('note')} /></label>
+    <label className="AdminCheckbox"><input type="checkbox" checked={values.verified} onChange={set('verified')} /> I directly confirmed the identity and email, and matched the name and date of birth to FCC records.</label>
     {entry.data.requiresGuardian && <label className="AdminCheckbox"><input type="checkbox" checked={values.guardianVerified} onChange={set('guardianVerified')} /> I verified the guardian.</label>}
     <button className="EditorCommand" type="submit" disabled={busy || !values.verified || (entry.data.requiresGuardian && !values.guardianVerified)}><Check size={18} /> Verify and activate</button>
     <button className="EditorCommand" type="button" disabled={busy} onClick={onCancel}>Cancel</button>

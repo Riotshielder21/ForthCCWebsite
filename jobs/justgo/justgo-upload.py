@@ -3,7 +3,7 @@
 Cloud Run job fcc-justgo-upload, run hourly by Cloud Scheduler. Each website member waiting for JustGo has a `justgoUpload` record:
   queued     -> waiting for an attempt
   processing -> an attempt is in progress (if interrupted, staff reconcile JustGo before retrying)
-  submitted  -> the account was found or created, linked to FCC and given the FCC membership; awaiting the read sync
+    submitted  -> a new account was created with no possible existing match; staff must add the FCC club link and membership
   failed     -> a request was refused before anything was written; retried later with a growing delay
   review     -> the result is uncertain or needs a decision (ambiguous identity, suspension, partial write)
   manual     -> staff entered them by hand; the sync will link them
@@ -141,9 +141,8 @@ async def process_queue(database, uploader, now=None):
             import traceback
             traceback.print_exc()
         else:
-            state = {**state, "status": "submitted", "lastError": "", "needsStaff": False, "lastAttemptAt": now, "nextAttemptAt": None,
-                     "createdAccount": bool(result.get("createdAccount")), "clubLinkReference": result.get("clubLinkReference", ""),
-                     "membershipIds": list(result.get("membershipIds") or [])}
+            state = {**state, "status": "submitted", "lastError": result.get("lastError", ""), "needsStaff": bool(result.get("needsStaff")),
+                     "lastAttemptAt": now, "nextAttemptAt": None, "createdAccount": bool(result.get("createdAccount"))}
             summary["submitted"] += 1
         document.reference.update({
             "justgoUpload": state, "updatedAt": firestore.SERVER_TIMESTAMP,

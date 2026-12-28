@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Timestamp } from 'firebase-admin/firestore';
 import { registerRenewalRoutes } from './renewals.js';
 
-const setup = (allowed = true) => {
+const setup = (allowed = true, now = new Date('2027-02-10T12:00:00Z')) => {
   const routes = new Map();
   const members = new Map([['M1', { status: 'active', renewalMethod: 'website' }]]);
   const households = new Map([['H1', { email: 'member@example.test' }]]);
@@ -18,9 +18,10 @@ const setup = (allowed = true) => {
     collection: (name) => {
       const query = { where: () => query, limit: () => query, get: async () => ({ docs: name === 'memberships'
         ? [...members].map(([id]) => memberDocument(id)) : name === 'membershipTerms' ? terms.map((data) => ({ data: () => data })) : [] }) };
-      return { get: async () => ({ docs: [] }), where: () => query, limit: () => query, doc: (id) => ({ id, collection: name, get: async () => name === 'renewalInvites'
-      ? { data: () => ({ renewalYear: 2027, membershipIds: ['M1'], expiresAt: Timestamp.fromDate(new Date('2027-03-22T00:00:00Z')) }) }
-      : memberDocument(id) }) };
+      return { get: async () => ({ docs: [] }), where: () => query, limit: () => query, doc: (id) => ({ id, collection: name,
+        get: async () => name === 'renewalInvites' ? { data: () => ({ renewalYear: 2027, membershipIds: ['M1'], expiresAt: Timestamp.fromDate(new Date('2027-03-22T00:00:00Z')) }) }
+          : name === 'households' ? householdDocument(id) : memberDocument(id),
+        create: async () => {}, delete: async () => {} }) };
     },
     getAll: async (...references) => references.map((reference) => reference.collection === 'households' ? householdDocument(reference.id) : memberDocument(reference.id)),
     runTransaction: async (run) => run({ get: async (reference) => reference.collection === 'households' ? householdDocument(reference.id) : memberDocument(reference.id),
@@ -33,7 +34,7 @@ const setup = (allowed = true) => {
     if (!allowed) { res.status(403).json({ error: 'Admin access required.' }); return null; }
     return { uid: 'staff-1', email: 'staff@example.test' };
   }, db: () => database, loadCatalogue: async () => catalogue, requestNow: () => new Date('2027-02-10T12:00:00Z'),
-  siteUrl: () => 'https://example.test', volunteerRenewalContent: async () => ({ entries: [] }),
+  siteUrl: () => 'https://example.test', requestNow: () => now, volunteerRenewalContent: async () => ({ entries: [] }),
   sendEmail: async (email) => { emails.push(email); return true; } });
   const call = async (method, path, body = {}, params = {}, query = {}) => {
     const response = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
@@ -193,6 +194,34 @@ test('unknown renewal reviews recheck recipients and send a neutral method enqui
   assert.equal(emails.length, 1, 'a shared household receives the unknown-method enquiry only once');
   assert.match(emails[0].body, /do not show how one or more memberships/);
   assert.match(emails[0].body, /please do not buy another membership/);
+});
+
+test('manual normal renewals use the verified basket flow and skip uncertain or stale selections', async () => {
+  const { call, members, catalogue, emails } = setup();
+  const active = { status: 'active', renewalMethod: 'website', membershipTier: 'adult', clubYears: [2026], householdId: 'H1',
+    validUntil: Timestamp.fromDate(new Date('2027-03-01T00:00:00Z')) };
+  members.set('M6', active);
+  members.set('M7', { ...active, status: 'expired' });
+  catalogue.push({ id: 'adult-membership', category: 'MEMBERSHIP', membershipTier: 'adult', type: 'annual-oneoff', basePrice: 50, nextYearPrice: 50, name: 'Adult membership' });
+  const path = '/api/admin/renewals/manual-contacts';
+  const result = await call('POST', path, { mode: 'renewal', verifiedAddresses: true, contacts: [
+    { id: 'M6', email: 'member@example.test', group: 'active' },
+    { id: 'M6', email: 'member@example.test', group: 'unknown-method' }
+  ] });
+  assert.equal(result.statusCode, 400, 'duplicate selections are rejected');
+  const sent = await call('POST', path, { mode: 'renewal', verifiedAddresses: true, contacts: [
+    { id: 'M6', email: 'member@example.test', group: 'active' },
+    { id: 'M7', email: 'member@example.test', group: 'expired-recent' },
+    { id: 'M8', email: 'member@example.test', group: 'unknown-method' }
+  ] });
+  assert.deepEqual(sent.body, { sent: 1, skipped: 2, failures: 0, mode: 'renewal' });
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].record.kind, 'renewal');
+  assert.match(emails[0].body, /basket/);
+  assert.ok(members.get('M6').renewalInviteSentFor, 'normal renewal markers are used');
+  const early = setup(true, new Date('2026-12-27T12:00:00Z'));
+  assert.equal((await early.call('POST', path, { mode: 'renewal', verifiedAddresses: true,
+    contacts: [{ id: 'M1', email: 'member@example.test', group: 'active' }] })).body.code, 'renewals_closed');
 });
 
 test('external membership is contacted only when an eligible annual service needs renewal', async () => {

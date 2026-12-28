@@ -237,10 +237,10 @@ fake = Fake({("GET", "Members/FindByAttributes"): search([]),
              ("POST", "Organisations/AddMember"): lambda body, query: ok({"refrence": "LINK-1"}),
              ("POST", "Memberships/Member/" + NEW): lambda body, query: ok({"id": "bbbbbbbb-0000-0000-0000-000000000001", "reference": "MS-1"})})
 result = upload(fake, website_member())
-assert result == {"status": "submitted", "createdAccount": True, "clubLinkReference": "LINK-1", "justgoMemberId": NEW,
-                  "membershipIds": ["bbbbbbbb-0000-0000-0000-000000000001"]}, result
+assert result == {"status": "submitted", "createdAccount": True, "needsStaff": True,
+                  "lastError": "JustGo account created. Staff must add the FCC club link and membership manually.", "justgoMemberId": NEW}, result
 assert created["forcedCreate"] is False and created["emailAddress"] == "alex@example.test"
-assert fake.calls[-1][3] == {"id": ADULT, "startDate": "2026-03-01", "endDate": "2027-02-28"}
+assert [call[1] for call in fake.calls if call[0] == "POST" and call[1] != "Auth"] == ["Members"], "account creation is the only permitted JustGo write"
 
 created.clear()
 upload(fake, website_member(firstName="Young", dob="2015-02-01", membershipTier="junior", contactName="Pat Parent", email="pat@example.test"))
@@ -249,28 +249,26 @@ raises(jg.JustGoReviewRequired, upload, Fake({("GET", "Members/FindByAttributes"
        website_member(dob="2015-02-01", membershipTier="junior", contactName="Pat van Parent"))
 
 listed = {"id": M1, "firstName": "Alex", "lastName": "Tester", "dob": "1988-05-05", "memberNumber": "123456"}
-fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(detail())})
-result = upload(fake, website_member(affiliationNumber="123456"))
-assert result["createdAccount"] is False and result["membershipIds"] == [] and result["clubLinkReference"] == ""
-assert not [call for call in fake.calls if call[0] != "GET" and call[1] != "Auth"], "an already linked, covered member needs no writes"
+for extra in ({}, {"affiliationNumber": "123456"}):
+    fake = Fake({("GET", "Members/FindByAttributes"): search([listed])})
+    raises(jg.JustGoReviewRequired, upload, fake, website_member(**extra))
+    assert not [call for call in fake.calls if call[0] == "POST" and call[1] != "Auth"], "any possible existing account requires staff review"
 
-fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(detail(suspensionLevel="Full"))})
-raises(jg.JustGoReviewRequired, upload, fake, website_member())
+# A conflicting candidate found by email or surname is not treated as proof that no account exists.
+conflict = {"id": M2, "firstName": "Alex", "lastName": "Tester", "dob": "1990-01-01", "memberNumber": "999999"}
+fake = Fake({("GET", "Members/FindByAttributes"): search([conflict])})
+raises(jg.JustGoReviewRequired, upload, fake, website_member(affiliationNumber="123456"))
+assert not [call for call in fake.calls if call[0] == "POST" and call[1] != "Auth"]
 fake = Fake({("GET", "Members/FindByAttributes"): search([listed, {**listed, "id": M2}])})
 raises(jg.JustGoReviewRequired, upload, fake, website_member())
-fake = Fake({("GET", "Members/FindByAttributes"): search([])})
-raises(jg.JustGoReviewRequired, upload, fake, website_member(affiliationNumber="123456"))
+fake = Fake({("GET", "Members/FindByAttributes"): search([]), ("POST", "Members"): lambda body, query: created.update(body) or ok({"id": NEW})})
+created.clear()
+createdWithNumber = upload(fake, website_member(affiliationNumber="123456"))
+assert createdWithNumber["createdAccount"] and created["memberNumber"] == "123456", "no candidate across all searches allows account creation"
 raises(jg.JustGoReviewRequired, upload, Fake(), website_member(membershipTier="family"))
-pending = detail(organisations=[], memberships=[{"id": "m-9", "definitionId": ADULT, "name": "FCC Adult", "status": "Pending",
-                                                "startDate": "2026-03-01", "endDate": "2027-02-28"}])
-fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(pending)})
+fake = Fake({("GET", "Members/FindByAttributes"): search([]), ("POST", "Members"): lambda body, query: ok({"wrong": "response"})})
 raises(jg.JustGoReviewRequired, upload, fake, website_member())
-
-fake = Fake({("GET", "Members/FindByAttributes"): search([listed]), ("GET", "Members/" + M1): lambda body, query: ok(detail(organisations=[], memberships=[])),
-             ("POST", "Organisations/AddMember"): lambda body, query: ok({"refrence": "LINK-2"}),
-             ("POST", "Memberships/Member/" + M1): http_error(400)})
-error = raises(jg.JustGoReviewRequired, upload, fake, website_member())
-assert M1 in str(error), "a part-way upload is never retried blindly"
+assert [call[1] for call in fake.calls if call[0] == "POST" and call[1] != "Auth"] == ["Members"], "unconfirmed creates are reviewed, never linked or assigned"
 fake = Fake()
 raises(jg.JustGoError, upload, fake, website_member(), JUSTGO_API_WRITES_ENABLED="false")
 assert fake.calls == [], "the uploader checks the write guard before any request"

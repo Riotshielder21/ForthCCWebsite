@@ -40,7 +40,7 @@ const statusDate = (value) => {
   return iso ? new Date(iso) : null;
 };
 
-export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
+export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Pending verification', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
 
 const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'displayId', 'reviewFields', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport', 'externalMembershipRenewal']);
 const MEMBER_DETAIL_FIRST = ['name', 'id', 'membershipNumber', 'affiliationNumber', 'dob', 'email', 'phone', 'address', 'postcode',
@@ -102,7 +102,7 @@ export const memberReviewFields = (member, household = {}) => {
  */
 export const membershipStatus = (fields, now = new Date(), justgoSync = { healthy: false }) => {
   if (!fields) return 'No';
-  if (fields.contactOnly) return fields.importReview?.attentionId ? 'Pending' : 'No';
+  if (fields.contactOnly) return fields.importReview?.attentionId ? 'Pending verification' : 'No';
   const accessEnds = statusDate(fields.membershipAccessEndsAt);
   if (accessEnds && accessEnds <= now) return 'Revoked';
   const recorded = String(fields.status || '');
@@ -202,7 +202,9 @@ export const JUSTGO_STATES = ['Awaiting upload', 'Submitted, awaiting sync', 'Ne
   'Suspended in JustGo', 'Not linked to FCC in JustGo', 'In JustGo (email not verified)', 'In JustGo', 'Not in JustGo'];
 
 export const justgoHelpEmail = (record, associationLink) => {
-  if (record?.justgoSync !== 'pending' || !['failed', 'review'].includes(record.uploadStatus)
+  const createdAccountFollowup = record?.uploadStatus === 'submitted' && record.createdAccount === true
+    && (record.needsStaff === true || record.needsStaffUpload === true);
+  if (record?.justgoSync !== 'pending' || (!['failed', 'review'].includes(record.uploadStatus) && !createdAccountFollowup)
     || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email || '')) return '';
   let link;
   try {
@@ -210,7 +212,9 @@ export const justgoHelpEmail = (record, associationLink) => {
     if (link.protocol !== 'https:' || link.username || link.password) return '';
   } catch { return ''; }
   const subject = 'Your Forth Canoe Club JustGo account';
-  const body = `Hello,\n\nWe could not complete setting up your JustGo account. If you already have a JustGo account, please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nIf you need help, please contact the club before creating another account.\n\nForth Canoe Club`;
+  const body = createdAccountFollowup
+    ? `Hello,\n\nYour JustGo account has been created. Please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nThe club will add your FCC membership after the account is connected. If you need help, please contact the club.\n\nForth Canoe Club`
+    : `Hello,\n\nWe could not complete setting up your JustGo account. If you already have a JustGo account, please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nIf you need help, please contact the club before creating another account.\n\nForth Canoe Club`;
   return `mailto:${encodeURIComponent(record.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 };
 
@@ -219,6 +223,7 @@ const justgoState = (fields) => {
   const profile = fields.justgoProfile || {};
   if (profile.suspended === true) return 'Suspended in JustGo';
   if (fields.justgoSyncStatus === 'pending') {
+    if (upload.status === 'submitted' && upload.createdAccount && upload.needsStaff) return 'Account created; staff setup required';
     if (upload.needsStaff || upload.status === 'review' || upload.status === 'revoked') return 'Needs staff upload';
     if (upload.status === 'submitted') return 'Submitted, awaiting sync';
     if (upload.status === 'manual') return 'Added by staff, awaiting sync';
@@ -259,7 +264,8 @@ export const membershipReport = (id, fields, now = new Date(), household = field
     justgoSync: fields.justgoSyncStatus || '', renewalMethod: fields.renewalMethod || '',
     contactOnly: fields.contactOnly === true, sandboxLastCoveredDay: sandboxEnd ? new Date(sandboxEnd.getTime() - 86400000).toISOString().slice(0, 10) : '',
     justgo: justgoState(fields),
-    uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''),
+    uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''), createdAccount: upload.createdAccount === true,
+    needsStaffUpload: upload.needsStaff === true,
     uploadAttempts: upload.attempts || 0, uploadFailures: upload.failures || 0, uploadError: upload.lastError || '',
     lastUploadAttempt: reportDate(upload.lastAttemptAt), justgoMemberId: fields.justgoMemberId || '',
     justgoMembership: [fields.justgoProfile?.membershipName, fields.justgoProfile?.membershipStatus].filter(Boolean).join(': '),

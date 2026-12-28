@@ -11,6 +11,9 @@ test('a failed JustGo upload can prepare a manual email with a verified HTTPS li
   assert.ok(draft.startsWith('mailto:parent%40example.test?'));
   assert.match(decodeURIComponent(draft), /If you already have a JustGo account/);
   assert.match(decodeURIComponent(draft), /https:\/\/example\.test\/club\?invite=123/);
+  const createdDraft = justgoHelpEmail({ ...record, uploadStatus: 'submitted', createdAccount: true, needsStaffUpload: true }, 'https://example.test/club');
+  assert.match(decodeURIComponent(createdDraft), /Your JustGo account has been created/);
+  assert.match(decodeURIComponent(createdDraft), /club will add your FCC membership/);
   assert.ok(justgoHelpEmail({ ...record, uploadStatus: 'review' }, 'https://example.test/club'));
   for (const link of ['', 'http://example.test', 'javascript:alert(1)', 'https://user:pass@example.test']) assert.equal(justgoHelpEmail(record, link), '');
   assert.equal(justgoHelpEmail({ ...record, uploadStatus: 'queued' }, 'https://example.test'), '');
@@ -35,6 +38,10 @@ test('membership status is one of No, Active, Awaiting renewal, Expired or Revok
   assert.equal(membershipStatus({ status: 'active', renewalMethod: 'website', justgoSyncStatus: 'synced',
     lastJustgoSync: '2026-02-28T12:00:00Z', validUntil: '2027-03-01' }, now), 'Active',
   'website-paid cover remains active even when the JustGo sync has not run this club year');
+  const priorJustgoActive = { status: 'active', renewalMethod: 'justgo', justgoSyncStatus: 'synced',
+    lastJustgoSync: '2027-02-25T04:00:00Z', validUntil: '2027-03-01' };
+  assert.equal(membershipStatus(priorJustgoActive, new Date('2027-03-01T05:00:00Z'), { healthy: false }), 'Awaiting renewal');
+  assert.equal(membershipStatus(priorJustgoActive, new Date('2027-03-15T05:00:00Z'), { healthy: false }), 'Unavailable');
   const invited = { status: 'active', validUntil: '2026-02-28T23:59:59Z', renewalInviteSentFor: [2026] };
   assert.equal(membershipStatus({ ...invited, validUntil: '2027-02-28T23:59:59Z', renewalInviteSentFor: [2027] }, new Date('2027-02-10T12:00:00Z')), 'Active',
     'a renewal email does not change an Active membership');
@@ -75,7 +82,7 @@ test('sandbox contacts are distinguishable from active memberships and retain hi
 test('paid imports awaiting identity review appear as pending in the member register', () => {
   const pending = { source: 'humanitix', contactOnly: true, importReview: { attentionId: 'review', identityUnconfirmed: true } };
   assert.equal(includeMemberInReport(pending), true);
-  assert.equal(membershipStatus(pending), 'Pending');
+  assert.equal(membershipStatus(pending), 'Pending verification');
   assert.equal(membershipReport('M1', pending).name, 'Name awaiting staff review');
   assert.equal(includeMemberInReport({ contactOnly: true, source: 'club-night' }), false);
   assert.equal(includeMemberInReport({ contactOnly: true, source: 'justgo-sandbox' }), true);
@@ -330,12 +337,16 @@ test('JustGo status follows the upload attempts, and the staff list holds only m
   const base = { firstName: 'Ann', lastName: 'Web', dob: '1990-01-01', email: 'a@example.com', phone: '1', address: '1 Road', postcode: 'EH1', membershipTier: 'adult', justgoSyncStatus: 'pending', validUntil: '2099-03-01', status: 'active', medical: 'Asthma' };
   const waiting = membershipReport('M1', { ...base, justgoUpload: { status: 'queued' } });
   const submitted = membershipReport('M2', { ...base, justgoUpload: { status: 'submitted', clubLinkReference: 'R1' } });
+  const created = membershipReport('M2A', { ...base, justgoUpload: { status: 'submitted', createdAccount: true, needsStaff: true,
+    lastError: 'JustGo account created. Staff must add the FCC club link and membership manually.' } });
   const failed = membershipReport('M3', { ...base, affiliationNumber: 'PS123', justgoUpload: { status: 'failed', needsStaff: true, failures: 3, lastError: 'JustGo said no' } });
   const manual = membershipReport('M4', { ...base, justgoUpload: { status: 'manual' } });
   const synced = membershipReport('sca-1', { affiliationNumber: '1', firstName: 'Jo', lastName: 'Sync', justgoSyncStatus: 'synced', status: 'active', validUntil: '2099-03-01' });
   const review = membershipReport('M5', { ...base, justgoUpload: { status: 'review' } });
-  assert.deepEqual([waiting, submitted, failed, manual, review, synced].map((record) => record.justgo),
-    ['Awaiting upload', 'Submitted, awaiting sync', 'Needs staff upload', 'Added by staff, awaiting sync', 'Needs staff upload', 'In JustGo']);
+  assert.deepEqual([waiting, submitted, created, failed, manual, review, synced].map((record) => record.justgo),
+    ['Awaiting upload', 'Submitted, awaiting sync', 'Account created; staff setup required', 'Needs staff upload', 'Added by staff, awaiting sync', 'Needs staff upload', 'In JustGo']);
+  assert.equal(created.createdAccount, true);
+  assert.equal(created.needsStaffUpload, true);
   assert.equal(failed.uploadFailures, 3);
   assert.equal(failed.uploadError, 'JustGo said no');
   const rows = justgoUploadRows([waiting, submitted, failed, manual, synced]);

@@ -59,13 +59,14 @@ export default function RenewalsPanel({ adminUser }) {
     finally { setSending(false); }
   };
 
-  const sendOldContacts = async () => {
+  const sendOldContacts = async (mode = 'review') => {
     const contacts = oldContacts.contacts.filter((entry) => selectedContacts.includes(entry.id)).map(({ id, email, group }) => ({ id, email, group }));
-    if (!window.confirm(`Email ${contacts.length} selected record${contacts.length === 1 ? '' : 's'}? Shared addresses receive one email.`)) return;
+    const action = mode === 'renewal' ? 'Send normal renewal links to eligible selected members' : 'Email selected records for review';
+    if (!window.confirm(`${action}? Shared addresses receive one email.`)) return;
     setError(''); setMessage(''); setSending(true);
     try {
-      const result = await request('/api/admin/renewals/manual-contacts', { method: 'POST', body: JSON.stringify({ contacts, verifiedAddresses: addressesVerified }) });
-      setMessage(`Sent ${result.sent} email${result.sent === 1 ? '' : 's'}; ${result.skipped} records changed or were ineligible, and ${result.failures} could not be sent.`);
+      const result = await request('/api/admin/renewals/manual-contacts', { method: 'POST', body: JSON.stringify({ contacts, verifiedAddresses: addressesVerified, mode }) });
+      setMessage(`${mode === 'renewal' ? 'Renewal' : 'Review'} emails sent: ${result.sent}; ${result.skipped} skipped as changed or ineligible; ${result.failures} failed.`);
       const query = new URLSearchParams({ groups: manualGroups.join(','), ...(manualCursor ? { cursor: manualCursor } : {}) });
       setOldContacts(await request(`/api/admin/renewals/manual-contacts?${query}`));
       setSelectedContacts([]); setAddressesVerified(false);
@@ -89,7 +90,7 @@ export default function RenewalsPanel({ adminUser }) {
       <button className="FormSubmitButton" type="button" onClick={send} disabled={sending || !summary?.open || !(summary.unsentContacts || summary.subscriptions?.notEmailed)}><Mail className="IconMd" /> {sending ? 'Sending…' : 'Send renewal emails now'}</button>
       <p className="text_container text_container_note">To resend one member's email, open them in Reports.</p>
       <h4 className="CartItemTitle SpaceT6">Manual membership review</h4>
-      <p className="text_container_note">This sends a membership-review message, not the renewal confirmation email or a prefilled basket.</p>
+      <p className="text_container_note">Choose a neutral review message for uncertain records, or a normal renewal link for eligible confirmed members.</p>
       {MANUAL_GROUPS.map(([value, label]) => <label key={value} className="AdminCheckbox"><input type="checkbox" checked={manualGroups.includes(value)} disabled={sending} onChange={(event) => {
         setManualGroups((current) => event.target.checked ? [...current, value] : current.filter((group) => group !== value));
         setOldContacts(null); setSelectedContacts([]); setAddressesVerified(false); setManualCursor('');
@@ -111,7 +112,11 @@ export default function RenewalsPanel({ adminUser }) {
         {oldContacts.remaining > 0 && <button className="EditorCommand" type="button" disabled={sending} onClick={() => reviewOldContacts(oldContacts.nextCursor)}>Next {Math.min(oldContacts.remaining, 100)} records</button>}
         {manualCursor && <button className="EditorCommand" type="button" disabled={sending} onClick={() => reviewOldContacts()}>First page</button>}
         {oldContacts.contacts.length > 0 && <><label className="AdminCheckbox"><input type="checkbox" checked={addressesVerified} disabled={sending} onChange={(event) => setAddressesVerified(event.target.checked)} /> I have checked the selected contact addresses are current.</label>
-          <button className="EditorCommand" type="button" disabled={sending || !addressesVerified || !selectedContacts.length} onClick={sendOldContacts}><Mail size={18} /> Send to selected ({selectedContacts.length})</button></>}
+          <button className="EditorCommand" type="button" disabled={sending || !addressesVerified || !selectedContacts.length} onClick={() => sendOldContacts('review')}><Mail size={18} /> Send review email ({selectedContacts.length})</button>
+          <button className="EditorCommand" type="button" disabled={sending || !addressesVerified || !selectedContacts.some((id) => {
+            const group = oldContacts.contacts.find((entry) => entry.id === id)?.group;
+            return group && !['unconfirmed', 'unknown-method'].includes(group);
+          })} onClick={() => sendOldContacts('renewal')}><Mail size={18} /> Send normal renewal to eligible selected</button></>}
       </div>}
     </section>
   );
