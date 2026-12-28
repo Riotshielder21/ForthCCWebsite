@@ -16,6 +16,19 @@ test('JustGo members are inactive from 1 March until the sync confirms them', ()
   assert.equal(membershipActivity(synced, day), 'awaiting-renewal', 'never synced means unconfirmed');
 });
 
+test('previously active JustGo members keep a 14-day access grace while confirmation is pending', () => {
+  const member = { ...synced, validUntil: '2027-03-01', lastJustgoSync: new Date('2027-02-25T04:00:00Z'),
+    justgoProfile: { membershipActive: true, suspended: false } };
+  assert.equal(membershipActivity(member, new Date('2027-03-01T05:00:00Z')), 'active');
+  assert.equal(membershipActivity(member, new Date('2027-03-14T05:00:00Z')), 'active');
+  assert.equal(membershipActivity(member, new Date('2027-03-15T05:00:00Z')), 'expired');
+  assert.equal(membershipActivity({ ...member, lastJustgoSync: new Date('2027-02-20T04:00:00Z') }, new Date('2027-03-01T05:00:00Z')), 'active',
+    'a previously active member still gets the grace if the sync is already stale');
+  assert.equal(membershipActivity({ ...member, justgoProfile: { membershipActive: false } }, new Date('2027-03-01T05:00:00Z')), 'awaiting-renewal',
+    'a member not confirmed active last year does not receive access grace');
+  assert.equal(membershipActivity({ ...member, status: 'Suspended' }, new Date('2027-03-01T05:00:00Z')), 'inactive');
+});
+
 test('a member confirmed this club year stays active all year', () => {
   assert.equal(membershipActivity({ ...synced, lastJustgoSync: new Date(2026, 3, 2) }, new Date(2026, 9, 11)), 'active');
 });
@@ -24,11 +37,22 @@ test('website members and unlinked purchases are active by their paid-until date
   const website = { status: 'active', renewalMethod: 'website', justgoSyncStatus: 'pending', validUntil: '2027-03-01' };
   assert.equal(membershipActivity(website, new Date(2026, 9, 11)), 'active');
   assert.equal(membershipActivity(website, new Date(2027, 2, 1, 0, 1)), 'expired');
+  assert.equal(membershipActivity({ ...website, justgoSyncStatus: 'synced', validUntil: '2028-03-01',
+    lastJustgoSync: new Date(2027, 1, 28) }, new Date(2027, 2, 1, 0, 1)), 'active',
+  'website-paid cover does not require a JustGo sync after 1 March');
 });
 
 test('an expired or cancelled record is never active, whatever the sync says', () => {
   assert.equal(membershipActivity({ ...synced, validUntil: '2020-03-01', lastJustgoSync: new Date() }, new Date()), 'expired');
   assert.equal(membershipActivity({ ...synced, status: 'cancelled', lastJustgoSync: new Date() }, new Date()), 'inactive');
+});
+
+test('a contact-only record never grants membership access, even if a sync wrote active status', () => {
+  const now = new Date(2027, 2, 1, 5, 0);
+  const contact = { ...synced, contactOnly: true, lastJustgoSync: new Date(2027, 2, 1, 4, 0) };
+  assert.equal(membershipActivity(contact, now), 'inactive');
+  assert.equal(membershipActivity({ ...contact, lifetimeMembership: { reason: 'Committee' } }, now), 'inactive');
+  assert.equal(membershipActivity({ ...contact, contactOnly: false }, now), 'active');
 });
 
 test('the confirmation window covers the first two weeks of the club year', () => {

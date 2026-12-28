@@ -174,6 +174,41 @@ await test('admin endpoints reject anonymous requests', async () => {
   for (const path of ['/api/admin/reports?kind=orders', '/api/admin/customer?q=a@b.co', '/api/admin/discount-codes']) assert.equal((await call('GET', path)).status, 401);
 });
 
+await test('staff can confirm a current JustGo identity suggestion without changing membership immediately', async () => {
+  const memberId = `identity-review-${run}`;
+  const reviewId = `identity-attention-${run}`;
+  const householdId = `identity-household-${run}`;
+  const memberRef = db.collection('memberships').doc(memberId);
+  const householdRef = db.collection('households').doc(householdId);
+  await householdRef.set({ contactName: 'Identity Review', email: email('identity-review') });
+  await memberRef.set({ firstName: 'Identity', lastName: 'Review', householdId, contactOnly: true });
+  const version = (await memberRef.get()).updateTime;
+  const householdVersion = (await householdRef.get()).updateTime;
+  await db.collection('attention').doc(reviewId).set({ kind: 'justgo-identity', open: true, data: {
+    source: 'live', reviewRevision: 'a'.repeat(32), justgoMemberId: '00000000-0000-4000-8000-000000000001', justgoNumber: affiliationNumberFor(9),
+    identityVersion: 'b'.repeat(64), candidateCount: 1, candidates: [{ memberId, memberVersion: version, householdId, householdVersion,
+      localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] }]
+  } });
+  const path = `/api/admin/attention/${reviewId}/confirm-justgo-match`;
+  assert.equal((await call('POST', path, { body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } })).status, 401);
+  assert.equal((await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: false } })).status, 400);
+  await householdRef.update({ phone: '07700 900000' });
+  assert.equal((await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } })).status, 409,
+    'a changed household invalidates the displayed suggestion');
+  await db.collection('attention').doc(reviewId).update({ 'data.candidates': [{ memberId, memberVersion: version, householdId,
+    householdVersion: (await householdRef.get()).updateTime, localIdentityVersion: 'c'.repeat(64), matched: ['name'], conflicts: [] }] });
+  const confirmed = await call('POST', path, { headers: admin, body: { memberId, reviewRevision: 'a'.repeat(32), verified: true } });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  const review = (await db.collection('attention').doc(reviewId).get()).data();
+  assert.equal(review.open, false);
+  assert.equal(review.data.approvedMatch.memberId, memberId);
+  assert.deepEqual(review.data.approvedMatch.candidateIds, [memberId]);
+  assert.equal((await memberRef.get()).data().contactOnly, true, 'confirmation waits for the next live sync');
+  await db.collection('attention').doc(reviewId).delete();
+  await memberRef.delete();
+  await householdRef.delete();
+});
+
 await test('new catalogue IDs are short, unique and admin-only', async () => {
   const path = '/api/admin/products/reserve-id';
   assert.equal((await call('POST', path)).status, 401);
@@ -731,6 +766,105 @@ await test('an active member cannot buy a second membership, and JustGo members 
   assert.equal((await checkout(email('synced'), build(['keyhire'], [synced]))).status, 200, 'add-ons are still allowed');
 });
 
+await test('externally renewed membership cannot be bought again from an already-open basket', async () => {
+  const payer = email('external-renewal');
+  const details = adultDetails({ firstName: 'External', lastName: 'Renewal', email: payer });
+  await db.collection('memberships').doc(`external-renewal-${run}`).set({
+    firstName: details.firstName, lastName: details.lastName, dob: details.dob, email: payer,
+    status: 'active', validUntil: new Date('2099-03-01T00:00:00Z'), renewalMethod: 'website',
+    externalMembershipRenewal: { verifiedBy: 'staff@example.test', reason: 'Confirmed external renewal' }
+  });
+  const membership = await checkout(payer, build(['membership-adult'], [details]));
+  assert.equal(membership.status, 409);
+  assert.equal(membership.json.code, 'renewal_unconfirmed');
+  assert.match(membership.json.error, /renewing externally/);
+  assert.equal((await checkout(payer, build(['keyhire'], [details]))).status, 200, 'other services remain available');
+});
+
+await test('a contact-only record with active JustGo status needs review before membership purchase', async () => {
+  const payer = email('synced-contact-review');
+  const details = adultDetails({ firstName: 'Synced', lastName: 'Contact', email: payer });
+  await db.collection('memberships').doc(`synced-contact-review-${run}`).set({
+    firstName: details.firstName, lastName: details.lastName, dob: details.dob, email: payer,
+    contactOnly: true, source: 'justgo-sandbox', status: 'active', validUntil: new Date('2099-03-01T00:00:00Z'),
+    justgoSyncStatus: 'synced', lastJustgoSync: new Date()
+  });
+  const membership = await checkout(payer, build(['membership-adult'], [details]));
+  assert.equal(membership.status, 409);
+  assert.equal(membership.json.code, 'renewal_unconfirmed');
+  assert.match(membership.json.error, /staff review/);
+  const service = await checkout(payer, build(['keyhire'], [details]));
+  assert.equal(service.status, 409);
+  assert.equal(service.json.code, 'membership_required');
+});
+
+await test('unresolved imported email or identity issues require staff review at checkout', async () => {
+  const payer = email('import-review');
+  const details = adultDetails({ firstName: 'Import', lastName: 'Review', email: payer });
+  const reference = db.collection('memberships').doc(`import-review-${run}`);
+  await reference.set({ firstName: details.firstName, lastName: details.lastName, searchName: 'import review', dob: details.dob,
+    contactOnly: true, source: 'humanitix', importReview: { emailUnconfirmed: true } });
+  const blocked = await checkout(payer, build(['membership-adult'], [details]));
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.code, 'identity_conflict');
+  assert.match(blocked.json.error, /staff review/);
+  await reference.update({ contactOnly: false, status: 'active', email: payer, validUntil: new Date('2099-03-01T00:00:00Z'),
+    importReview: { contactUnconfirmed: true } });
+  const names = await call('POST', '/api/membership-names', { body: { email: payer, dob: details.dob } });
+  assert.equal(names.json.names[0].needsContactReview, true);
+  const service = await checkout(payer, build(['keyhire'], [{ ...details, returning: true }]));
+  assert.equal(service.status, 200, 'a contact-only review does not block a verified member');
+});
+
+await test('staff can review sandbox contacts, filter a manual email and activate verified membership', async () => {
+  const memberId = `sandbox-contact-${run}`;
+  const householdId = `sandbox-household-${run}`;
+  const address = email('sandbox-contact');
+  await db.collection('households').doc(householdId).set({ contactName: 'Sandbox Contact', email: address });
+  await db.collection('memberships').doc(memberId).set({ source: 'justgo-sandbox', contactOnly: true, firstName: 'Sandbox', lastName: 'Contact',
+    dob: '1980-01-01', householdId, sandboxLastMembershipEnd: Timestamp.fromDate(new Date('2024-03-01T00:00:00Z')) });
+  const report = (await reportFor('members', memberId)).json.records[0];
+  assert.equal(report.status, 'No');
+  assert.equal(report.contactOnly, true);
+  const confirmedId = `confirmed-justgo-${run}`;
+  await db.collection('memberships').doc(confirmedId).set({ firstName: 'Confirmed', lastName: 'JustGo', status: 'active', householdId,
+    justgoSyncStatus: 'synced', lastJustgoSync: Timestamp.now(), validUntil: Timestamp.fromDate(new Date('2099-03-01T00:00:00Z')),
+    justgoProfile: { membershipActive: true, membershipStatus: 'Approved' } });
+  const unknownPreview = await call('GET', '/api/admin/renewals/manual-contacts?groups=unknown-method', { headers: admin });
+  assert.equal(unknownPreview.status, 200);
+  assert.equal(unknownPreview.json.contacts.find((entry) => entry.id === memberId)?.group, 'unknown-method');
+  assert.ok(!unknownPreview.json.contacts.some((entry) => entry.id === confirmedId), 'current-year JustGo cover does not receive an unknown-method enquiry');
+  await db.collection('memberships').doc(confirmedId).delete();
+  const marked = await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: true } });
+  assert.equal(marked.status, 200);
+  const staleUnknown = await call('POST', '/api/admin/renewals/manual-contacts', { headers: admin,
+    body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: 'unknown-method' }] } });
+  assert.deepEqual(staleUnknown.json, { sent: 0, skipped: 1, failures: 0 }, 'marking external renewal invalidates the unknown-method review');
+  assert.equal((await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: false } })).status, 200);
+  const unknownSent = await call('POST', '/api/admin/renewals/manual-contacts', { headers: admin,
+    body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: 'unknown-method' }] } });
+  assert.deepEqual(unknownSent.json, { sent: 1, skipped: 0, failures: 0 });
+  assert.equal((await call('POST', `/api/admin/memberships/${memberId}/external-renewal`, { headers: admin, body: { external: true } })).status, 200);
+  const preview = await call('GET', '/api/admin/renewals/manual-contacts?groups=active,expired-old', { headers: admin });
+  assert.equal(preview.status, 200);
+  const contact = preview.json.contacts.find((entry) => entry.id === memberId);
+  assert.equal(contact.group, 'expired-old');
+  assert.equal(contact.externalRenewal, true);
+  const sent = await call('POST', '/api/admin/renewals/manual-contacts', { headers: admin,
+    body: { verifiedAddresses: true, contacts: [{ id: memberId, email: address, group: contact.group }] } });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.json.sent, 1);
+  assert.equal((await db.collection('testMail').where('email', '==', address).get()).docs.filter((document) => document.data().kind === 'manual-membership-review').length, 2);
+  const expiresOn = `${new Date().getUTCFullYear() + 2}-02-28`;
+  const activated = await call('POST', `/api/admin/memberships/${memberId}/activate-import`, { headers: admin, body: { tier: 'adult', expiresOn } });
+  assert.equal(activated.status, 200);
+  const member = (await db.collection('memberships').doc(memberId).get()).data();
+  assert.equal(member.status, 'active');
+  assert.equal(member.contactOnly, undefined);
+  assert.equal(member.renewalMethod, undefined, 'activation does not infer a payment route');
+  assert.ok(member.externalMembershipRenewal);
+});
+
 await test('a paid membership stays active for its club year whatever happens to any subscription', async () => {
   const coachingEmail = email('coaching-cancelled');
   const coachingDetails = adultDetails({ firstName: 'Coaching', lastName: 'Cancelled', email: coachingEmail });
@@ -786,6 +920,24 @@ await test('JustGo members are inactive until the sync confirms their renewal in
   assert.equal((await checkout(lapsed, build(['boat-hire'], [details]))).status, 200, 'active once the sync confirms them');
   const after = (await reportFor('members', `sca-E2E-U-${run}`)).json.records.find((record) => record.id === `sca-E2E-U-${run}`);
   assert.equal(after.status, 'Active');
+});
+
+await test('a prior-year JustGo member can renew through the website after the 14-day grace expires', async () => {
+  const address = email('justgo-website-renewal');
+  const details = adultDetails({ firstName: 'Pat', lastName: 'Renewal', email: address });
+  const reference = db.collection('memberships').doc(`sca-E2E-GRACE-${run}`);
+  await reference.set({ firstName: details.firstName, lastName: details.lastName, searchName: 'pat renewal', email: address, dob: details.dob,
+    status: 'active', validUntil: new Date('2027-03-01T00:00:00Z'), clubYears: [2026], source: 'justgo',
+    justgoSyncStatus: 'synced', renewalMethod: 'justgo', lastJustgoSync: new Date('2027-02-26T04:00:00Z'),
+    justgoProfile: { membershipActive: true, suspended: false } });
+  const basket = build(['membership-adult'], [details]);
+  const response = await checkout(address, basket, {}, testNow('2027-03-16T12:00:00Z'));
+  assert.equal(response.status, 200, response.text);
+  assert.equal((await pay(response.json.orderRef)).status, 200);
+  const renewed = (await reference.get()).data();
+  assert.equal(renewed.status, 'active');
+  assert.equal(renewed.renewalMethod, 'website', 'the website route is recorded only when the renewal is paid');
+  assert.ok(renewed.clubYears.includes(2027));
 });
 
 await test('a person with an unknown membership number is queued for JustGo identity reconciliation', async () => {
@@ -1028,7 +1180,8 @@ await test('reports: one member register holds website and JustGo members, compl
   const contactEmails = new Map(households.docs.map((document) => [document.id, document.data().email]));
   const expectedIds = memberships.docs.filter((document) => {
     const member = document.data();
-    return member.contactOnly !== true && String(contactEmails.get(member.householdId) || member.email || '').endsWith(`.${run}@example.test`);
+    return (member.contactOnly !== true || member.source === 'justgo-sandbox')
+      && String(contactEmails.get(member.householdId) || member.email || '').endsWith(`.${run}@example.test`);
   }).map((document) => document.id).sort();
   assert.ok(expectedIds.length >= 19, 'this run creates the member and household fixtures');
   assert.deepEqual(mine.map((record) => record.id).sort(), expectedIds, 'every member in this run appears exactly once, including separate household contacts');
@@ -1042,7 +1195,7 @@ await test('reports: one member register holds website and JustGo members, compl
   assert.equal(alex.justgoSync, 'pending');
   assert.equal(alex.address, '1 River Road, EH1 1AA');
   for (const record of mine) for (const [key, value] of Object.entries(record)) {
-    if (!['privileges', 'history', 'photoConsent'].includes(key)) assert.ok(['string', 'object', 'number'].includes(typeof value) && !Array.isArray(value) || value === null, `${key} is displayable`);
+    if (!['privileges', 'history', 'photoConsent'].includes(key)) assert.ok(['string', 'object', 'number', 'boolean'].includes(typeof value) && !Array.isArray(value) || value === null, `${key} is displayable`);
   }
   assert.ok(mine.some((record) => record.householdId));
   assert.equal(alex.source, 'website');
@@ -1157,7 +1310,7 @@ await test('merchandise sizes and event capacity limit sales, expiry releases ho
 });
 
 await test('deleted orders keep a masked audit entry and GDPR erasure removes a person everywhere but keeps the accounts', async () => {
-  const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', ...body } });
+  const erase = (body) => call('POST', '/api/admin/gdpr/erase', { headers: admin, body: { reason: 'Asked to be forgotten', confirmationEmail: { skip: true }, ...body } });
   const preview = (body) => call('POST', '/api/admin/gdpr/preview', { headers: admin, body });
   const remove = (orderRef, reason = 'Duplicate order') => call('DELETE', `/api/admin/records/orders/${orderRef}`, { headers: admin, body: { confirmId: orderRef, confirmDeletion: true, confirmCancellation: true, reason } });
 
@@ -1206,9 +1359,13 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   assert.equal(noReason.status, 400, 'erasure needs a reason');
   assert.match(noReason.json.error, /reason/i);
   assert.equal((await membershipsFor(gdpr)).length, 1, 'nothing is erased without a reason');
-  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true });
+  const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true, confirmationEmail: { to: gdpr, verified: true } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal(erased.json.erased, 1);
+  const summaryMail = (await db.collection('testMail').where('email', '==', gdpr).where('kind', '==', 'gdpr-erasure').get()).docs.map((document) => document.data());
+  assert.equal(summaryMail.length, 1, 'the verified requester gets one erasure summary');
+  assert.match(summaryMail[0].body, /Your personal details have been removed/);
+  assert.doesNotMatch(summaryMail[0].body, /Gail|Erase\b/);
   assert.equal((await membershipsFor(gdpr)).length, 0);
   const kept = (await db.collection('orders').doc(membershipOrder).get()).data();
   assert.deepEqual([kept.email, kept.totalPence, kept.items.length, kept.people[0].erased, kept.people[0].firstName, kept.receiptTokenHash], ['***', total, 1, true, undefined, '']);
@@ -2042,7 +2199,9 @@ await test('a payer has one monthly subscription for everyone they pay for, carr
 const openAttention = async () => (await call('GET', '/api/admin/attention', { headers: admin })).json.entries;
 const detailsSession = async (address) => {
   const token = createHash('sha256').update(`details-${address}-${Date.now()}`).digest('hex');
-  await db.collection('emailSessions').doc(sha256(token)).set({ email: address, purpose: 'details', expiresAt: Date.now() + 60 * 60 * 1000, createdAt: Date.now() });
+  const households = await db.collection('households').where('email', '==', address).limit(2).get();
+  await db.collection('emailSessions').doc(sha256(token)).set({ email: address, purpose: 'details', householdId: households.docs[0]?.id || 'NO-HOUSEHOLD',
+    expiresAt: Date.now() + 60 * 60 * 1000, createdAt: Date.now() });
   return { 'x-email-session': token };
 };
 
@@ -2108,7 +2267,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   const blocked = await call('DELETE', `/api/admin/records/orders/${result.json.orderRef}`, { headers: admin, body: { confirmId: result.json.orderRef, reason: 'Test order' } });
   assert.equal(blocked.status, 400, 'an order cannot be deleted without payment cancellation confirmation');
 
-  const session = await detailsSession(payer);
+  const session = await detailsSession(email('flo'));
   const details = await call('GET', '/api/my-details', { headers: session });
   assert.equal(details.status, 200, details.text);
   const monthly = details.json.monthlyPayments.find((entry) => entry.subscriptionId === subscriptionId);
@@ -2116,7 +2275,7 @@ await test('a temporary Stripe fault is retried without a second subscription, a
   assert.deepEqual(monthly.items.map(({ name, names, cancelRequested }) => ({ name, names, cancelRequested })),
     [{ name: 'E2E lesson block', names: ['Flo Monthly'], cancelRequested: false }]);
   const path = `/api/my-details/monthly/${subscriptionId}/cancel-request`;
-  assert.equal((await call('POST', path, { headers: await detailsSession(email('someone-else')), body: { itemKeys: [monthly.items[0].key] } })).status, 404,
+  assert.equal((await call('POST', path, { headers: await detailsSession(email('someone-else')), body: { itemKeys: [monthly.items[0].key] } })).status, 401,
     'another email cannot ask to cancel these payments');
   const requested = await call('POST', path, { headers: session, body: { itemKeys: [monthly.items[0].key], reason: 'Moving away' } });
   assert.equal(requested.status, 200, requested.text);
@@ -2496,7 +2655,8 @@ await test('GDPR suppresses normal payment emails during erasure and for late we
   assert.equal((await reference.get()).data().status, 'active', 'a webhook must not race the erasure workflow');
   assert.equal((await mails()).length, before);
   const erased = await call('POST', '/api/admin/gdpr/erase', { headers: admin, body: {
-    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten'
+    membershipId: member.id, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Asked to be forgotten',
+    confirmationEmail: { to: payer, verified: true }
   } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal((await sendWebhook(ended)).status, 200);
@@ -2889,6 +3049,31 @@ await test('Confirm all signs a volunteer up again, confirms the subscription at
   assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().items[0].yearlyAmount, 108, 'the 1 March payment is the volunteer price');
   assert.equal((await call('GET', `/api/renewals/${basket}`, { headers: january })).status, 200, 'the basket link it leads to works');
   assert.equal((await call('GET', `/api/renewal-confirmation/${'0'.repeat(64)}`, { headers: january })).status, 404);
+});
+
+await test('Confirm all continues recurring billing and opens a service-only basket for a JustGo-renewed member', async () => {
+  const payer = email('justgo-service-confirm-all');
+  const details = adultDetails({ firstName: 'June', lastName: 'JustGo', email: payer });
+  const order = await orderData(await buy(payer, withChoice(build(['membership-adult', 'gold-sub', 'boat-hire'], [details]), 'this'),
+    { billingMode: 'monthly' }, autumn));
+  const [memberId] = order.membershipIds;
+  const [subscriptionId] = order.stripeSubscriptionIds;
+  await db.collection('memberships').doc(memberId).update({ renewalMethod: 'justgo', externalMembershipRenewal: { verifiedBy: 'staff@example.test' } });
+
+  assert.equal((await call('POST', '/api/admin/renewals/send', { body: {}, headers: { ...admin, ...january } })).status, 200);
+  const [mail] = (await db.collection('testMail').where('kind', '==', 'renewal').where('email', '==', payer).get()).docs.map((document) => document.data());
+  assert.match(mail.html, /Confirm all and go to the basket/);
+  assert.match(mail.html, /Renew services for/);
+  assert.doesNotMatch(mail.html, /CLUB MEMBERSHIP/);
+  const [, confirmationKey, basketToken] = /\/subscription\?all=([a-f0-9]{64})&basket=([a-f0-9]{64})/.exec(mail.body);
+  const confirmed = await call('POST', `/api/renewal-confirmation/${confirmationKey}`, { body: {}, headers: january });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  assert.equal(confirmed.json.subscriptions[0].status, 'confirmed', 'Confirm all confirms recurring billing');
+  const basket = await call('GET', `/api/renewals/${basketToken}`, { headers: january });
+  assert.equal(basket.status, 200, basket.text);
+  assert.deepEqual(basket.json.items.map((item) => item.id), ['boat-hire'], 'the prefilled basket contains services only');
+  assert.equal(basket.json.people.length, 1);
+  assert.equal((await db.collection('subscriptions').doc(subscriptionId).get()).data().continuation.status, 'confirmed');
 });
 
 await test('next club year\'s price is quoted and charged for next year, this year\'s still applies in January, and it is the price from 1 March', async () => {

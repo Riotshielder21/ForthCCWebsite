@@ -31,8 +31,27 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   let erasureRequest;
   let recoveryRequest;
   let recoveryVerification;
+  let externalRenewalRequest;
+  let activationRequest;
+  let manualEmailRequest;
+  let manualGroupsQuery;
+  let identityRequest;
+  let identityOpen = true;
+  let contactRequest;
+  let contactOpen = true;
+  let refundResolution;
+  let refundOpen = true;
   const recoveryEntry = { id: 'recovery-1', kind: 'membership-recovery', title: 'Member needs help accessing their record',
     detail: 'Unverified request from Sam Lee.', email: 'contact@example.test', data: { memberId: 'M0001' }, open: true };
+  const identityEntry = { id: 'identity-1', kind: 'justgo-identity', title: 'JustGo identity needs review', detail: 'Check the suggested record.', open: true,
+    data: { source: 'live', reviewRevision: 'a'.repeat(32), candidates: [{ memberId: 'M0042', matched: ['name'], conflicts: [] }] } };
+  const renewalEntry = { id: 'renewal-1', kind: 'justgo-renewal', title: 'Check external renewal',
+    detail: 'Verify whether this membership renews by Direct Debit.', data: { memberId: 'M1' }, open: true };
+  const contactEntry = { id: 'contact-1', kind: 'membership-import', title: 'Imported membership details need review', memberName: 'Sam Member',
+    detail: 'Emergency contact phone is missing or invalid.', data: { memberId: 'M0103', requiresContact: true },
+    contactDetails: { phone: '07911123456', address: '1 Test Road', postcode: 'EH1 1AA',
+      emergencyContact: { name: 'Bo Member', relationship: 'Friend', phone: '' } }, open: true };
+  const refundEntry = { id: 'refund-1', kind: 'payment-failed', title: 'Refund requested', detail: 'Member asked staff to review a refund.', open: true };
 
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -64,7 +83,45 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
       expect(route.request().headers().authorization).toBe(`Bearer ${currentToken}`);
       return route.fulfill({ json: { records: members, nextCursor: null } });
     }
-    if (path === '/api/admin/attention') return route.fulfill({ json: { entries: [recoveryEntry], count: 1 } });
+    if (path === '/api/admin/memberships/M1/external-renewal') {
+      externalRenewalRequest = route.request().postDataJSON();
+      members = members.map((member) => member.id === 'M1' ? { ...member, externalMembershipRenewal: externalRenewalRequest.external
+        ? { verifiedBy: claims.email } : null } : member);
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/api/admin/memberships/M3/activate-import') {
+      activationRequest = route.request().postDataJSON();
+      members = members.map((member) => member.id === 'M3' ? { ...member, status: 'Active', contactOnly: false, tier: activationRequest.tier } : member);
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/api/admin/renewals/manual-contacts') {
+      if (route.request().method() === 'POST') {
+        manualEmailRequest = route.request().postDataJSON();
+        return route.fulfill({ json: { sent: 1, skipped: 0, failures: 0 } });
+      }
+      manualGroupsQuery = new URL(route.request().url()).searchParams.get('groups');
+      const group = manualGroupsQuery.includes('unknown-method') ? 'unknown-method' : manualGroupsQuery === 'active' ? 'active' : 'expired-old';
+      return route.fulfill({ json: { contacts: [{ id: 'M3', name: 'Sandbox Member', email: 'sandbox@example.test', group, sandbox: true,
+        end: Date.parse('2025-03-01T00:00:00Z') }], remaining: 0, nextCursor: '' } });
+    }
+    if (path === '/api/admin/receipt-email') return route.fulfill({ json: { personFields: [] } });
+    if (path === '/api/admin/attention') {
+      const entries = [recoveryEntry, renewalEntry, ...(identityOpen ? [identityEntry] : []), ...(contactOpen ? [contactEntry] : []), ...(refundOpen ? [refundEntry] : [])];
+      return route.fulfill({ json: { entries, count: entries.length } });
+    }
+    if (path === '/api/admin/attention/identity-1/confirm-justgo-match') {
+      identityRequest = route.request().postDataJSON();
+      identityOpen = false;
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/api/admin/attention/contact-1/resolve-import-contact') {
+      contactRequest = route.request().postDataJSON(); contactOpen = false;
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/api/admin/attention/refund-1/resolve') {
+      refundResolution = route.request().postDataJSON(); refundOpen = false;
+      return route.fulfill({ json: { success: true } });
+    }
     if (path === '/api/admin/attention/recovery-1/membership-code') {
       recoveryRequest = route.request().postDataJSON();
       recoveryEntry.data.recoveryVerification = { memberId: 'M0001', state: 'code-sent' };
@@ -98,7 +155,7 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     if (path === '/api/admin/core-products') {
       return route.fulfill({ json: { problems: coreMissing ? [{ id: 'gold-sub', name: 'GOLD SUBSCRIPTION', status: 'missing' }] : [] } });
     }
-    return route.fulfill({ json: { products: [], availability: {}, items: [], pages: {}, tiers: [], rules: [] } });
+    return route.fulfill({ json: { products: [], availability: {}, items: [], pages: {}, tiers: [], rules: [], vouchers: [], subscriptions: [], failed: [] } });
   });
   await page.route('**/content/pages/*.json', (route) => route.fulfill({ json: {} }));
 
@@ -142,7 +199,7 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(page.getByText('No matching records.', { exact: true })).toBeVisible();
   const recovery = page.locator('.NeedsAttentionItem').filter({ hasText: 'Member needs help accessing their record' });
   await recovery.getByRole('button', { name: 'Verify existing email…' }).click();
-  await expect(recovery.getByLabel('Website member record ID')).toHaveValue('M0001');
+  await expect(recovery.locator('input').first()).toHaveValue('M0001');
   await recovery.getByRole('button', { name: 'Send code to email on record' }).click();
   expect(recoveryRequest).toEqual({ memberId: 'M0001' });
   await expect(recovery.getByText('Code sent to s***@example.test.')).toBeVisible();
@@ -150,6 +207,31 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await recovery.getByRole('button', { name: 'Verify code' }).click();
   expect(recoveryVerification).toEqual({ code: '123456' });
   await expect(recovery.getByText('Existing email verified for member M0001.')).toBeVisible();
+  const contact = page.locator('.NeedsAttentionItem').filter({ hasText: 'Imported membership details need review' });
+  await contact.getByRole('button', { name: 'Fix now…' }).click();
+  await expect(contact.getByLabel('Emergency contact phone')).toHaveValue('');
+  await contact.getByLabel('Emergency contact phone').fill('07911 123457');
+  await contact.getByLabel('How these details were checked').fill('Confirmed with member');
+  await contact.getByRole('checkbox', { name: 'I verified these contact details with the member or guardian.' }).check();
+  await contact.getByRole('button', { name: 'Save and resolve' }).click();
+  expect(contactRequest.emergencyContact.phone).toBe('07911 123457');
+  expect(contactRequest.verified).toBe(true);
+  await expect(page.getByText('Member contact details updated and review resolved.')).toBeVisible();
+  expect(refundOpen).toBe(true);
+  const refund = page.locator('.NeedsAttentionItem').filter({ hasText: 'Refund requested' });
+  await refund.getByRole('button', { name: 'Resolve…' }).click();
+  await refund.getByLabel('What was done').fill('Reviewed and refunded');
+  await refund.getByRole('button', { name: 'Mark resolved' }).click();
+  expect(refundResolution).toEqual({ note: 'Reviewed and refunded' });
+  const identity = page.locator('.NeedsAttentionItem').filter({ hasText: 'JustGo identity needs review' });
+  await expect(identity.getByText('M0042: matching name; conflicting none')).toBeVisible();
+  await identity.getByRole('button', { name: 'Review suggested match…' }).click();
+  await identity.getByLabel('Suggested website record').selectOption('M0042');
+  await expect(identity.getByRole('button', { name: 'Confirm match' })).toBeDisabled();
+  await identity.getByRole('checkbox', { name: /I verified this is the same person/ }).check();
+  await identity.getByRole('button', { name: 'Confirm match' }).click();
+  await expect.poll(() => identityRequest).toEqual({ memberId: 'M0042', reviewRevision: 'a'.repeat(32), verified: true });
+  await expect(page.getByText('Identity confirmed. The next live JustGo sync will check it again before linking.')).toBeVisible();
   expect(reportRequests).toBe(1);
   expect(tokenRefreshes).toBe(0);
 
@@ -175,12 +257,32 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   members = ['M1', 'M2'].map((id) => ({ id, name: id, firstName: 'Sam', lastName: id, dob: '1990-01-02',
     email: `${id}@example.test`, address: '1 Test Road, EH1 1AA', postcode: 'EH1 1AA', phone: '07123456789', status: 'Active',
     tier: 'adult', privileges: [], justgo: id === 'M2' ? 'Awaiting upload' : 'Needs staff upload', justgoSync: 'pending', uploadStatus: id === 'M1' ? 'failed' : 'review',
+    reviewFields: id === 'M1' ? { name: 'The member name needs staff verification.', dob: 'The date of birth belongs to an unconfirmed identity.' } : {},
     justgoImport: { sex: 'male', junior: false, addressLine: '1 Test Road' } }));
   await refresh.click();
   const memberRow = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Details for M2' }) });
   await expect(page.getByRole('columnheader', { name: 'Affiliation Number' })).toBeVisible();
   await expect(memberRow).toContainText('Sync Pending');
   await expect(memberRow).toContainText('Awaiting upload');
+  await page.getByRole('button', { name: 'Review member M1' }).click();
+  const memberDetails = page.getByRole('dialog', { name: 'Record details' });
+  await expect(memberDetails.getByRole('img', { name: 'Name needs attention: The member name needs staff verification.' })).toBeVisible();
+  await expect(memberDetails.getByRole('img', { name: 'Date of birth needs attention: The date of birth belongs to an unconfirmed identity.' })).toBeVisible();
+  await expect(memberDetails.getByRole('img', { name: /Email needs attention/ })).toHaveCount(0);
+  await expect(memberDetails.getByLabel('Verified JustGo club-association link')).toHaveValue('https://sca.justgo.com/?club=AC79795F5AF105002EEC015A298AC0C97BBD0E8B');
+  const draft = memberDetails.getByRole('link', { name: 'Open email draft' });
+  await expect(draft).toHaveAttribute('href', /mailto:M1%40example\.test/);
+  expect(decodeURIComponent(await draft.getAttribute('href'))).toContain('https://sca.justgo.com/?club=AC79795F5AF105002EEC015A298AC0C97BBD0E8B');
+  const external = memberDetails.locator('form').filter({ has: page.getByRole('heading', { name: 'Membership renewal', exact: true }) });
+  await external.getByRole('checkbox', { name: 'Membership renews externally' }).check();
+  await external.getByRole('button', { name: 'Save renewal setting' }).click();
+  await expect.poll(() => externalRenewalRequest).toEqual({ external: true });
+  await expect(external.getByText('Marked by browser-test@forthcanoeclub.co.uk')).toBeVisible();
+  await external.getByRole('checkbox', { name: 'Membership renews externally' }).uncheck();
+  await external.getByRole('button', { name: 'Save renewal setting' }).click();
+  await expect.poll(() => externalRenewalRequest).toEqual({ external: false });
+  await expect(external.getByText('External renewal setting saved.')).toBeVisible();
+  await memberDetails.getByRole('button', { name: 'Close record dialog' }).click();
   await page.getByRole('button', { name: 'Prepare JustGo import (2)' }).click();
   const importReview = page.getByRole('region', { name: 'JustGo import review' });
   await expect(importReview.getByText(/Reconcile the uncertain or duplicate account/)).toBeVisible();
@@ -213,6 +315,21 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await expect(page.getByRole('checkbox', { name: 'Select M1 for deletion' })).toHaveCount(0);
   await deletion.getByRole('button', { name: 'Close record dialog' }).click();
 
+  members.push({ id: 'M3', name: 'Sandbox Member', source: 'justgo-sandbox', contactOnly: true, status: 'No', email: 'sandbox@example.test',
+    firstName: 'Sandbox', lastName: 'Member', privileges: [], justgo: 'Not in JustGo', tier: '' });
+  await refresh.click();
+  await page.getByRole('combobox', { name: 'JustGo', exact: true }).selectOption('sandbox');
+  await page.getByRole('button', { name: 'Details for M3' }).click();
+  const activation = memberDetails.locator('form').filter({ has: page.getByRole('heading', { name: 'Activate verified membership' }) });
+  await activation.getByLabel('Membership tier').selectOption('adult');
+  await activation.getByLabel('Last day of membership').fill('2027-02-28');
+  await expect(activation.getByRole('button', { name: 'Activate membership' })).toBeDisabled();
+  await activation.getByRole('checkbox', { name: /I have verified the current membership/ }).check();
+  await activation.getByRole('button', { name: 'Activate membership' }).click();
+  await expect.poll(() => activationRequest).toEqual({ tier: 'adult', expiresOn: '2027-02-28' });
+  await expect(activation).toHaveCount(0);
+  await memberDetails.getByRole('button', { name: 'Close record dialog' }).click();
+
   await page.getByRole('button', { name: 'GDPR erasure lookup' }).click();
   const gdpr = page.getByRole('dialog', { name: 'GDPR erasure' });
   await gdpr.getByLabel('Email', { exact: true }).fill('test@example.test');
@@ -228,7 +345,37 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   await erase.click();
   await expect(gdpr.getByRole('status')).toContainText('cancelled 1 Stripe subscription');
   expect(erasureRequest.confirmCancellation).toBe(true);
-  await gdpr.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await gdpr.getByRole('button', { name: 'Close', exact: true }).last().click();
+
+  await page.getByRole('tab', { name: 'Emails' }).click();
+  await page.getByRole('tab', { name: 'Renewal emails' }).click();
+  await page.getByRole('checkbox', { name: 'Active members', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Expired over a year ago' }).check();
+  await page.getByRole('button', { name: 'Review selected groups' }).click();
+  await expect.poll(() => manualGroupsQuery).toBe('active,expired-old');
+  await page.getByRole('checkbox', { name: /Sandbox Member/ }).check();
+  await expect(page.getByRole('button', { name: 'Send review email (1)' })).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'I have checked the selected contact addresses are current.' }).check();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Send review email (1)' }).click();
+  await expect.poll(() => manualEmailRequest).toEqual({ contacts: [{ id: 'M3', email: 'sandbox@example.test', group: 'expired-old' }], verifiedAddresses: true, mode: 'review' });
+  await page.getByRole('checkbox', { name: 'Expired over a year ago', exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Review selected groups' }).click();
+  await expect.poll(() => manualGroupsQuery).toBe('active');
+  await page.getByRole('checkbox', { name: /Sandbox Member/ }).check();
+  await page.getByRole('checkbox', { name: 'I have checked the selected contact addresses are current.' }).check();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Send normal renewal to eligible selected' }).click();
+  await expect.poll(() => manualEmailRequest).toEqual({ contacts: [{ id: 'M3', email: 'sandbox@example.test', group: 'active' }], verifiedAddresses: true, mode: 'renewal' });
+  await page.getByRole('checkbox', { name: 'Active members', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'Renewal method unknown', exact: true }).check();
+  await page.getByRole('button', { name: 'Review selected groups' }).click();
+  await expect.poll(() => manualGroupsQuery).toBe('unknown-method');
+  await page.getByRole('checkbox', { name: /Sandbox Member/ }).check();
+  await page.getByRole('checkbox', { name: 'I have checked the selected contact addresses are current.' }).check();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Send review email (1)' }).click();
+  await expect.poll(() => manualEmailRequest).toEqual({ contacts: [{ id: 'M3', email: 'sandbox@example.test', group: 'unknown-method' }], verifiedAddresses: true, mode: 'review' });
 
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: /Catalogue/ })).toBeVisible();

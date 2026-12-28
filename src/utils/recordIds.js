@@ -1,5 +1,5 @@
 export const RECORD_ID_TYPES = {
-  memberships: { collection: 'memberships', prefix: 'M', digits: 4 },
+  memberships: { collection: 'memberships', prefix: 'M', digits: 4, minimum: 9 },
   households: { collection: 'households', prefix: 'H', digits: 5 },
   products: { collection: 'products', prefix: 'P', digits: 5 },
   forms: { collection: 'forms', prefix: 'F', digits: 5 },
@@ -25,6 +25,7 @@ export const reserveRecordIds = async (db, transaction, type, count = 1) => {
   const stored = (await transaction.get(counter)).data()?.next;
   let next = stored === undefined ? 1 : stored;
   if (!Number.isSafeInteger(next) || next < 1) throw new Error(`Invalid ${type} ID counter.`);
+  next = Math.max(next, settings.minimum || 1);
   const ids = [];
   while (ids.length < count) {
     const candidates = Array.from({ length: count - ids.length }, (_, index) => formatRecordId(type, next + index));

@@ -133,7 +133,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
           ...entry, email: email.trim().toLowerCase(), guardian: { ...entry.guardian, email: email.trim().toLowerCase() },
           verifiedDob: dob, verifiedEmail: email.trim().toLowerCase(), verifiedName: normaliseName(`${match.firstName} ${match.lastName}`),
           volunteerPreview: match.volunteer ? { volunteer: match.volunteer, firstName: match.firstName, lastName: match.lastName, dob } : null,
-          tripHeld: match.tripHeld || []
+          tripHeld: match.tripHeld || [], needsContactReview: match.needsContactReview === true
         }, match.prefill) : entry));
       }
     } catch (error) {
@@ -341,7 +341,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                           email: email.trim().toLowerCase(), guardian: { ...candidate.guardian, email: email.trim().toLowerCase() },
                           verifiedEmail: email.trim().toLowerCase(), verifiedName: normaliseName(`${name.firstName} ${name.lastName}`),
                           volunteerPreview: name.volunteer ? { volunteer: name.volunteer, firstName: name.firstName, lastName: name.lastName, dob: dobCheck.dob } : null,
-                          tripHeld: name.tripHeld || [] }, name.prefill))}>
+                          tripHeld: name.tripHeld || [], needsContactReview: name.needsContactReview === true }, name.prefill))}>
                         {name.firstName} {name.lastName}
                       </button>
                     ))}
@@ -360,6 +360,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                 </label>
                 <p className="CartItemMeta">We match this with your membership record. We never show other details.</p>
                 {verificationButton(person)}
+                {person.needsContactReview && returningVerificationMatches(person, email) && <p className="StatusText" role="status">Please check your contact and emergency details in <a href="/my-details" target="_blank" rel="noopener noreferrer">My details</a>. You can continue this purchase.</p>}
                 <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(person.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>This is not me / enter full details</button>
               </>
             ) : (
@@ -433,6 +434,7 @@ export default function CheckoutPage({ lines, people, onPeopleChange, email, onE
                         <input className="FormInput" type="date" required value={member.dob} onChange={memberField(member.id, 'dob')} />
                       </label>
                       {verificationButton(member)}
+                      {member.needsContactReview && returningVerificationMatches(member, email) && <p className="StatusText" role="status">Please check this person's contact and emergency details in <a href="/my-details" target="_blank" rel="noopener noreferrer">My details</a>. You can continue this purchase.</p>}
                       <button type="button" className="PrimaryActionButtonCompact" onClick={() => update(member.id, (candidate) => ({ ...invalidatePersonVerification(candidate), returning: false, firstName: '', lastName: '', dob: '' }))}>Not them / enter full details</button>
                     </> : <>
                     <fieldset className="CheckoutFieldset">

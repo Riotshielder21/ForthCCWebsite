@@ -770,7 +770,7 @@ test('verified returning members are not asked to re-enter Sex or their Paddle S
   await page.route('**/api/membership-names', async (route) => {
     const body = route.request().postDataJSON();
     return route.fulfill({ json: { exists: true, names: body.dob ? [{
-      firstName: 'Alex', lastName: 'Member',
+      firstName: 'Alex', lastName: 'Member', needsContactReview: true,
       prefill: { disclaimer: true, disclaimerChanged: false, photoConsent: false, photoChanged: false, notices: {} }
     }] : [] } });
   });
@@ -787,6 +787,8 @@ test('verified returning members are not asked to re-enter Sex or their Paddle S
 
   await expect(page.getByRole('combobox', { name: 'Sex', exact: true })).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: /Paddle Scotland.*Number/i })).toHaveCount(0);
+  await expect(page.getByText('Please check your contact and emergency details in', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
 });
 
 test('My details explains its uses and sign-in requirements', async ({ page }) => {
@@ -829,6 +831,28 @@ test('members can change or clear their Sex answer in My details, including Just
   await answer.selectOption('');
   await expect(answer).toHaveValue('');
   await expect(page.getByRole('status')).toContainText('Sex answer saved');
+});
+
+test('imported members see consent and non-blocking contact prompts in My details', async ({ page }) => {
+  await page.addInitScript(() => window.sessionStorage.setItem('fcc-email-session-details', JSON.stringify({
+    token: 'verified-household-contact', expiresAt: Date.now() + 60000
+  })));
+  await page.route('**/api/my-details', (route) => route.fulfill({ json: {
+    email: 'alex@example.test', purchases: [], monthlyPayments: [], households: [{
+      id: 'HH-MEMBER', contactName: 'Alex Member', email: 'alex@example.test', phone: '07911123456', address: '1 Test Road', postcode: 'EH1 1AA',
+      justgo: false, emergencyContact: { name: 'Bo', relationship: 'Friend', phone: '' },
+      people: [{ memberId: 'M0001', firstName: 'Alex', lastName: 'Member', junior: false, sex: '', membership: 'Active member',
+        photoConsent: null, needsConsents: true, needsContactReview: true, emergencyContact: { name: 'Bo', relationship: 'Friend', phone: '' } }]
+    }]
+  } }));
+  await page.goto('/my-details');
+  await expect(page.getByText('Please check and update your contact and emergency details.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Consents for Alex Member' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: publishedWording.disclaimer.label })).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Yes', exact: true })).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'No', exact: true })).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Save consent answers' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Emergency contact for Alex Member' })).toBeVisible();
 });
 
 test('retrying changed consent wording clears ticks given to the old wording', async ({ page }) => {

@@ -467,7 +467,10 @@ def club_snapshot(client, config, today=None):
         member_id = guid(listed.get("id"))
         listed_ids.add(member_id)
         try:
-            person = member_snapshot(client.member(member_id), config, today)
+            detail = client.member(member_id)
+            if not text(detail.get("memberStatus")) and text(listed.get("memberStatus")):
+                detail = {**detail, "memberStatus": listed["memberStatus"]}
+            person = member_snapshot(detail, config, today)
         except JustGoRecordError as error:
             problems.append({"justgoMemberId": member_id, "memberNumber": text(listed.get("memberNumber"))[:20], "problem": str(error)})
             continue
@@ -479,7 +482,7 @@ def club_snapshot(client, config, today=None):
 
 
 class APIUploader:
-    """Adds a paid website membership to JustGo: find or create the account, link it to FCC, then assign the FCC membership."""
+    """Creates a new JustGo account only after searches find no possible existing account."""
 
     def __init__(self, client, config, today=None):
         self.client, self.config = client, config
@@ -487,25 +490,20 @@ class APIUploader:
 
     def validate_configuration(self):
         self.client.require_enabled(True)
-        if not self.config.get("club_role"):
-            raise JustGoError("Configure the confirmed JUSTGO_CLUB_MEMBER_ROLE before uploading.")
 
-    def _matches(self, first, last, dob, email, number):
+    def _possible_accounts(self, last, email, number):
+        candidates = {}
         if number:
-            candidates = self.client.members(member_number=number)
-        else:
-            found = {entry["id"]: entry for entry in self.client.members(email=email)}
-            found.update({entry["id"]: entry for entry in self.client.members(last_name=last)})
-            candidates = list(found.values())
-        return [entry for entry in candidates
-                if text(entry.get("firstName")).casefold() == first.casefold()
-                and text(entry.get("lastName")).casefold() == last.casefold()
-                and optional_date(entry.get("dob")) == dob
-                and (not number or text(entry.get("memberNumber")) == number)]
+            candidates.update({entry["id"]: entry for entry in self.client.members(member_number=number)})
+        candidates.update({entry["id"]: entry for entry in self.client.members(email=email)})
+        candidates.update({entry["id"]: entry for entry in self.client.members(last_name=last)})
+        return list(candidates.values())
 
     def _new_member(self, member, first, last, dob, email, today):
         payload = {"firstName": first, "lastName": last, "dob": dob.isoformat(), "contactNumber": text(member.get("phone")),
                    "address1": text(member.get("address")), "postCode": text(member.get("postcode")), "forcedCreate": False}
+        if text(member.get("affiliationNumber")):
+            payload["memberNumber"] = text(member.get("affiliationNumber"))
         age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
         if age >= 18:
             return {**payload, "emailAddress": email}
@@ -526,11 +524,10 @@ class APIUploader:
         if not first or not last or not email:
             raise JustGoReviewRequired("Member name, birth date and household email must be complete before upload.")
         tier = member.get("membershipTier")
-        definition = self.config["definitions"].get(tier)
-        if not definition:
-            raise JustGoReviewRequired("This membership tier has no confirmed JustGo definition.")
         if tier == "family":
-            raise JustGoReviewRequired("Family membership assignment needs tenant confirmation; add the family by hand.")
+            raise JustGoReviewRequired("Family account creation needs staff review; add the family by hand.")
+        if tier not in TIERS:
+            raise JustGoReviewRequired("This membership tier needs staff review before account creation.")
         until = member.get("validUntil")
         if not isinstance(until, dt.datetime):
             raise JustGoReviewRequired("Website membership expiry is missing.")
@@ -540,40 +537,13 @@ class APIUploader:
             raise JustGoReviewRequired("Website club-year coverage needs staff reconciliation.")
 
         number = text(member.get("affiliationNumber"))
-        matches = self._matches(first, last, dob, email, number)
-        if len(matches) > 1 or (number and not matches):
-            raise JustGoReviewRequired("JustGo identity lookup is ambiguous or conflicts with the website; do not create a duplicate.")
-        remote = self.client.member(matches[0]["id"]) if matches else None
-        if remote and (text(remote.get("memberStatus")).lower() not in self.config["active_member_statuses"]
-                       or is_suspended(remote.get("suspensionLevel"), self.config)):
-            raise JustGoReviewRequired("The matching JustGo account is inactive or suspended; review it before writing.")
-        existing = club_memberships(remote, self.config) if remote else []
-        missing = []
-        for start, end in (club_year_period(year) for year in years):
-            overlap = [entry for entry in existing if entry["definitionId"] == definition and entry["start"] <= end and entry["end"] >= start]
-            if any(entry["start"] <= start and entry["end"] >= end and entry["status"].lower() in self.config["active_statuses"] for entry in overlap):
-                continue
-            if overlap:
-                raise JustGoReviewRequired("An overlapping JustGo membership (possibly a pending request) needs review before changing coverage.")
-            missing.append((start, end))
-
-        result = {"status": "submitted", "createdAccount": False, "clubLinkReference": "", "membershipIds": []}
-        if not remote:
-            remote = self.client.create_member(self._new_member(member, first, last, dob, email, today))
-            result["createdAccount"] = True
-        remote_id = guid(remote["id"])
-        result["justgoMemberId"] = remote_id
-        try:
-            if not any(text(entry.get("id")).lower() == self.config["organisation"] for entry in remote.get("organisations") or []):
-                result["clubLinkReference"] = self.client.add_to_club(remote_id, self.config["organisation"], self.config["club_role"])["reference"]
-            for start, end in missing:
-                result["membershipIds"].append(self.client.create_membership(remote_id, definition, start.isoformat(), end.isoformat())["id"])
-        except JustGoError as error:
-            if not result["createdAccount"] and not result["clubLinkReference"] and not result["membershipIds"]:
-                raise
-            # Something was already written; a blind retry could double-link or double-assign.
-            raise JustGoReviewRequired(f"JustGo upload stopped part-way for member {remote_id}: {error}") from None
-        return result
+        candidates = self._possible_accounts(last, email, number)
+        if candidates:
+            raise JustGoReviewRequired("JustGo returned possible existing accounts; staff must verify before creating an account.")
+        created = self.client.create_member(self._new_member(member, first, last, dob, email, today))
+        return {"status": "submitted", "createdAccount": True, "needsStaff": True,
+                "lastError": "JustGo account created. Staff must add the FCC club link and membership manually.",
+                "justgoMemberId": guid(created["id"])}
 
 
 def firestore_database():

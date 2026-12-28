@@ -1,6 +1,7 @@
 // Whether a membership record counts as active. JustGo direct-debit renewals are only trusted once the weekly sync
 // has confirmed them in the current club year, so every JustGo-managed member is inactive from 1 March until then.
 export const CONFIRMATION_DAYS = 14;
+const DAY = 24 * 60 * 60 * 1000;
 
 const millis = (value) => {
   if (value === null || value === undefined || value === '') return 0;
@@ -28,13 +29,22 @@ export const justgoUploadCanRetry = (upload) => !['submitted', 'processing', 're
 
 // 'active' | 'expired' | 'awaiting-renewal' | 'inactive'
 export const membershipActivity = (fields, now = new Date()) => {
+  if (fields.contactOnly === true) return 'inactive';
   if (fields.membershipAccessEndsAt !== undefined && fields.membershipAccessEndsAt !== null && millis(fields.membershipAccessEndsAt) <= now.getTime()) return 'inactive';
   if (!/^active$/i.test(String(fields.status || ''))) return 'inactive';
   if (fields.lifetimeMembership) return 'active';
   const validUntil = fields.membershipAccessEndsAt !== undefined && fields.membershipAccessEndsAt !== null
     ? Math.min(millis(fields.validUntil) || Infinity, millis(fields.membershipAccessEndsAt)) : millis(fields.validUntil);
+  const managedByJustgo = fields.renewalMethod === 'justgo' || (fields.renewalMethod !== 'website' && fields.justgoSyncStatus === 'synced');
+  const yearStart = clubYearStart(now).getTime();
+  const lastSync = millis(fields.lastJustgoSync);
+  if (managedByJustgo && lastSync < yearStart) {
+    const priorYearCovered = validUntil >= yearStart - DAY && validUntil <= yearStart + DAY;
+    const activeLastYear = fields.justgoProfile?.membershipActive === true && !fields.justgoProfile?.suspended;
+    if (renewalConfirmationOpen(now) && priorYearCovered && activeLastYear) return 'active';
+    if (renewalConfirmationOpen(now)) return 'awaiting-renewal';
+  }
   if (validUntil && validUntil <= now.getTime()) return 'expired';
-  const managedByJustgo = fields.renewalMethod === 'justgo' || fields.justgoSyncStatus === 'synced';
-  if (managedByJustgo && millis(fields.lastJustgoSync) < clubYearStart(now).getTime()) return 'awaiting-renewal';
+  if (managedByJustgo && lastSync < yearStart) return 'awaiting-renewal';
   return 'active';
 };

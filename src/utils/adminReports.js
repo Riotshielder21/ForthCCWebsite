@@ -9,6 +9,9 @@ import { hasKeyAccess } from './keyAccess.js';
 import { orderLineId } from './itemActions.js';
 import { eventSessions } from './catalogue.js';
 import { creditMethodLabel } from './credits.js';
+import { orderDisplayId } from './orders.js';
+import { validateEmergencyContact } from './myDetails.js';
+import { normalisePhoneNumber, normaliseUkPostcode } from './personalDetails.js';
 
 export const reportDate = (value) => {
   if (!value) return null;
@@ -37,10 +40,59 @@ const statusDate = (value) => {
   return iso ? new Date(iso) : null;
 };
 
-export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
+export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Pending verification', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
 
-const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport']);
-export const reportDetailEntries = (record) => Object.entries(record || {}).filter(([key]) => !CONTROLLED_DETAIL_FIELDS.has(key));
+const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'displayId', 'reviewFields', 'createdAccount', 'needsStaffUpload',
+  'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport', 'externalMembershipRenewal']);
+const MEMBER_DETAIL_FIRST = ['name', 'id', 'membershipNumber', 'affiliationNumber', 'dob', 'email', 'phone', 'address', 'postcode',
+  'emergencyContact', 'parent', 'medical', 'swimming', 'photoConsent', 'tier', 'expiry'];
+const MEMBER_DETAIL_LAST = ['status', 'pvg', 'safeguarding', 'volunteer', 'source', 'renewalMethod', 'basketMembershipRenewal', 'contactOnly', 'sandboxLastCoveredDay',
+  'justgo', 'justgoSync', 'lastJustgoSync', 'justgoMemberId', 'justgoMembership', 'justgoAccount', 'justgoClubRoles', 'justgoReview',
+  'uploadStatus', 'uploadAttempts', 'uploadFailures', 'uploadError', 'lastUploadAttempt', 'lastUpdated'];
+export const reportDetailEntries = (record) => {
+  const member = Boolean(record && Object.hasOwn(record, 'tier') && Object.hasOwn(record, 'justgo'));
+  const entries = Object.entries(record || {}).filter(([key, value]) => !CONTROLLED_DETAIL_FIELDS.has(key)
+    && !(key === 'id' && record.displayId && record.displayId !== record.id)
+    && !(member && key === 'parent' && record.tier !== 'junior' && !value));
+  if (!member) return entries;
+  const rank = (key) => MEMBER_DETAIL_FIRST.includes(key) ? MEMBER_DETAIL_FIRST.indexOf(key)
+    : MEMBER_DETAIL_LAST.includes(key) ? 1000 + MEMBER_DETAIL_LAST.indexOf(key) : 500;
+  return entries.sort(([first], [second]) => rank(first) - rank(second));
+};
+
+export const includeMemberInReport = (fields) => fields?.contactOnly !== true || fields.source === 'justgo-sandbox' || Boolean(fields.importReview?.attentionId);
+const hasEmergencyDetails = (contact) => ['name', 'relationship', 'phone'].some((key) => String(contact?.[key] || '').trim());
+const emergencySummary = (contact) => hasEmergencyDetails(contact)
+  ? [contact.name, contact.relationship, contact.phone || 'Phone not recorded'].filter(Boolean).join(', ') : '';
+
+export const memberReviewFields = (member, household = {}) => {
+  const review = member?.importReview || {};
+  const fields = {};
+  if (review.identityUnconfirmed) {
+    fields.name = 'The member name needs staff verification.';
+    fields.firstName = fields.name;
+    fields.lastName = fields.name;
+    fields.dob = 'The date of birth belongs to an unconfirmed identity and needs staff verification.';
+  }
+  if (review.dateOfBirthUnconfirmed) fields.dob = [fields.dob, review.sourceDateOfBirth
+    ? `The reported date ${review.sourceDateOfBirth} needs staff verification.` : 'The date of birth was not provided and needs staff verification.'].filter(Boolean).join(' ');
+  if (review.emailUnconfirmed) fields.email = 'The email address needs staff verification.';
+  if (review.guardianUnconfirmed) {
+    fields.parent = 'The guardian needs staff verification.';
+    fields.phone = 'The guardian contact numbers need staff verification.';
+  }
+  if (review.contactUnconfirmed) {
+    if (!normalisePhoneNumber(household.phone || member.phone || '')) fields.phone = 'The contact phone is missing or unverified.';
+    if (!String(household.address || member.address || '').trim()) fields.address = 'The address is missing.';
+    if (!normaliseUkPostcode(household.postcode || member.postcode || '')) fields.postcode = 'The postcode is missing or invalid.';
+    const emergency = hasEmergencyDetails(member.emergencyContact) ? member.emergencyContact : memberIsJunior(member)
+      ? { name: household.contactName, relationship: household.contactRelationship, phone: household.phone }
+      : household.emergencyContact || {};
+    if (validateEmergencyContact(emergency).error) fields.emergencyContact = 'The emergency contact details need checking.';
+  }
+  if (member.openImportConsentReview) fields.medical = 'A historical consent conflict in the source notes needs staff review.';
+  return fields;
+};
 
 /**
  * The one membership status shown to admins, on event rosters and at check-ins. Active stays Active even after a renewal
@@ -50,7 +102,8 @@ export const reportDetailEntries = (record) => Object.entries(record || {}).filt
  * comes from `justgoSyncHealth`), because then we cannot tell. Imported non-active statuses are shown as recorded.
  */
 export const membershipStatus = (fields, now = new Date(), justgoSync = { healthy: false }) => {
-  if (!fields || fields.contactOnly) return 'No';
+  if (!fields) return 'No';
+  if (fields.contactOnly) return fields.importReview?.attentionId ? 'Pending verification' : 'No';
   const accessEnds = statusDate(fields.membershipAccessEndsAt);
   if (accessEnds && accessEnds <= now) return 'Revoked';
   const recorded = String(fields.status || '');
@@ -58,7 +111,7 @@ export const membershipStatus = (fields, now = new Date(), justgoSync = { health
   if (fields.lifetimeMembership && /^active$/i.test(recorded)) return 'Active (lifetime)';
   const expiry = statusDate(fields.validUntil || fields.expiry);
   if (!recorded && !expiry) return 'No';
-  const managedByJustgo = fields.renewalMethod === 'justgo' || fields.justgoSyncStatus === 'synced';
+  const managedByJustgo = fields.renewalMethod === 'justgo' || (fields.renewalMethod !== 'website' && fields.justgoSyncStatus === 'synced');
   const lastSync = statusDate(fields.lastJustgoSync);
   if (managedByJustgo && !(lastSync >= clubYearStart(now))) {
     if (!lastSync) return 'Pending';
@@ -89,18 +142,18 @@ export const personReport = (person, items, member = {}) => {
   const householdEmergency = household.emergencyContact || {};
   const juniorEmergency = [household.contactName, household.contactRelationship, household.phone].filter(Boolean).join(', ');
   const photoConsent = member.consents?.photoVideo?.accepted;
+  const photoAnswer = typeof photoConsent === 'boolean' ? photoConsent : typeof member.photoConsent === 'boolean' ? member.photoConsent
+    : typeof person.photoConsent === 'boolean' ? person.photoConsent : null;
   return {
     name: `${person.firstName || ''} ${person.lastName || ''}`.trim(), dob: person.dob || member.dob || '',
     kind: junior ? 'Under 18' : 'Adult', returningMember: person.returning === true,
     items: (person.lineIds || []).map((lineId) => items.find((item) => item.lineId === lineId)).filter(Boolean).map(itemLabel),
     email: contact(person.email, guardian.email, member.email, household.email), phone: contact(person.phone, guardian.phone, member.phone, household.phone),
     address: [contact(person.address, guardian.address, member.address, household.address), contact(person.postcode, guardian.postcode, member.postcode, household.postcode)].filter(Boolean).join(', '),
-    emergencyContact: person.emergencyNote || member.emergencyNote
-      || (junior ? juniorEmergency : [householdEmergency.name || emergency.name || memberEmergency.name,
-        householdEmergency.relationship || emergency.relationship || memberEmergency.relationship,
-        householdEmergency.phone || emergency.phone || memberEmergency.phone].filter(Boolean).join(', ')),
+    emergencyContact: hasEmergencyDetails(memberEmergency) ? emergencySummary(memberEmergency) : person.emergencyNote || member.emergencyNote
+      || (junior ? juniorEmergency : emergencySummary(hasEmergencyDetails(householdEmergency) ? householdEmergency : emergency)),
     medical: person.medical || member.medical || '', swimming: person.swimming || member.swimming || '',
-    photoConsent: typeof photoConsent === 'boolean' ? photoConsent : person.photoConsent === true || member.photoConsent === true,
+    photoConsent: photoAnswer,
     membershipId: person.membershipId || '', existingMember: person.existingMember === true,
     events: (person.lineIds || []).map((lineId) => items.find((item) => item.lineId === lineId)).filter((item) => item?.category === 'EVENTS')
       .filter((item) => !person.erased && !item.revokedAt && !item.attendeeErased)
@@ -110,6 +163,8 @@ export const personReport = (person, items, member = {}) => {
 
 export const orderReport = (id, fields, members = new Map()) => ({
   id,
+  displayId: orderDisplayId(id, fields),
+  ...(fields.importSource ? { importSource: fields.importSource } : {}),
   email: fields.email || '',
   status: fields.status || 'unknown',
   total: Number.isFinite(Number(fields.totalPence)) ? Number(fields.totalPence) / 100 : 0,
@@ -147,11 +202,29 @@ export const orderReport = (id, fields, members = new Map()) => ({
 export const JUSTGO_STATES = ['Awaiting upload', 'Submitted, awaiting sync', 'Needs staff upload', 'Added by staff, awaiting sync',
   'Suspended in JustGo', 'Not linked to FCC in JustGo', 'In JustGo (email not verified)', 'In JustGo', 'Not in JustGo'];
 
+export const justgoHelpEmail = (record, associationLink) => {
+  const createdAccountFollowup = record?.uploadStatus === 'submitted' && record.createdAccount === true
+    && (record.needsStaff === true || record.needsStaffUpload === true);
+  if (record?.justgoSync !== 'pending' || (!['failed', 'review'].includes(record.uploadStatus) && !createdAccountFollowup)
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email || '')) return '';
+  let link;
+  try {
+    link = new URL(associationLink);
+    if (link.protocol !== 'https:' || link.username || link.password) return '';
+  } catch { return ''; }
+  const subject = 'Your Forth Canoe Club JustGo account';
+  const body = createdAccountFollowup
+    ? `Hello,\n\nYour JustGo account has been created. Please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nThe club will add your FCC membership after the account is connected. If you need help, please contact the club.\n\nForth Canoe Club`
+    : `Hello,\n\nWe could not complete setting up your JustGo account. If you already have a JustGo account, please use this link to connect it with Forth Canoe Club:\n\n${link.href}\n\nIf you need help, please contact the club before creating another account.\n\nForth Canoe Club`;
+  return `mailto:${encodeURIComponent(record.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+};
+
 const justgoState = (fields) => {
   const upload = fields.justgoUpload || {};
   const profile = fields.justgoProfile || {};
   if (profile.suspended === true) return 'Suspended in JustGo';
   if (fields.justgoSyncStatus === 'pending') {
+    if (upload.status === 'submitted' && upload.createdAccount && upload.needsStaff) return 'Account created; staff setup required';
     if (upload.needsStaff || upload.status === 'review' || upload.status === 'revoked') return 'Needs staff upload';
     if (upload.status === 'submitted') return 'Submitted, awaiting sync';
     if (upload.status === 'manual') return 'Added by staff, awaiting sync';
@@ -169,24 +242,31 @@ export const membershipReport = (id, fields, now = new Date(), household = field
   const householdEmergency = household.emergencyContact || {};
   const junior = memberIsJunior(fields, now);
   const storedExpiry = reportDate(fields.validUntil || fields.expiry);
+  const sandboxEnd = statusDate(fields.sandboxLastMembershipEnd);
   const accessExpiry = reportDate(fields.membershipAccessEndsAt);
   const expiry = accessExpiry && (!storedExpiry || accessExpiry < storedExpiry) ? accessExpiry : storedExpiry;
   const check = (type) => checksManagedByJustgo(fields)
     ? justgoCheckLabel(fields.checks?.[type], now)
     : checkLabel(fields.checks?.[type]?.expiresOn, now);
   return {
-    id, name: `${fields.firstName || ''} ${fields.lastName || ''}`.trim() || fields.name || '', email: household.email || fields.email || '',
+    id, name: `${fields.firstName || ''} ${fields.lastName || ''}`.trim() || fields.name || (fields.importReview?.identityUnconfirmed ? 'Name awaiting staff review' : ''), email: household.email || fields.email || '',
     keyAccess: hasKeyAccess(fields) ? 'Granted' : fields.keyAccess?.revokedAt ? 'Revoked' : 'Not granted',
     keyAccessReason: fields.keyAccess?.reason || '',
     lifetime: fields.lifetimeMembership ? { grantedAt: reportDate(fields.lifetimeMembership.grantedAt), grantedBy: fields.lifetimeMembership.grantedBy || '',
       reason: fields.lifetimeMembership.reason || '' } : null,
+    externalMembershipRenewal: fields.externalMembershipRenewal ? { verifiedAt: reportDate(fields.externalMembershipRenewal.verifiedAt),
+      verifiedBy: fields.externalMembershipRenewal.verifiedBy || '', reason: fields.externalMembershipRenewal.reason || '' } : null,
+    basketMembershipRenewal: fields.basketMembershipRenewal ? { verifiedAt: reportDate(fields.basketMembershipRenewal.verifiedAt),
+      verifiedBy: fields.basketMembershipRenewal.verifiedBy || '' } : null,
     affiliationNumber: fields.affiliationNumber || '', membershipNumber: fields.membershipNumber || '', tier: fields.membershipTier || '',
     includedWith: fields.membershipIncludedWith?.name || '',
     status: membershipStatus(fields, now, justgoSync),
     expiry, lastUpdated: reportDate(fields.updatedAt || fields.lastUpdated), lastJustgoSync: reportDate(fields.lastJustgoSync), source: fields.source || (fields.affiliationNumber ? 'justgo' : ''),
     justgoSync: fields.justgoSyncStatus || '', renewalMethod: fields.renewalMethod || '',
+    contactOnly: fields.contactOnly === true, sandboxLastCoveredDay: sandboxEnd ? new Date(sandboxEnd.getTime() - 86400000).toISOString().slice(0, 10) : '',
     justgo: justgoState(fields),
-    uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''),
+    uploadStatus: upload.status || (fields.justgoSyncStatus === 'pending' ? 'queued' : ''), createdAccount: upload.createdAccount === true,
+    needsStaffUpload: upload.needsStaff === true,
     uploadAttempts: upload.attempts || 0, uploadFailures: upload.failures || 0, uploadError: upload.lastError || '',
     lastUploadAttempt: reportDate(upload.lastAttemptAt), justgoMemberId: fields.justgoMemberId || '',
     justgoMembership: [fields.justgoProfile?.membershipName, fields.justgoProfile?.membershipStatus].filter(Boolean).join(': '),
@@ -196,20 +276,24 @@ export const membershipReport = (id, fields, now = new Date(), household = field
     dob: fields.dob || '', phone: household.phone || fields.phone || '',
     justgoImport: { sex: fields.sex || '', junior, addressLine: household.address || fields.address || '',
       guardianName: junior ? household.contactName || guardian.name || '' : '', guardianEmail: junior ? household.email || guardian.email || '' : '',
-      emergency: junior ? null : household.emergencyContact || fields.emergencyContact || null },
+      emergency: fields.emergencyContact || (junior ? null : household.emergencyContact || null) },
     address: [household.address || fields.address, household.postcode || fields.postcode].filter(Boolean).join(', '),
-    emergencyContact: junior
+    ...(fields.humanitixSourceAddress?.state ? { sourceAddressRegion: fields.humanitixSourceAddress.state } : {}),
+    ...(fields.humanitixSourceAddress?.country ? { sourceAddressCountry: fields.humanitixSourceAddress.country } : {}),
+    emergencyContact: hasEmergencyDetails(emergency) ? emergencySummary(emergency) : junior
       ? [household.contactName, household.contactRelationship, household.phone].filter(Boolean).join(', ')
-      : [householdEmergency.name || emergency.name, householdEmergency.relationship || emergency.relationship,
-        householdEmergency.phone || emergency.phone].filter(Boolean).join(', '),
-    parent: [household.contactName || guardian.name, household.contactRelationship || guardian.relationship, household.phone || guardian.phone].filter(Boolean).join(', '),
+      : emergencySummary(hasEmergencyDetails(householdEmergency) ? householdEmergency : emergency),
+    parent: junior ? [household.contactName || guardian.name, household.contactRelationship || guardian.relationship, household.phone || guardian.phone].filter(Boolean).join(', ')
+      : [guardian.name, guardian.relationship, guardian.phone].filter(Boolean).join(', '),
     householdId: fields.householdId || '',
     medical: fields.medical || '', swimming: fields.swimming || '',
-    photoConsent: fields.consents?.photoVideo?.accepted === true || fields.photoConsent === true,
+    photoConsent: typeof fields.consents?.photoVideo?.accepted === 'boolean' ? fields.consents.photoVideo.accepted
+      : typeof fields.photoConsent === 'boolean' ? fields.photoConsent : null,
+    reviewFields: memberReviewFields(fields, household),
     pvg: check('pvg'), safeguarding: check('safeguarding'),
     volunteer: volunteerProfileLabels(fields, now).join('; '),
     familyGroup: fields.familyGroup || '', stripeSubscriptionIds: (Array.isArray(fields.subscriptionIds) ? fields.subscriptionIds : []).join(', '), privileges: [...new Set([...(fields.entitlements || []).filter((item) => !item.endedAt).map((item) => String(item.name || item.productId || '')), ...volunteerProfileLabels(fields, now)])],
-    history: (fields.purchases || []).map((entry) => ({ orderRef: entry.orderRef || '', paidAt: reportDate(entry.paidAt), items: (entry.items || []).map((item) => String(item.name || item.id || '')) }))
+    history: (fields.purchases || []).map((entry) => ({ orderRef: entry.orderRef || '', displayOrderId: entry.displayOrderId || entry.orderRef || '', paidAt: reportDate(entry.paidAt), items: (entry.items || []).map((item) => String(item.name || item.id || '')) }))
   };
 };
 export const memberReport = membershipReport;
@@ -220,10 +304,10 @@ export const eventAttendeeHeaders = ['Event', 'Schedule', 'Attendee', 'Date of b
 export const eventAttendeeRows = (records, scheduleLabel) => records.flatMap((record) => {
   const attendees = (record.people || []).flatMap((person) => (person.events || []).map((event) => [
     event.name, event.eventSchedule ? scheduleLabel(event.eventSchedule) : '', person.name, person.dob, person.phone, person.email,
-    person.emergencyContact, person.medical, person.swimming, person.photoConsent ? 'Yes' : 'No', record.id, record.status, record.paidAt
+    person.emergencyContact, person.medical, person.swimming, person.photoConsent === null ? 'Not recorded' : person.photoConsent ? 'Yes' : 'No', record.displayId || record.id, record.status, record.paidAt
   ]));
   return attendees.length || record.people?.length ? attendees : (record.items || []).filter((item) => !item.revokedAt && !item.attendeeErased && item.category === 'EVENTS').map((item) => [
-    item.name, item.eventSchedule ? scheduleLabel(item.eventSchedule) : '', 'Attendee details not recorded', '', '', record.email, '', '', '', '', record.id, record.status, record.paidAt
+    item.name, item.eventSchedule ? scheduleLabel(item.eventSchedule) : '', 'Attendee details not recorded', '', '', record.email, '', '', '', '', record.displayId || record.id, record.status, record.paidAt
   ]);
 });
 

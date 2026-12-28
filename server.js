@@ -26,9 +26,9 @@ import { REASON_REQUIRED, auditEntry, requiredReason } from './src/utils/auditLo
 import { validateCreditPayment, creditPaymentWording } from './src/utils/credits.js';
 import { applyTripDiscounts, currentPrivilegeIds, isTripEvent, lockedProductIds } from './src/utils/tripDiscount.js';
 import { eventShopState } from './src/utils/eventRoster.js';
-import { sanitizePerson, validateCheckout, personInputErrors, membershipPartsNeeded, peopleGrantedMembership, lineMembershipRule, grantsMembership, contactEmail, isMembership, resolvedKind, withFamilyContacts, normaliseName, matchMembership, ageOn } from './src/utils/checkout.js';
+import { sanitizePerson, validateCheckout, personInputErrors, membershipPartsNeeded, peopleGrantedMembership, lineMembershipRule, grantsMembership, contactEmail, isMembership, resolvedKind, withFamilyContacts, normaliseName, matchMembership, importReviewRequiresStaff, ageOn } from './src/utils/checkout.js';
 import { membershipActivity, renewalConfirmationOpen, justgoUploadCanRetry } from './src/utils/membership.js';
-import { orderReport, membershipReport } from './src/utils/adminReports.js';
+import { orderReport, membershipReport, includeMemberInReport } from './src/utils/adminReports.js';
 import { deleteReportRecord } from './src/server/recordDeletion.js';
 import { readJustgoSync } from './src/server/justgoSync.js';
 import { buildRawEmail } from './src/utils/mail.js';
@@ -423,7 +423,8 @@ const toMembershipRecord = (document) => {
     firstName: data.firstName || '', lastName: data.lastName || '', status: data.status, validUntil: data.validUntil?.toMillis() || 0,
     membershipAccessEndsAt: data.membershipAccessEndsAt?.toMillis(),
     clubYears: Array.isArray(data.clubYears) ? data.clubYears.map(Number).filter(Number.isFinite) : [],
-    justgo: data.justgoSyncStatus === 'synced' || data.renewalMethod === 'justgo',
+    justgo: data.renewalMethod === 'justgo',
+    externalMembershipRenewal: Boolean(data.externalMembershipRenewal),
     renewalMethod: data.renewalMethod || '', justgoSyncStatus: data.justgoSyncStatus || '', lastJustgoSync: data.lastJustgoSync?.toMillis() || 0,
     stripeMembershipSubscriptionId: data.stripeMembershipSubscriptionId || '', stripeMembershipMode: data.stripeMembershipMode || '',
     familyTier: data.membershipTier === 'family', lifetimeMembership: Boolean(data.lifetimeMembership)
@@ -435,15 +436,17 @@ const membershipMatchSummary = (match, now) => {
   const activity = membershipActivity(match, now);
   return { id: match.id, householdId: match.householdId, family: Boolean(match.familyTier && match.householdId),
     active: activity === 'active', awaitingRenewal: activity === 'awaiting-renewal', justgo: match.justgo, validUntil: match.validUntil,
-    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly };
+    lifetime: match.lifetimeMembership, clubYears: match.clubYears || [], contactOnly: match.contactOnly, externalMembershipRenewal: match.externalMembershipRenewal,
+    syncedContactNeedsReview: match.contactOnly === true && match.justgoSyncStatus === 'synced' && /^active$/i.test(String(match.status || '')) };
 };
 
 const findMembership = async (person, now = new Date()) => {
   const memberships = adminDb.collection('memberships');
-  const [byNumber, byEmail, households] = await Promise.all([
+  const [byNumber, byEmail, households, byName] = await Promise.all([
     person.affiliationNumber ? memberships.where('affiliationNumber', '==', person.affiliationNumber).limit(5).get() : null,
     memberships.where('email', '==', contactEmail(person)).limit(50).get(),
-    adminDb.collection('households').where('email', '==', contactEmail(person)).limit(50).get()
+    adminDb.collection('households').where('email', '==', contactEmail(person)).limit(50).get(),
+    memberships.where('searchName', '==', normaliseName(`${person.firstName} ${person.lastName}`)).limit(21).get()
   ]);
   const householdMembers = (await Promise.all(households.docs.map((household) =>
     memberships.where('householdId', '==', household.id).limit(50).get()
@@ -473,8 +476,10 @@ const findMembership = async (person, now = new Date()) => {
     byEmail: [...recordsById.values()]
   });
   const match = result.match;
+  const reviewRequired = importReviewRequiresStaff(person, [...candidateDocuments, ...byName.docs].map((document) => ({ ...document.data(), id: document.id })),
+    match?.id, households.docs.map((household) => household.id));
   return {
-    conflict: result.conflict, reason: result.reason,
+    conflict: result.conflict, reason: result.reason, reviewRequired,
     contactHouseholdId: matchingHouseholds.length === 1 ? matchingHouseholds[0].id : '',
     existing: membershipMatchSummary(match, now)
   };
@@ -555,7 +560,7 @@ const recordPurchase = (transaction, { orderRef, order, paidAt, householdSnapsho
       // Only new records are stamped: this write does not convert anything older an existing record holds.
       ...(existingMember ? {} : { schemaVersion: CURRENT_MEMBERSHIP_VERSION }),
       ...(householdId ? { householdId } : {}),
-      ...Object.fromEntries(HOUSEHOLD_MEMBER_FIELDS.map((key) => [key, FieldValue.delete()])),
+      ...Object.fromEntries(HOUSEHOLD_MEMBER_FIELDS.filter((key) => key !== 'emergencyContact').map((key) => [key, FieldValue.delete()])),
       // Consent is recorded against the wording version shown at checkout; the disclaimer is re-accepted on every purchase.
       consents: {
         disclaimer: { ...order.policyVersions?.disclaimer, acceptedAt: paidAt, by },
@@ -1782,11 +1787,18 @@ app.get('/api/admin/reports', rateLimit(60, 60 * 1000), async (req, res) => {
     const now = new Date();
     const justgoSync = req.query.kind === 'members' ? await readJustgoSync(adminDb, now) : null;
     const listed = req.query.kind === 'members' ? documents.map((document) => document.id) : [];
+    const consentReviews = new Set();
+    const importedIds = req.query.kind === 'members' ? documents.filter((document) => document.data().source === 'humanitix').map((document) => document.id) : [];
+    for (let index = 0; index < importedIds.length; index += 30) {
+      const attention = await adminDb.collection('attention').where('data.memberId', 'in', importedIds.slice(index, index + 30)).get();
+      attention.docs.filter((document) => document.data().open && document.data().kind === 'membership-import-consent')
+        .forEach((document) => consentReviews.add(document.data().data.memberId));
+    }
     const orders = req.query.kind === 'members' ? new Map()
       : new Map((await resolveOrderPeople(adminDb, documents.map((document) => ({ id: document.id, ...document.data() })))).map((order) => [order.id, order]));
     const [entitlements, purchases] = listed.length ? await Promise.all([loadEntitlements(adminDb, listed, null, { members: new Map(documents.map((document) => [document.id, document.data()])) }), loadPurchases(adminDb, listed)]) : [new Map(), new Map()];
-    const records = documents.filter((document) => req.query.kind !== 'members' || document.data().contactOnly !== true).map((document) => (req.query.kind === 'members'
-      ? membershipReport(document.id, { ...document.data(), entitlements: entitlements.get(document.id) || [], purchases: purchases.get(document.id) || [] }, now, households.get(document.data().householdId) || {}, justgoSync)
+    const records = documents.filter((document) => req.query.kind !== 'members' || includeMemberInReport(document.data())).map((document) => (req.query.kind === 'members'
+      ? membershipReport(document.id, { ...document.data(), openImportConsentReview: consentReviews.has(document.id), entitlements: entitlements.get(document.id) || [], purchases: purchases.get(document.id) || [] }, now, households.get(document.data().householdId) || {}, justgoSync)
       : orderReport(document.id, orders.get(document.id), members)));
     res.json({ records: eventReport ? records.filter((record) => record.items.some((item) => item.category === 'EVENTS'))
       .map((record) => ({ ...record, orderTotal: record.total, items: record.items.filter((item) => item.category === 'EVENTS'),
@@ -2459,6 +2471,7 @@ app.post('/api/membership-names', rateLimit(8, 60 * 1000), async (req, res) => {
         const tripHeld = [...new Set(currentPrivilegeIds([...(entitlements.get(record.id) || []), ...volunteerPrivileges(record, volunteerTiers, now)], now))]
           .filter((id) => lockedProductIds(tripRules).includes(id));
         names.set(`${firstName} ${lastName}`.toLowerCase(), { firstName, lastName, ...(tripHeld.length ? { tripHeld } : {}),
+          ...(record.importReview?.contactUnconfirmed ? { needsContactReview: true } : {}),
           ...(volunteer?.inducted ? { volunteer: { inducted: true, years: Object.fromEntries(Object.entries(volunteer.years || {})
             .map(([year, value]) => [year, { active: value.active === true, tier: value.tier }])) } } : {}),
           prefill: consentPrefill(record, policies, noticeVersions) });
@@ -2711,7 +2724,9 @@ const startCheckout = async (req, res, credit = null) => {
     const nextYearEnd = clubYearDates(clubYearOf(now) + 1).end.getTime();
     const storedPeople = [];
     for (const { sex, recoveryToken, ...person } of withFamilyContacts(linePeople, lines)) {
-      let { existing, conflict, reason, contactHouseholdId } = await findMembership(person, now);
+      let { existing, conflict, reason, contactHouseholdId, reviewRequired } = await findMembership(person, now);
+      if (reviewRequired) return res.status(409).json({ code: 'identity_conflict', personIds: [person.id],
+        error: 'This imported membership needs staff review. Please contact secretary@forthcanoeclub.co.uk before continuing.' });
       if (recoveryToken) {
         const recovered = await verifiedRecoveryRecord(adminDb, recoveryToken, person);
         if (!recovered) return res.status(409).json({ code: 'recovery_expired', personIds: [person.id], error: 'Your membership verification has expired or changed. Verify it again or request help.' });
@@ -2738,6 +2753,14 @@ const startCheckout = async (req, res, credit = null) => {
       const membershipParts = person.lineIds.map((id) => lines.find((line) => line.lineId === id)).filter(isMembership)
         .map((line) => line.clubYearPart === 'next' ? 'next' : 'this');
       const buysMembership = membershipParts.length > 0;
+      if (!credit && existing?.syncedContactNeedsReview && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership needs staff review. Please contact secretary@forthcanoeclub.co.uk before buying another membership.` });
+      }
+      if (!credit && existing?.externalMembershipRenewal && (buysMembership || getsMembership.has(person.id))) {
+        return res.status(409).json({ code: 'renewal_unconfirmed', personIds: [person.id],
+          error: `${person.firstName} ${person.lastName}'s membership is recorded as renewing externally. Please contact secretary@forthcanoeclub.co.uk before buying another membership. Other services can still be purchased separately.` });
+      }
       // An active member is covered for next year once their renewal is recorded, and for this year unless they have only
       // bought next year (which covers this year too from 8 February). Records from before club years were recorded
       // count as this year's.
@@ -2748,11 +2771,11 @@ const startCheckout = async (req, res, credit = null) => {
         || (coversNextYear && now >= clubYearDates(currentClubYear).membershipSaleEnds)));
       const covers = (part) => part === 'this' ? coversThisYear : coversNextYear;
       const neededParts = membershipPartsNeeded(membershipLines, person, now).filter((part) => !covers(part));
-      // From 1 March every JustGo member is inactive until the weekly sync confirms their direct-debit renewal.
+      // Some JustGo-linked memberships need confirmation for the new club year.
       if (existing?.awaitingRenewal && renewalConfirmationOpen(now) && (buysMembership || neededParts.length || getsMembership.has(person.id))) {
         return res.status(409).json({
           code: 'renewal_unconfirmed', personIds: [person.id],
-          error: `${person.firstName} ${person.lastName}'s membership renews through JustGo direct debit and is still being confirmed for the new club year. This usually completes within a day, so please try again then or contact secretary@forthcanoeclub.co.uk. There is no need to buy a membership here.`
+          error: `${person.firstName} ${person.lastName}'s membership status is still being confirmed for the new club year. Please try again later or contact secretary@forthcanoeclub.co.uk before paying for another membership.`
         });
       }
       if (membershipParts.some(covers)) {

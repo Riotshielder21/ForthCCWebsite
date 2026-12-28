@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { clubYearDates } from '../utils/clubYear.js';
 import { continuingEntitlements, entitlementFor, termEntitlements, termId, termStart } from '../utils/membershipTerms.js';
+import { orderDisplayId } from '../utils/orders.js';
 
 const chunks = (values, size = 30) => Array.from({ length: Math.ceil(values.length / size) }, (_, index) => values.slice(index * size, (index + 1) * size));
 
@@ -58,7 +59,7 @@ export const loadPurchases = async (db, membershipIds) => {
       for (const person of order.people || []) {
         if (!byMember.has(person.membershipId)) continue;
         const items = (order.items || []).filter((item) => (person.lineIds || []).includes(item.lineId));
-        byMember.get(person.membershipId).push({ orderRef: document.id, paidAt: order.paidAt || null, items });
+        byMember.get(person.membershipId).push({ orderRef: document.id, displayOrderId: orderDisplayId(document.id, order), paidAt: order.paidAt || null, items });
       }
     }
   }

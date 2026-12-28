@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
-import { clubYearDates, clubYearOf } from '../utils/clubYear.js';
+import { clubYearDates, clubYearOf, londonMidnight } from '../utils/clubYear.js';
 import { ageOn } from '../utils/checkout.js';
-import { needsRenewal, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
+import { needsRenewal, needsExternalServiceRenewal, manualRenewalMatchesGroup, MANUAL_RENEWAL_GROUPS, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalLinkExpiresAt, renewalRound, renewalWindow } from '../utils/renewals.js';
 import { rateLimit } from './rateLimit.js';
 import { needsVolunteerRenewal, volunteerYear } from '../utils/volunteering.js';
 import { loadEntitlements, loadPurchases } from './membershipTerms.js';
@@ -10,6 +10,7 @@ import { currentCheckoutPolicies } from './policies.js';
 import { loadNotices } from './notices.js';
 import { noticeVersionMap } from '../utils/notices.js';
 import { consentPrefill } from '../utils/consents.js';
+import { auditEntry } from '../utils/auditLog.js';
 
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 const normaliseEmail = (value) => String(value || '').trim().toLowerCase();
@@ -27,16 +28,266 @@ const DAY = 24 * 60 * 60 * 1000;
  */
 const SENT = 'renewalInviteSentFor';
 const REMINDED = 'renewalReminderSentFor';
+const SERVICE_SENT = 'externalServiceInviteSentFor';
+const SERVICE_REMINDED = 'externalServiceReminderSentFor';
+const renewalMarker = (member, field) => member.externalMembershipRenewal ? (field === SENT ? SERVICE_SENT : SERVICE_REMINDED) : field;
 export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, sendEmail, siteUrl, requestNow, volunteerRenewalContent, sendVolunteerRenewals,
   live = () => false, continuations = null, contact = '', renewVolunteering = null, reprice = null, replacementVolunteerReminders = null }) => {
   const memberships = () => db().collection('memberships');
+
+  app.post('/api/admin/memberships/:id/basket-renewal', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const admin = await requireAdmin(req, res);
+      if (!admin) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const { basket, verified } = req.body || {};
+      if (!/^[\w-]{1,128}$/.test(req.params.id) || typeof basket !== 'boolean' || (basket && verified !== true)) {
+        return res.status(400).json({ error: 'Confirm that the membership has no automatic renewal.' });
+      }
+      const reference = memberships().doc(req.params.id);
+      await db().runTransaction(async (transaction) => {
+        const document = await transaction.get(reference);
+        if (!document.exists) throw Object.assign(new Error('Member not found.'), { status: 404 });
+        const member = document.data();
+        if (basket && (member.externalMembershipRenewal || member.stripeMembershipSubscriptionId
+            || (member.subscriptionItems || []).some((item) => item.membershipAutoRenew === true && !['cancelled', 'canceled', 'ended'].includes(String(item.status || '').toLowerCase())))) {
+          throw Object.assign(new Error('An automatic membership renewal is recorded. Reconcile it before marking this member for a basket renewal.'), { status: 409 });
+        }
+        if (Boolean(member.basketMembershipRenewal?.verifiedBy) === basket) return;
+        const at = Timestamp.now();
+        transaction.update(reference, { basketMembershipRenewal: basket ? { verifiedAt: at, verifiedBy: admin.email || admin.uid } : FieldValue.delete(), updatedAt: at });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: basket ? 'basket-renewal-set' : 'basket-renewal-remove',
+          reason: basket ? 'Staff verified membership requires a basket renewal' : 'Basket renewal verification removed', actor: admin, at, membershipId: document.id }));
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error('Could not update basket renewal:', error.message);
+      res.status(500).json({ error: 'Could not update basket renewal.' });
+    }
+  });
+
+  app.post('/api/admin/memberships/:id/external-renewal', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const admin = await requireAdmin(req, res);
+      if (!admin) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const external = req.body?.external;
+      if (!/^[\w-]{1,128}$/.test(req.params.id) || typeof external !== 'boolean') return res.status(400).json({ error: 'Choose whether membership renews externally.' });
+      const reference = memberships().doc(req.params.id);
+      await db().runTransaction(async (transaction) => {
+        const document = await transaction.get(reference);
+        if (!document.exists) throw Object.assign(new Error('Member not found.'), { status: 404 });
+        if (document.data().expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) throw Object.assign(new Error('An email is being sent for this record. Try again shortly.'), { status: 409 });
+        if (Boolean(document.data().externalMembershipRenewal) === external) return;
+        if (external && (document.data().subscriptionItems || []).some((item) => item.membershipAutoRenew === true && !['cancelled', 'canceled', 'ended'].includes(String(item.status || '').toLowerCase()))) {
+          throw Object.assign(new Error('A website membership auto-renewal is recorded. Reconcile or stop it before marking this membership as externally renewed.'), { status: 409 });
+        }
+        const at = Timestamp.now();
+        transaction.update(reference, { externalMembershipRenewal: external ? { verifiedAt: at, verifiedBy: admin.email || admin.uid } : FieldValue.delete(),
+          ...(external ? { basketMembershipRenewal: FieldValue.delete() } : {}), updatedAt: at });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: external ? 'external-renewal-set' : 'external-renewal-remove',
+          reason: external ? 'External renewal marked by staff' : 'External renewal unmarked by staff', actor: admin, at, membershipId: document.id }));
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error('Could not update external renewal:', error.message);
+      res.status(500).json({ error: 'Could not update external renewal.' });
+    }
+  });
+
+  app.post('/api/admin/memberships/:id/activate-import', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      const admin = await requireAdmin(req, res);
+      if (!admin) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const { tier, expiresOn } = req.body || {};
+      const match = typeof expiresOn === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiresOn);
+      if (!/^[\w-]{1,128}$/.test(req.params.id) || !['adult', 'junior', 'family'].includes(tier) || !match) {
+        return res.status(400).json({ error: 'Choose a membership tier and a valid expiry date.' });
+      }
+      const [, yearText, monthText, dayText] = match;
+      const year = Number(yearText), month = Number(monthText) - 1, day = Number(dayText);
+      const date = new Date(Date.UTC(year, month, day));
+      if (year < 2000 || year > 2100 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) {
+        return res.status(400).json({ error: 'Choose a valid expiry date.' });
+      }
+      const validUntil = londonMidnight(year, month, day + 1);
+      const now = requestNow(req);
+      if (validUntil <= now) return res.status(400).json({ error: 'An active membership must expire in the future.' });
+      const reference = memberships().doc(req.params.id);
+      await db().runTransaction(async (transaction) => {
+        const document = await transaction.get(reference);
+        if (!document.exists) throw Object.assign(new Error('Member not found.'), { status: 404 });
+        const member = document.data();
+        if (member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) throw Object.assign(new Error('An email is being sent for this record. Try again shortly.'), { status: 409 });
+        if (member.source !== 'justgo-sandbox' || member.contactOnly !== true) throw Object.assign(new Error('Only unactivated sandbox contact records can be activated here.'), { status: 409 });
+        if (member.membershipAccessEndsAt || member.justgoProfile?.suspended || /^suspended$/i.test(String(member.status || ''))) {
+          throw Object.assign(new Error('This record needs staff reconciliation before activation.'), { status: 409 });
+        }
+        const at = Timestamp.now();
+        transaction.update(reference, { contactOnly: FieldValue.delete(), status: 'active', membershipTier: tier,
+          validUntil: Timestamp.fromDate(validUntil), importedMembershipVerified: { at, by: admin.email || admin.uid }, updatedAt: at });
+        transaction.set(db().collection('auditLog').doc(), auditEntry({ kind: 'item', action: 'activate-imported-membership',
+          reason: 'Membership verified by staff', actor: admin, at, membershipId: document.id }));
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error('Could not activate imported membership:', error.message);
+      res.status(500).json({ error: 'Could not activate imported membership.' });
+    }
+  });
+
+  app.get('/api/admin/renewals/manual-contacts', rateLimit(10, 60 * 1000), async (req, res) => {
+    try {
+      if (!await requireAdmin(req, res)) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const groups = typeof req.query?.groups === 'string' ? req.query.groups.split(',').filter(Boolean) : [];
+      if (!groups.length || groups.some((group) => !MANUAL_RENEWAL_GROUPS.includes(group))) return res.status(400).json({ error: 'Choose at least one valid renewal group.' });
+      const cursor = req.query?.cursor || '';
+      if (typeof cursor !== 'string' || (cursor && !/^[\w-]{1,128}$/.test(cursor))) return res.status(400).json({ error: 'Invalid review cursor.' });
+      const snapshot = await memberships().limit(5001).get();
+      if (snapshot.docs.length > 5000) return res.status(409).json({ error: 'Too many records for this review. Contact the website administrator.' });
+      const now = requestNow(req);
+      const groupFor = (member) => groups.includes('unknown-method') && manualRenewalMatchesGroup(member, 'unknown-method', now)
+        ? 'unknown-method' : groups.find((group) => manualRenewalMatchesGroup(member, group, now));
+      const eligible = snapshot.docs.filter((document) => groupFor(document.data()));
+      const householdIds = [...new Set(eligible.map((document) => document.data().householdId).filter(Boolean))];
+      const households = new Map();
+      for (let index = 0; index < householdIds.length; index += 200) {
+        const found = await db().getAll(...householdIds.slice(index, index + 200).map((id) => db().collection('households').doc(id)));
+        found.filter((document) => document.exists).forEach((document) => households.set(document.id, document.data()));
+      }
+      const contacts = eligible.flatMap((document) => {
+        const member = document.data();
+        const email = normaliseEmail(households.get(member.householdId)?.email || member.email);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return [];
+        const sandbox = member.source === 'justgo-sandbox' && member.contactOnly === true;
+        const end = sandbox ? member.sandboxLastMembershipEnd : member.validUntil;
+        return [{ id: document.id, name: [member.firstName, member.lastName].filter(Boolean).join(' '), email,
+          group: groupFor(member), sandbox, end: end?.toMillis?.() || null,
+          externalRenewal: Boolean(member.externalMembershipRenewal), lastSent: member.manualRenewalEmailSentAt?.toMillis?.() || null }];
+      });
+      contacts.sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
+      const after = cursor ? contacts.filter((entry) => entry.id > cursor) : contacts;
+      const page = after.slice(0, 100);
+      res.set('Cache-Control', 'no-store');
+      res.json({ contacts: page, remaining: Math.max(0, after.length - page.length), nextCursor: after.length > page.length ? page.at(-1).id : '' });
+    } catch (error) {
+      console.error('Could not review renewal contacts:', error.message);
+      res.status(500).json({ error: 'Could not review renewal contacts.' });
+    }
+  });
+
+  app.post('/api/admin/renewals/manual-contacts', rateLimit(3, 60 * 1000), async (req, res) => {
+    try {
+      if (!await requireAdmin(req, res)) return;
+      if (!db()) return res.status(503).json({ error: 'Membership storage is not configured.' });
+      const contacts = req.body?.contacts;
+      const mode = req.body?.mode || 'review';
+      if (req.body?.verifiedAddresses !== true || !Array.isArray(contacts) || !contacts.length || contacts.length > 100
+        || !['review', 'renewal'].includes(mode)
+        || contacts.some((entry) => typeof entry?.id !== 'string' || !/^[\w-]{1,128}$/.test(entry.id)
+          || typeof entry.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email) || !MANUAL_RENEWAL_GROUPS.includes(entry.group))
+        || new Set(contacts.map((entry) => entry.id)).size !== contacts.length) {
+        return res.status(400).json({ error: 'Select up to 100 records and confirm their contact addresses were checked.' });
+      }
+      if (mode === 'renewal') {
+        const now = requestNow(req);
+        if (now < renewalWindow(now).opens) return res.status(400).json({ code: 'renewals_closed', error: 'Renewal emails can be sent from 1 January.' });
+        const catalog = await loadCatalogue(now);
+        let sent = 0, skipped = 0, failures = 0;
+        const handledAddresses = new Set();
+        for (const entry of contacts) {
+          if (['unconfirmed', 'unknown-method'].includes(entry.group)) { skipped += 1; continue; }
+          const reference = memberships().doc(entry.id);
+          const document = await reference.get();
+          const member = document.data();
+          if (!document.exists || !manualRenewalMatchesGroup(member, entry.group, now) || member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) {
+            skipped += 1; continue;
+          }
+          const household = member.householdId ? await db().collection('households').doc(member.householdId).get() : null;
+          const email = normaliseEmail(household?.data()?.email || member.email);
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email !== normaliseEmail(entry.email)) { skipped += 1; continue; }
+          if (handledAddresses.has(email)) { skipped += 1; continue; }
+          const group = (await renewalGroups(now, { membershipId: entry.id })).find((candidate) => candidate.email === email
+            && candidate.members.some((candidateMember) => candidateMember.id === entry.id));
+          if (!group) { skipped += 1; continue; }
+          handledAddresses.add(email);
+          try {
+            if (await sendGroup(group, now, catalog)) sent += 1;
+            else skipped += 1;
+          } catch (error) {
+            failures += 1;
+            console.error('Could not send a selected renewal email:', error.message);
+          }
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json({ sent, skipped, failures, mode });
+      }
+      let sent = 0, skipped = 0, failures = 0;
+      const deliveredAddresses = new Set();
+      const orderedContacts = [...contacts].sort((first, second) => Number(second.group === 'unknown-method') - Number(first.group === 'unknown-method'));
+      for (const { id, email: reviewedEmail, group } of orderedContacts) {
+        const reference = memberships().doc(id);
+        const claimId = crypto.randomUUID();
+        const claim = await db().runTransaction(async (transaction) => {
+          const document = await transaction.get(reference);
+          const member = document.data();
+          if (!document.exists || !manualRenewalMatchesGroup(member, group, requestNow(req)) || member.expiredContactEmailClaim?.until?.toMillis?.() > Date.now()) return null;
+          const household = member.householdId ? await transaction.get(db().collection('households').doc(member.householdId)) : null;
+          const email = normaliseEmail(household?.data()?.email || member.email);
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email !== normaliseEmail(reviewedEmail)) return null;
+          transaction.update(reference, { expiredContactEmailClaim: { id: claimId, until: Timestamp.fromMillis(Date.now() + 5 * 60 * 1000) } });
+          return { email };
+        });
+        if (!claim) { skipped += 1; continue; }
+        let delivered = deliveredAddresses.has(claim.email);
+        const alreadyDelivered = delivered;
+        try {
+          if (!alreadyDelivered) delivered = Boolean(await sendEmail({ to: claim.email, subject: 'Your Forth Canoe Club membership',
+            body: group === 'unknown-method'
+              ? `Hello,\n\nOur records do not show how one or more memberships associated with this email address will be renewed. Please contact the club so we can check.\n\nIf you have already renewed or pay by Direct Debit or another recurring payment, please do not buy another membership.\n\nYou can check your details at ${siteUrl()}/my-details.\n\nForth Canoe Club`
+              : `Hello,\n\nWe are reviewing our membership records. Please check your details at ${siteUrl()}/my-details.\n\nIf you already pay by Direct Debit or have a recurring membership, please do not buy another membership. Contact the club if you are unsure.\n\nIf your membership has ended and you wish to join or renew, visit ${siteUrl()}/membership.\n\nForth Canoe Club`,
+            record: { kind: 'manual-membership-review', membershipId: id } }));
+        } catch (error) { console.error('Could not email a renewal contact:', error.message); }
+        await db().runTransaction(async (transaction) => {
+          const document = await transaction.get(reference);
+          if (document.data()?.expiredContactEmailClaim?.id !== claimId) return;
+          transaction.update(reference, { expiredContactEmailClaim: FieldValue.delete(), ...(delivered ? { manualRenewalEmailSentAt: Timestamp.now() } : {}) });
+        });
+        if (delivered) { deliveredAddresses.add(claim.email); if (!alreadyDelivered) sent += 1; } else failures += 1;
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json({ sent, skipped, failures });
+    } catch (error) {
+      console.error('Could not send manual renewal emails:', error.message);
+      res.status(500).json({ error: 'Could not send membership review emails. Check delivery records before retrying.' });
+    }
+  });
 
   /** Members needing renewal grouped by contact email; `onlyUnsent` leaves out anyone whose `field` already has this year. */
   const renewalGroups = async (now, { onlyUnsent = false, membershipId = '', field = SENT } = {}) => {
     const window = renewalWindow(now);
     const snapshot = await memberships().where('validUntil', '>', Timestamp.fromDate(now))
       .where('validUntil', '<=', Timestamp.fromMillis(window.closes.getTime() + DAY)).get();
-    const members = snapshot.docs.map((document) => ({ ...document.data(), id: document.id })).filter((member) => needsRenewal(member, now));
+    const candidates = snapshot.docs.map((document) => ({ ...document.data(), id: document.id }));
+    const external = candidates.filter((member) => needsExternalServiceRenewal(member, now));
+    const externalWithServices = new Set();
+    if (external.length) {
+      const [catalog, entitlements] = await Promise.all([loadCatalogue(now), loadEntitlements(db(), external.map((member) => member.id), null,
+        { members: new Map(external.map((member) => [member.id, member])), now })]);
+      for (const member of external) {
+        let index = 0;
+        if (renewalBasket([{ ...member, entitlements: entitlements.get(member.id) || [] }], catalog, window.clubYear, () => `s${++index}`).items.length) externalWithServices.add(member.id);
+      }
+    }
+    const members = candidates.filter((member) => needsRenewal(member, now) || externalWithServices.has(member.id));
     const householdIds = [...new Set(members.map((member) => member.householdId).filter(Boolean))];
     const households = new Map(householdIds.length
       ? (await db().getAll(...householdIds.map((id) => db().collection('households').doc(id)))).filter((document) => document.exists).map((document) => [document.id, document.data()])
@@ -48,9 +299,10 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       if (!groups.has(email)) groups.set(email, []);
       groups.get(email).push(member);
     }
-    const done = (member) => (member[field] || []).includes(window.renewalYear);
-    const sent = (member) => (member[SENT] || []).includes(window.renewalYear);
-    return [...groups].map(([email, group]) => ({ email, members: onlyUnsent ? group.filter((member) => !done(member)) : group, sentCount: group.filter(sent).length, total: group.length }))
+    const done = (member) => (member[renewalMarker(member, field)] || []).includes(window.renewalYear);
+    const sent = (member) => (member[renewalMarker(member, SENT)] || []).includes(window.renewalYear);
+    return [...groups].map(([email, group]) => ({ email, members: onlyUnsent ? group.filter((member) => !done(member)) : group,
+      externalServiceIds: group.filter((member) => externalWithServices.has(member.id)).map((member) => member.id), sentCount: group.filter(sent).length, total: group.length }))
       .filter((group) => group.members.length && (!membershipId || group.members.some((member) => member.id === membershipId)));
   };
 
@@ -80,13 +332,15 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
     const members = await db().runTransaction(async (transaction) => {
       const current = (await transaction.getAll(...group.members.map((member) => memberships().doc(member.id))))
         .filter((document) => document.exists).map((document) => ({ ...document.data(), id: document.id }))
-        .filter((member) => needsRenewal(member, now) && (resend || !has(member, field)));
+        .filter((member) => (needsRenewal(member, now) || (group.externalServiceIds.includes(member.id) && needsExternalServiceRenewal(member, now)))
+          && (resend || !has(member, renewalMarker(member, field))));
       if (!current.length) return [];
-      added = current.map((member) => ({ id: member.id, fields: [...new Set([field, SENT])].filter((name) => !has(member, name)),
+      added = current.map((member) => ({ id: member.id, fields: [...new Set([renewalMarker(member, field), renewalMarker(member, SENT)])].filter((name) => !has(member, name)),
         volunteerMark: needsVolunteerRenewal(member, window.renewalYear)
           && !(member.volunteerRenewalSentFor || []).includes(`${window.renewalYear}:${reminder ? 'reminder' : 'first'}`) }));
       current.forEach((member) => transaction.update(memberships().doc(member.id), {
-        [SENT]: FieldValue.arrayUnion(window.renewalYear), ...(reminder ? { [REMINDED]: FieldValue.arrayUnion(window.renewalYear) } : {}),
+        [renewalMarker(member, SENT)]: FieldValue.arrayUnion(window.renewalYear),
+        ...(reminder ? { [renewalMarker(member, REMINDED)]: FieldValue.arrayUnion(window.renewalYear) } : {}),
         ...(needsVolunteerRenewal(member, window.renewalYear) ? { volunteerRenewalSentFor: FieldValue.arrayUnion(`${window.renewalYear}:${reminder ? 'reminder' : 'first'}`) } : {}),
         renewalInviteSentAt: Timestamp.fromDate(now) }));
       transaction.create(invite, { email: group.email, renewalYear: window.renewalYear, membershipIds: current.map((member) => member.id),
@@ -282,13 +536,16 @@ export const registerRenewalRoutes = (app, { requireAdmin, db, loadCatalogue, se
       const renewedBy = clubYearDates(invite.renewalYear).end.getTime();
       const members = (await db().getAll(...invite.membershipIds.map((id) => memberships().doc(id))))
         .filter((member) => member.exists).map((member) => ({ ...member.data(), id: member.id }))
-        .filter((member) => !(member.clubYears || []).includes(invite.renewalYear) && !((member.validUntil?.toMillis() || 0) >= renewedBy));
-      if (!members.length) return res.status(410).json({ code: 'renewal_done', error: 'Everyone on this renewal link has already renewed.' });
+        .filter((member) => member.contactOnly !== true && /^active$/i.test(String(member.status || ''))
+          && (member.renewalMethod === 'website' || member.basketMembershipRenewal?.verifiedBy || member.externalMembershipRenewal)
+          && !(member.clubYears || []).includes(invite.renewalYear) && !((member.validUntil?.toMillis() || 0) >= renewedBy));
+      if (!members.length) return res.status(410).json({ code: 'renewal_done', error: 'No one on this renewal link currently needs a website membership renewal.' });
       let index = 0;
       const entitlements = await loadEntitlements(db(), members.map((member) => member.id), null, { members: new Map(members.map((member) => [member.id, member])) });
       const catalogue = await loadCatalogue(now);
       const basket = renewalBasket(members.map((member) => ({ ...member, entitlements: entitlements.get(member.id) || [] })), catalogue,
         invite.renewalYear - 1, () => `renew-${++index}`);
+      if (!basket.items.length) return res.status(410).json({ code: 'renewal_done', error: 'There is nothing to renew through this link.' });
       // The price comparison is information only, so a failed order read leaves it out rather than blocking the renewal.
       const purchases = await loadPurchases(db(), members.map((member) => member.id)).catch((error) => {
         console.error('Could not load renewal price comparison:', error.message);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assignLines, addFamilyMember, validateCheckout, peopleNeedingMembership, membershipPartsNeeded, peopleGrantedMembership, requiresMembership, grantsMembership, blankPerson, ageOn, loadDraft, saveDraft, matchMembership, personDetailErrors, personKind, withFamilyContacts, ageProblem, displayName,
-  returningVerificationMatches, invalidatePersonVerification, checkoutStepSnapshot, normaliseName, assignLine, restoreDraftLines
+  returningVerificationMatches, invalidatePersonVerification, checkoutStepSnapshot, normaliseName, assignLine, restoreDraftLines, importReviewRequiresStaff
 } from './checkout.js';
 
 const now = new Date(2026, 9, 11);
@@ -17,6 +17,20 @@ const complete = (person, overrides = {}) => ({
   ...person, firstName: 'A', lastName: 'B', dob: '1990-05-01', email: 'a@example.com', phone: '07911 123456', address: '1 St',
   postcode: 'EH1 1AA', swimming: 'basic', disclaimerAccepted: true,
   emergencyContact: { name: 'C', phone: '07911 123457', relationship: 'Friend' }, ...overrides
+});
+
+test('checkout cannot bypass unresolved imported identities, but contact-only reviews do not block', () => {
+  const person = complete(blankPerson('p'), { firstName: 'Sam', lastName: 'Member', email: 'sam@example.test' });
+  const pending = { id: 'M1', firstName: 'Sam', lastName: 'Member', householdId: 'H1', contactOnly: true,
+    importReview: { dateOfBirthUnconfirmed: true } };
+  assert.equal(importReviewRequiresStaff(person, [pending], null, ['H1']), true);
+  assert.equal(importReviewRequiresStaff(person, [pending], 'M1', []), true);
+  assert.equal(importReviewRequiresStaff(person, [pending], 'M2', ['H1']), false);
+  assert.equal(importReviewRequiresStaff({ ...person, firstName: 'Other' }, [pending], null, ['H1']), false);
+  assert.equal(importReviewRequiresStaff(person, [{ ...pending, firstName: '', lastName: '', importReview: { identityUnconfirmed: true } }], null, ['H1']), true);
+  assert.equal(importReviewRequiresStaff(person, [{ ...pending, importReview: { emailUnconfirmed: true } }], null, []), true,
+    'a missing imported email still requires staff review when the name matches');
+  assert.equal(importReviewRequiresStaff(person, [{ ...pending, importReview: { contactUnconfirmed: true } }], null, ['H1']), false);
 });
 
 test('returning verification is bound to the checked email, name and date of birth', () => {

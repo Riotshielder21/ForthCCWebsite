@@ -34,8 +34,8 @@ const fakeDb = (counter, taken = []) => {
 
 test('allocation continues the counter and skips IDs already in use', async () => {
   const db = fakeDb({ next: 7 }, ['M0008']);
-  assert.deepEqual(await allocateMemberIds(db, 3), ['M0007', 'M0009', 'M0010']);
-  assert.equal(db.store.get('counters/memberships').next, 11);
-  assert.deepEqual(await allocateMemberIds(fakeDb(undefined), 1), ['M0001']);
+  assert.deepEqual(await allocateMemberIds(db, 3), ['M0009', 'M0010', 'M0011']);
+  assert.equal(db.store.get('counters/memberships').next, 12);
+  assert.deepEqual(await allocateMemberIds(fakeDb(undefined), 1), ['M0009']);
   assert.deepEqual(await allocateMemberIds(db, 0), []);
 });

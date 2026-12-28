@@ -169,6 +169,67 @@ venv/bin/python jobs/justgo/test-justgo-sync.py
 
 The scripts are listed in [test-local.mjs](scripts/test-local.mjs). The checkout tests need the mocked-Stripe API that the suite starts, so run them through the full suite.
 
+### JustGo sandbox contacts
+
+For a local-only rehearsal, configure the JustGo sandbox API credentials and confirmed tenant mappings in a private
+environment file outside the repository. Start the Firestore emulator and use a separate `demo-` project:
+
+```bash
+set -a; source /path/to/justgo-sandbox.env; set +a
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GOOGLE_CLOUD_PROJECT=demo-fcc-justgo-contacts
+export JUSTGO_API_ENABLED=true JUSTGO_API_WRITES_ENABLED=false JUSTGO_SANDBOX_CONFIRMED=true
+venv/bin/python jobs/justgo/justgo-sync.py --sandbox-contacts
+```
+
+Confirm the credentials really are for the sandbox before setting `JUSTGO_SANDBOX_CONFIRMED`. This mode refuses
+non-local emulators and non-`demo-` projects, creates contact-only records, skips existing matches and never sets
+membership, renewal, welcome-email or live JustGo sync fields. Missing or ambiguous details require staff review.
+It does not change Stripe subscriptions or JustGo Direct Debits. Sandbox contact details can be outdated; use an
+isolated test project, not the live site or the usual development project, and handle its data as personal information.
+The recorded sandbox expiry is historical, not proof of current membership. Staff can find these contacts under the
+member report's **Sandbox contact records** filter and activate one only after verifying its current tier and expiry.
+Activation does not infer a renewal route or create a subscription. Automatic membership-ID allocation reserves
+M0001–M0008; assigning them requires the committee mapping and checks for references left by earlier deletions.
+
+For a sandbox rehearsal only, an optional private JSON file can map each reserved ID to an exact `firstName` and
+`lastName`, with an optional numeric `number` to disambiguate a JustGo name. It must contain all eight IDs. After
+reviewing existing records and historical references, add `--committee-map /path/to/private-map.json` and
+`--confirm-id-history-reviewed` to the sandbox command. The importer validates every match and occupied ID before
+writing anything; a mismatch, duplicate or existing person under another ID stops the import for staff review.
+Keep the mapping private and do not commit it. The confirmation is an operator attestation, not an automatic check of
+historical references, and the sandbox import is still blocked from production.
+
+Normal membership sync requires `JUSTGO_LIVE_CONFIRMED=true` in addition to the API read flag. It rejects a simultaneous
+sandbox confirmation. This is an operator attestation, not automatic tenant detection. A matching contact becomes a
+member only when the live API confirms active current FCC cover; mismatched identities or revoked records need review.
+
+Automatic identity matching requires the full name and date of birth, and checks other available identifiers, email,
+phone, postcode and address for conflicts. For juniors, the guardian's contact phone is not compared with the child's.
+Name-only or conflicting candidates appear under **Needs attention** without linking or creating a duplicate. Staff can
+confirm a live suggestion after verifying the person; the next sync uses the approval only if the relevant source and
+website identity details and candidate set are unchanged. Staff can instead verify that all suggested records are
+different people; the next live sync rechecks them and creates a separate record only if the JustGo identity and number
+are not already in use. Changed evidence reopens review. Sandbox suggestions cannot approve a live decision.
+
+### Externally renewed memberships
+
+In a member's report, staff can tick **Membership renews externally** after verifying the arrangement. The change is
+attributed to staff without requiring a reason. It removes membership from renewal baskets, including links sent earlier; eligible
+annual services can still be renewed and recurring services keep their existing confirmation flow. Check each person
+covered by a family membership. A recorded website membership auto-renewal must be reconciled before the flag can be
+set: the flag does not cancel Stripe payments or JustGo Direct Debits. Unticking restores the record's original renewal
+route; records with an unknown route still need staff review. The sync does not infer a mandate from an active account.
+When a live sync confirms active current membership with an unknown route, **Needs attention** suggests that staff
+verify the arrangement and opens the member record; it does not mark external renewal automatically. A resolved
+suggestion is not reopened until a new club year, and a marked external renewal clears it on the next live sync.
+
+Under **Renewal emails**, staff can combine active, recently expired, older expired, unconfirmed and unknown-method groups for a
+manual membership-review email. They review the matching names and addresses, select recipients and confirm addresses
+are current. This message does not create a renewal basket or confirm subscriptions; the scheduled renewal flow is
+unchanged. A shared email receives one message per selected batch, and changed addresses or classifications are skipped.
+The unknown-method enquiry asks the household to contact the club and warns against paying twice. A live JustGo sync
+confirming active current-year cover removes that person from this enquiry without asserting a Direct Debit mandate.
+
 ### Real Stripe test mode (optional)
 
 To click through a real Stripe test checkout, forward Stripe's webhooks to the local API:

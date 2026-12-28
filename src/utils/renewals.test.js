@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsRenewal, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
+import { needsRenewal, needsExternalServiceRenewal, manualRenewalGroup, manualRenewalMatchesGroup, renewalBasket, renewalChoice, renewalPreviousPrices, renewalEmail, renewalRound, renewalWindow } from './renewals.js';
 import { clubYearDates } from './clubYear.js';
 
 const catalog = [
@@ -15,6 +15,42 @@ const catalog = [
 const january = new Date('2028-01-10T12:00:00Z');
 const end = clubYearDates(2027).end.getTime();
 const counter = () => { let next = 0; return () => `id${++next}`; };
+
+test('manual renewal groups distinguish active, expiry age and unconfirmed sandbox records', () => {
+  const now = new Date('2027-01-15T12:00:00Z');
+  const contact = { source: 'justgo-sandbox', contactOnly: true, sandboxLastMembershipEnd: '2026-01-15T12:00:00Z' };
+  assert.equal(manualRenewalGroup(contact, now), 'expired-recent');
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2026-01-15T11:59:59Z' }, now), 'expired-old');
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2026-01-15T12:00:01Z' }, now), 'expired-recent');
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: null }, now), 'unconfirmed');
+  assert.equal(manualRenewalGroup({ ...contact, status: 'active' }, now), null);
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2027-06-01' }, now), 'unconfirmed');
+  assert.equal(manualRenewalGroup({ status: 'active', renewalMethod: 'website', validUntil: '2027-03-01' }, now), 'active');
+  assert.equal(manualRenewalGroup({ status: 'active', renewalMethod: 'justgo', validUntil: '2028-03-01', lastJustgoSync: '2026-02-28' }, now), 'unconfirmed');
+  assert.equal(manualRenewalGroup({ status: 'expired', validUntil: '2025-03-01' }, now), 'expired-old');
+  assert.equal(manualRenewalGroup({ ...contact, justgoProfile: { suspended: true } }, now), null);
+  assert.equal(manualRenewalGroup({ ...contact, membershipAccessEndsAt: '2026-01-01' }, now), null);
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2027-02-28T12:00:00Z' }, new Date('2028-02-29T12:00:00Z')), 'expired-recent');
+  assert.equal(manualRenewalGroup({ ...contact, sandboxLastMembershipEnd: '2027-02-28T11:59:59Z' }, new Date('2028-02-29T12:00:00Z')), 'expired-old');
+});
+
+test('unknown renewal method excludes verified routes and current-year JustGo membership', () => {
+  const now = new Date('2027-03-10T12:00:00Z');
+  const member = { status: 'expired', validUntil: '2027-03-01', justgoSyncStatus: 'synced', lastJustgoSync: '2027-03-02',
+    justgoProfile: { membershipStatus: 'Expired' } };
+  const matches = (entry) => manualRenewalMatchesGroup(entry, 'unknown-method', now);
+  assert.equal(matches(member), true);
+  assert.equal(matches({ ...member, externalMembershipRenewal: { verifiedBy: 'staff' } }), false);
+  assert.equal(matches({ ...member, renewalMethod: 'website' }), false);
+  assert.equal(matches({ ...member, subscriptionItems: [{ membershipAutoRenew: true, status: 'active' }] }), false);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', justgoProfile: { membershipStatus: 'Approved', membershipActive: true } }), false);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', lastJustgoSync: '2027-02-28', justgoProfile: { membershipStatus: 'Active', membershipActive: true } }), true);
+  assert.equal(matches({ ...member, status: 'active', validUntil: '2028-03-01', justgoProfile: { membershipStatus: 'Expired' } }), true);
+  assert.equal(matches({ status: 'active' }), true, 'unknown dates remain reviewable');
+  assert.equal(matches({}), true, 'legacy records with missing status remain reviewable');
+  assert.equal(matches({ ...member, status: 'cancelled' }), false);
+  assert.equal(matches({ ...member, justgoProfile: { suspended: true } }), false);
+});
 
 test('renewal window opens 1 January, is scheduled from 1 February and links expire at the start of 22 March', () => {
   const window = renewalWindow(january);
@@ -31,6 +67,10 @@ test('only active website members whose cover ends this club year need renewing'
   const member = { status: 'active', renewalMethod: 'website', validUntil: end };
   assert.equal(needsRenewal(member, january), true);
   assert.equal(needsRenewal({ ...member, renewalMethod: 'justgo' }, january), false);
+  assert.equal(needsRenewal({ ...member, externalMembershipRenewal: { verifiedBy: 'staff' } }, january), false,
+    'staff-verified external membership renewals are excluded');
+  assert.equal(needsExternalServiceRenewal({ ...member, renewalMethod: 'justgo', externalMembershipRenewal: { verifiedBy: 'staff' } }, january), true);
+  assert.equal(needsExternalServiceRenewal(member, january), false);
   assert.equal(needsRenewal({ ...member, contactOnly: true }, january), false);
   assert.equal(needsRenewal({ ...member, status: 'expired' }, january), false);
   assert.equal(needsRenewal({ ...member, validUntil: clubYearDates(2028).end.getTime() }, january), false);
@@ -42,6 +82,24 @@ test('members who already hold next year are not emailed, even without their ext
   assert.equal(needsRenewal(member, january), true);
   assert.equal(needsRenewal({ ...member, clubYears: [2027, 2028] }, january), false);
   assert.equal(needsRenewal({ ...member, clubYears: ['2028'] }, january), false);
+});
+
+test('verified basket renewals work for imported members without assuming their payment route', () => {
+  const member = { status: 'active', validUntil: end, membershipTier: 'adult', source: 'justgo', justgoSyncStatus: 'synced' };
+  assert.equal(needsRenewal(member, january), false, 'an import alone does not establish a payment route');
+  const verified = { ...member, basketMembershipRenewal: { verifiedBy: 'staff@example.test' } };
+  assert.equal(needsRenewal(verified, january), true);
+  assert.equal(needsRenewal({ ...verified, externalMembershipRenewal: { verifiedBy: 'staff' } }, january), false);
+  assert.equal(needsRenewal({ ...verified, contactOnly: true }, january), false);
+  const basket = renewalBasket([verified], catalog, 2027, counter());
+  assert.deepEqual(basket.items.map((item) => item.id), ['membership-adult']);
+  assert.equal(basket.subscriptionsContinue, false);
+  const automatic = { ...verified, subscriptionItems: [{ productId: 'membership-adult', clubYear: 2028, interval: 'year', status: 'active', membershipAutoRenew: true }] };
+  assert.equal(needsRenewal(automatic, january), false, 'a later automatic membership renewal takes precedence');
+  assert.equal(needsRenewal({ ...verified, stripeMembershipSubscriptionId: 'sub_legacy' }, january), false);
+  assert.deepEqual(renewalBasket([{ ...verified, stripeMembershipSubscriptionId: 'sub_legacy' }], catalog, 2027, counter()).items, [],
+    'a legacy automatic membership does not appear on an existing basket link');
+  assert.deepEqual(renewalBasket([automatic], catalog, 2027, counter()).items, [], 'an active automatic renewal is not bought again');
 });
 
 test('scheduled emails go on 1 February and a reminder on 15 February only', () => {
@@ -93,6 +151,29 @@ test('auto-renewing members are not asked to buy membership again, but still get
   assert.doesNotMatch(email.body, /membership-adult/);
 });
 
+test('a verified external renewal is omitted from a mixed basket without dropping services', () => {
+  const basket = renewalBasket([
+    { id: 'm1', membershipTier: 'adult', externalMembershipRenewal: { verifiedBy: 'staff' }, entitlements: [{ productId: 'locker', clubYear: 2027 }] },
+    { id: 'm2', membershipTier: 'junior' }
+  ], catalog, 2027, counter());
+  assert.deepEqual(basket.items.map((item) => item.id), ['membership-junior', 'locker']);
+  assert.equal(basket.people.find((person) => person.membershipId === 'm1').lineIds.length, 1);
+  const serviceOnly = renewalBasket([{ id: 'm1', externalMembershipRenewal: { verifiedBy: 'staff' }, entitlements: [{ productId: 'locker', clubYear: 2027 }] }], catalog, 2027, counter());
+  const email = renewalEmail({ renewalYear: 2028, basket: { ...serviceOnly, catalog, link: 'https://site.test/renew', expiresAt: renewalWindow(january).expiresAt } });
+  assert.doesNotMatch(email.body, /Ignore the basket/);
+});
+
+test('family members retain independent external renewal decisions', () => {
+  const basket = renewalBasket([
+    { id: 'm1', membershipTier: 'family', externalMembershipRenewal: { verifiedBy: 'staff' } },
+    { id: 'm2', membershipTier: 'family' }
+  ], catalog, 2027, counter());
+  const familyLine = basket.items.find((item) => item.id === 'membership-family');
+  assert.ok(familyLine);
+  assert.ok(!basket.people.find((person) => person.membershipId === 'm1').lineIds.includes(familyLine.lineId));
+  assert.ok(basket.people.find((person) => person.membershipId === 'm2').lineIds.includes(familyLine.lineId));
+});
+
 test('renewal basket lists the oldest first, so an adult is the family contact', () => {
   const members = [
     { id: 'child', membershipTier: 'family', dob: '2015-04-21' },
@@ -116,6 +197,9 @@ test('renewal email lists the basket, the link and the expiry date', () => {
   assert.match(email.body, /Renew Ann Lee: the link fills your basket with:/);
   assert.match(email.body, /- Adult membership \(Ann\)\n- Locker <rental> \(Ann\)/);
   assert.match(email.body, /works until 21 March 2028/);
+  assert.match(email.body, /If your FCC membership renews by Direct Debit through JustGo, you do not need to renew that membership on our website/);
+  assert.match(email.html, /If your FCC membership renews by Direct Debit through JustGo/);
+  assert.match(email.body, /Other services or subscriptions may still need your attention/);
   assert.match(email.html, /Locker &lt;rental&gt;/);
   assert.match(email.html, /href="https:\/\/example.test\/membership\?renew=abc"/);
   assert.match(renewalEmail({ renewalYear: 2028, reminder: true, basket: { ...basket, catalog: [{ id: 'membership-adult', category: 'MEMBERSHIP' }], link: 'x', expiresAt: renewalWindow(january).expiresAt } }).subject, /^Reminder: renew your/);

@@ -1863,6 +1863,7 @@
   .ReportRecordId, .ReportDetails dd { overflow-wrap: anywhere; }
   .ReportDetails { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; font-size: 13px; margin: 20px 0; }
   .ReportDetails dt { font-weight: 700; overflow-wrap: anywhere; }
+  .ReportFieldWarning { display: inline-flex; align-items: center; margin-left: 6px; color: #a24614; vertical-align: middle; }
   .ReportItems { margin: 20px 0; font-size: 14px; }
   .ReportDeleteWarning { display: flex; align-items: flex-start; gap: 10px; background: #fff3e6; border-left: 3px solid #c75b14; padding: 16px; font-size: 13px; }
   .ReportDeleteWarning > svg { flex-shrink: 0; }

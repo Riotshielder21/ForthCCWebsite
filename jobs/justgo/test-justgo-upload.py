@@ -37,7 +37,7 @@ class FakeUploader:
         if member["id"] in self.uncertain:
             raise upload.JustGoReviewRequired("JustGo write returned HTTP 500; reconcile before retrying.")
         return {"status": "submitted", "justgoMemberId": f"jg-{member['id']}", "createdAccount": True,
-                "clubLinkReference": "LINK-1", "membershipIds": ["MS-1"]}
+            "needsStaff": True, "lastError": "Add FCC club link and membership manually."}
 
 
 def member(key, state, household_id=""):
@@ -69,7 +69,8 @@ def state(reference):
 summary = asyncio.run(upload.process_queue(db, uploader, T0))
 assert summary["submitted"] == 1 and summary["failed"] == 1 and summary["review"] == 1 and summary["waiting"] == 2, summary
 q1 = state(queued)
-assert (q1["status"], q1["attempts"], q1["clubLinkReference"], q1["membershipIds"], q1["createdAccount"]) == ("submitted", 1, "LINK-1", ["MS-1"], True), q1
+assert (q1["status"], q1["attempts"], q1["needsStaff"], q1["createdAccount"]) == ("submitted", 1, True, True), q1
+assert q1["lastError"] == "Add FCC club link and membership manually." and "clubLinkReference" not in q1 and "membershipIds" not in q1, q1
 assert queued.get().to_dict()["justgoMemberId"] == f"jg-UP-queued-{run}", "the JustGo member ID is stored"
 assert "mode" not in q1 and "inviteExpiresAt" not in q1
 assert (f"UP-queued-{run}", 1, f"parent.{run}@example.test", "Parent Contact") in uploader.calls, "JustGo upload reads contact details from the household"
@@ -94,7 +95,7 @@ assert f2["nextAttemptAt"] == T0 + hours(2 + upload.BACKOFF_HOURS[1]), "the dela
 uploader.failing.clear()
 asyncio.run(upload.process_queue(db, uploader, T0 + hours(2 + 7)))
 f3 = state(failing)
-assert (f3["status"], f3["needsStaff"], f3["failures"]) == ("submitted", False, 2), "a later success clears the staff flag but keeps the failure count"
+assert (f3["status"], f3["needsStaff"], f3["failures"]) == ("submitted", True, 2), "a created account still needs staff to add FCC membership"
 
 asyncio.run(upload.process_queue(db, uploader, T0 + days(1)))
 assert state(queued)["attempts"] == 1 and state(uncertain)["attempts"] == 1, "submitted and review members are never re-sent"

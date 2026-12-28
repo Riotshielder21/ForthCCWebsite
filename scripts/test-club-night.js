@@ -146,7 +146,7 @@ try {
   assert.equal(guestIn.status, 200);
   assert.match(guestIn.data.message, /see the volunteer/);
   const guestRecord = (await db.collection('memberships').where('searchName', '==', 'gale guest').get()).docs[0];
-  assert.equal(guestRecord.id, 'M0003', 'guest gets a permanent member ID');
+  assert.equal(guestRecord.id, 'M0009', 'guest gets a permanent member ID outside the committee reservation');
   assert.equal(guestRecord.data().contactOnly, true);
   assert.match(guestRecord.data().householdId, /^H\d{5,}$/);
   assert.equal(guestRecord.data().swimming, 'basic');
@@ -415,7 +415,7 @@ try {
     { path: 'customers/cus_casey', params: [['email', newEmail]], method: 'POST' }
   ], 'the Stripe customer receives the confirmed email before club records change');
   assert.ok(sent.some((message) => message.to === member.email && message.record.kind === 'email-changed'), 'old address is told');
-  assert.equal((await call('/api/my-details', { session: detailsSession })).data.households.length, 0, 'old email no longer reaches the household');
+  assert.equal((await call('/api/my-details', { session: detailsSession })).status, 401, 'changing the household email ends the old scoped session');
   assert.equal((await call('/api/club-night/checkins', { method: 'POST', body: { ...member, email: newEmail }, at: nextWeek })).data.success, true, 'check-in uses the new email');
   await db.collection('subscriptions').doc('sub-casey').delete();
 
@@ -423,14 +423,14 @@ try {
   const guestId = guestRecord.id;
   await signIn(guest.email, 'details', guest.dob);
   assert.ok((await db.collection('clubNightCheckins').where('memberId', '==', guestId).get()).size >= 2);
-  const erased = await call('/api/admin/gdpr/erase', { method: 'POST', admin: true, body: { ...guest, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Guest asked to be forgotten' } });
+  const erased = await call('/api/admin/gdpr/erase', { method: 'POST', admin: true, body: { ...guest, scope: 'person', confirm: 'ERASE', confirmCancellation: true, confirmationEmail: { skip: true }, reason: 'Guest asked to be forgotten' } });
   assert.equal(erased.status, 200, JSON.stringify(erased.data));
   assert.equal((await db.collection('clubNightCheckins').where('memberId', '==', guestId).get()).size, 0, 'check-ins erased');
   assert.equal((await db.collection('emailSessions').where('email', '==', guest.email).get()).size, 0, 'email sessions erased');
   assert.equal((await db.collection('memberships').doc(guestId).get()).exists, false);
   const memberId = (await db.collection('memberships').where('householdId', '==', 'HH-MEMBER').get()).docs[0].id;
   assert.ok((await db.collection('clubNightAccessLog').where('memberId', '==', memberId).get()).size >= 1);
-  const memberErased = await call('/api/admin/gdpr/erase', { method: 'POST', admin: true, body: { ...member, email: newEmail, scope: 'person', confirm: 'ERASE', confirmCancellation: true, reason: 'Member asked to be forgotten' } });
+  const memberErased = await call('/api/admin/gdpr/erase', { method: 'POST', admin: true, body: { ...member, email: newEmail, scope: 'person', confirm: 'ERASE', confirmCancellation: true, confirmationEmail: { skip: true }, reason: 'Member asked to be forgotten' } });
   assert.equal(memberErased.status, 200, JSON.stringify(memberErased.data));
   assert.equal((await db.collection('clubNightAccessLog').where('memberId', '==', memberId).get()).size, 0, 'emergency-contact access log erased');
   assert.equal((await db.collection('selfAssessmentLog').where('memberId', '==', memberId).get()).size, 0, 'self-assessment log erased');
