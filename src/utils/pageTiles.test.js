@@ -124,6 +124,19 @@ test('page banners accept secure or site images and reject anything else', () =>
 const STORED = 'https://firebasestorage.googleapis.com/v0/b/x/o/pages%2Fhome%2Fbanner%2Fa-640.webp?alt=media';
 const PREVIEW = 'data:image/webp;base64,UklGRg==';
 
+test('discipline tiles can save or clear a responsive label image without changing their other settings', () => {
+  const slalom = { id: 'slalom', group: 'tiles', type: 'existing', button: null };
+  const image = { imageUrl: STORED, alt: 'Slalom gates', imageSources: [{ url: STORED, width: 640, height: 427 }], imagePlaceholder: PREVIEW };
+  const tiles = validateTileLayout('disciplines', [{ ...slalom, ...image }]);
+  assert.deepEqual(getPageCopy('disciplines', { tileLayout: tiles }).tileLayout, [{ ...slalom, ...image }]);
+  const decorative = { ...slalom, imageUrl: STORED };
+  assert.deepEqual(validateTileLayout('disciplines', [decorative]), [decorative]);
+  assert.deepEqual(validateTileLayout('disciplines', [{ ...tiles[0], imageUrl: '' }]), [slalom]);
+  assert.throws(() => validateTileLayout('disciplines', [{ ...slalom, imageUrl: 'http://example.test/label.png' }]), /secure URL/);
+  const supported = { id: 'supported', group: 'support', type: 'existing' };
+  assert.deepEqual(validateTileLayout('disciplines', [{ ...supported, ...image }]), [supported]);
+});
+
 test('uploaded banners keep their stored sizes and preview, sorted by width', () => {
   const sources = [{ url: STORED.replace('640', '1280'), width: 1280, height: 853 }, { url: STORED, width: 640, height: 427 }];
   const banner = validateBanner('home', { imageUrl: STORED, sources, placeholder: PREVIEW });

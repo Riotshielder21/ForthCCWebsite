@@ -4,7 +4,7 @@ import { eraseStripeDetails } from './stripeErasure.js';
 
 const fixture = ({ shared = false, fail = false, missing = false } = {}) => {
   const calls = [];
-  const customer = { id: 'cus_payer', email: 'erased@example.test' };
+  const customer = { id: 'cus_payer', email: 'erased@example.test', name: 'Private name', individual_name: 'Private name' };
   const subscription = { id: 'sub_erased', status: shared ? 'past_due' : 'canceled', customer: customer.id,
     metadata: { name: 'Private name', club_year: '2026', cutoff_at: '1803859200' } };
   const request = async (path, options = {}) => {
@@ -41,7 +41,9 @@ test('a payer still funding other members is anonymised, not deleted or cancelle
   const { calls, request } = fixture({ shared: true });
   assert.deepEqual(await eraseStripeDetails(request, { subscriptionIds: ['sub_erased'], emails: new Set(['erased@example.test']) }), { deleted: 0, retained: 1 });
   assert.equal(calls.some((call) => call.method === 'DELETE'), false);
-  assert.ok(calls.some((call) => call.path === 'customers/cus_payer' && call.method === 'POST'));
+  const update = calls.find((call) => call.path === 'customers/cus_payer' && call.method === 'POST');
+  assert.equal(update.body.get('name'), '');
+  assert.equal(update.body.get('individual_name'), '');
 });
 
 test('Stripe erasure failures are propagated, not reported as success', async () => {

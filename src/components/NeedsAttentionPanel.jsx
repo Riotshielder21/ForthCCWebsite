@@ -181,7 +181,6 @@ export default function NeedsAttentionPanel({ adminUser, onOpenRecord, onOpenMem
       await load();
     } catch (failure) { setError(failure.message); } finally { setBusy(''); }
   };
-
   if (!error && !entries.length) {
     return <section className="NeedsAttentionClear" aria-label="Needs attention">
       {message && <p className="StatusTextSuccess" role="status">{message}</p>}

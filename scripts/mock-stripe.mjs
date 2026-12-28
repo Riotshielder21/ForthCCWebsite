@@ -64,7 +64,13 @@ globalThis.fetch = async (url, options) => {
   if (parsed.pathname === '/v1/checkout/sessions') {
     counter += 1;
     const params = new URLSearchParams(options.body);
-    if (params.has('customer_email') || !params.get('customer')?.startsWith('cus_e2e_')) throw new Error('Checkout must use the Stripe customer created for the checkout email.');
+    const customer = customers.get(params.get('customer'));
+    if (params.has('customer_email') || !customer || customer.deleted) throw new Error('Checkout must use the Stripe customer created for the checkout email.');
+    if (!customer.name?.trim() && (params.get('name_collection[individual][enabled]') !== 'true'
+      || params.get('name_collection[individual][optional]') !== 'false' || params.get('customer_update[name]') !== 'auto'
+      || !options.headers['Stripe-Version'])) {
+      throw new Error('Checkout must require and save the payer name for an unnamed Stripe customer.');
+    }
     const mode = params.get('mode');
     const orderRef = params.get('metadata[order_ref]');
     if (mode === 'setup' && (params.get('currency') !== 'gbp' || params.get('setup_intent_data[metadata][order_ref]') !== orderRef || params.has('line_items[0][quantity]'))) {

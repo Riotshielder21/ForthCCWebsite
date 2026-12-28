@@ -6,6 +6,7 @@ import { safeTileUrl } from '../utils/contentLinks';
 import {
   CHECKOUT_WINDOW_NAME, DONATION_AMOUNTS, DONATION_COMPLETE_MESSAGE, DONATION_LIMITS, donationCheckoutUrl, parseDonationAmount
 } from '../utils/donationCheckout';
+import { trackDonation } from '../utils/adConversions';
 
 const CHECKOUT_WIDTH = 480;
 const CHECKOUT_HEIGHT = 820;
@@ -40,6 +41,7 @@ export default function AccessProjectDonatePage() {
       checkoutWindow.current = null;
       setCheckoutOpen(false);
       setCompleted({ donationId: event.data.donationId || null });
+      if (event.data.donationId) trackDonation({ donationId: event.data.donationId, amount: parseDonationAmount(event.data.amount) });
       window.scrollTo({ top: 0 });
     };
     window.addEventListener('message', onMessage);

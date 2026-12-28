@@ -13,12 +13,14 @@ const DESCRIPTIONS = {
   notices: 'Read Forth Canoe Club notices covering privacy, data use and the terms for joining or booking.',
   'access-project': 'Learn about Forth Canoe Club improvements to paddling access and facilities.',
   'access-project-donate': 'Donate to the Forth Canoe Club Access Project. Support accessible paddling with a secure donation through JustGiving.',
+  'access-project-thank-you': 'Thank you for donating to the Forth Canoe Club Access Project.',
   'everything-else': 'Find Forth Canoe Club answers to common questions, the club history since 1934, and the Kayak Magazine archive.'
 };
 const PRIVATE_TITLES = {
   admin: 'Admin', 'admin-reports': 'Admin Reports', 'club-night': 'Check-ins',
   'my-details': 'My Details', checkout: 'Checkout', 'order-lookup': 'Order',
-  'payment-success': 'Payment', 'payment-issue': 'Payment', subscription: 'Subscription'
+  'payment-success': 'Payment', 'payment-issue': 'Payment', subscription: 'Subscription',
+  'access-project-thank-you': 'Thank You for Donating'
 };
 
 export function pageMetadata(page) {

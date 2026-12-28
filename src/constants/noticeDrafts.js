@@ -31,7 +31,7 @@ Contact for anything about your information: ${SECRETARY}.
 - Boathouse and key access: who holds a key or access code, and when it was issued or returned.
 - Messages and sign-in: emails you send us or forms you fill in, email sign-in codes and sessions for My details, and changes you make there.
 - Photos and videos: only with consent (see the [Photo and Video Consent](/notices#photo-video-consent)).
-- Website use: basic technical information needed to run and protect the website (such as IP address in security logs) and, only if you allow it, Google Analytics information about visits and page use (see [Cookies and Analytics](/notices#cookies-and-analytics)).
+- Website use: basic technical information needed to run and protect the website (such as IP address in security logs) and, only if you allow it, Google Analytics information about visits and page use, and measurement of whether the club's own Google adverts lead to purchases and donations (see [Cookies and Analytics](/notices#cookies-and-analytics)).
 - Website faults: fixed error categories and page names help us notice and fix failures. These reports do not include error messages, full URLs, stack traces, names, email addresses or form contents. They use no analytics cookies and are separate from optional Google Analytics; ordinary hosting security logs may still contain IP addresses.
 
 ## Why we use it and our lawful basis
@@ -192,7 +192,7 @@ We never sell the statistics or use them for marketing.
 
 ## Website analytics
 
-Website analytics are separate from the anonymous club statistics described above. Google Analytics runs only if you allow it. Google may process technical or pseudonymous browser identifiers to provide the service; the club uses the reports in aggregate and does not link browsing activity to membership or purchase records. You can change your choice at any time using Analytics settings in the footer. See [Cookies and Analytics](/notices#cookies-and-analytics).
+Website analytics are separate from the anonymous club statistics described above. Google Analytics runs only if you allow it. Google may process technical or pseudonymous browser identifiers to provide the service; the club uses the reports in aggregate and does not use them to look up or profile individual members. The same choice lets the club measure whether its own Google adverts lead to purchases and donations. You can change your choice at any time using Analytics settings in the footer. See [Cookies and Analytics](/notices#cookies-and-analytics).
 
 ## Your choices
 
@@ -343,9 +343,20 @@ Your browser may cache website files, such as pages, scripts and images, so they
 
 ## Analytics
 
-Google Analytics for Firebase is optional. If you allow it, it measures visits and pages viewed so the club can understand how well the website is working and improve it. It can collect page URLs and titles, referring pages, session and engagement information, and technical details about the browser or device. Google may use cookies or similar browser storage and pseudonymous identifiers to provide these measurements. The club uses the reports in aggregate and does not link browsing activity to membership or purchase records. We do not send purchase events or membership details to Google Analytics.
+Google Analytics for Firebase is optional. If you allow it, it measures visits and pages viewed so the club can understand how well the website is working and improve it. It can collect page URLs and titles, referring pages, session and engagement information, and technical details about the browser or device. Google may use cookies or similar browser storage and pseudonymous identifiers to provide these measurements. The club uses the reports in aggregate and does not use them to look up or profile individual members.
 
-Analytics runs only if you choose “Allow analytics.” You can choose “No thanks” or change your choice at any time using Analytics settings in the footer. Your choice does not affect anything else on the website. Google Analytics data is handled under the retention settings for the club's Google Analytics property.
+## Measuring the club's adverts
+
+Forth Canoe Club advertises with Google Ads, including through the Google Ad Grants programme for charities. If you allow analytics, the same choice lets the club measure whether its adverts lead to purchases and donations on this website:
+
+- When a paid order is confirmed, the website sends Google the order reference, the total paid and the names and prices of the items bought.
+- When you return from donating to the Access Project through JustGiving, it sends the JustGiving donation reference and the amount you chose on this website.
+- Your name, email address, membership details and other order details are never sent.
+- Google Ads may use a cookie to recognise that you arrived from one of the club's adverts.
+
+Forth Canoe Club decides how this measurement is used and is the controller for it. The club uses it only to judge and improve its own adverts, not for remarketing or personalised advertising. Google also processes this information for its advertising services under its own data protection terms.
+
+Analytics and advert measurement run only if you choose “Allow analytics.” You can choose “No thanks” or change your choice at any time using Analytics settings in the footer. Your choice does not affect anything else on the website. Google Analytics data is handled under the retention settings for the club's Google Analytics property.
 
 ## More information
 

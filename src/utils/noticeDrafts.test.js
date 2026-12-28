@@ -47,7 +47,9 @@ test('website analytics notice explains the opt-in separately from club statisti
   const dataAnalytics = NOTICE_DRAFTS.find(({ id }) => id === 'data-analytics');
   assert.match(notice.body, /Google Analytics for Firebase is optional/);
   assert.match(notice.body, /Google may use cookies or similar browser storage/);
-  assert.match(notice.body, /We do not send purchase events or membership details/);
+  assert.match(notice.body, /Forth Canoe Club decides how this measurement is used and is the controller for it/);
+  assert.match(notice.body, /Your name, email address, membership details and other order details are never sent/);
+  assert.doesNotMatch(notice.body, /We do not send purchase events/);
   assert.match(dataAnalytics.body, /separate from the anonymous club statistics/);
   assert.doesNotMatch(notice.body, /does not identify you|kept for no more than 14 months/);
 });
