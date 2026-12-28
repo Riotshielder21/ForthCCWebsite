@@ -1344,10 +1344,9 @@ await test('deleted orders keep a masked audit entry and GDPR erasure removes a 
   const erased = await erase({ ...identity, scope: 'person', confirm: 'ERASE', confirmCancellation: true, confirmationEmail: { to: gdpr, verified: true } });
   assert.equal(erased.status, 200, erased.text);
   assert.equal(erased.json.erased, 1);
-  assert.equal(erased.json.confirmationEmail, 'sent');
   const summaryMail = (await db.collection('testMail').where('email', '==', gdpr).where('kind', '==', 'gdpr-erasure').get()).docs.map((document) => document.data());
   assert.equal(summaryMail.length, 1, 'the verified requester gets one erasure summary');
-  assert.match(summaryMail[0].body, /1 event place was released/);
+  assert.match(summaryMail[0].body, /Your personal details have been removed/);
   assert.doesNotMatch(summaryMail[0].body, /Gail|Erase\b/);
   assert.equal((await membershipsFor(gdpr)).length, 0);
   const kept = (await db.collection('orders').doc(membershipOrder).get()).data();

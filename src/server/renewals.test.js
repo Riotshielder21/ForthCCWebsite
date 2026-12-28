@@ -33,8 +33,8 @@ const setup = (allowed = true, now = new Date('2027-02-10T12:00:00Z')) => {
   registerRenewalRoutes(app, { requireAdmin: async (_req, res) => {
     if (!allowed) { res.status(403).json({ error: 'Admin access required.' }); return null; }
     return { uid: 'staff-1', email: 'staff@example.test' };
-  }, db: () => database, loadCatalogue: async () => catalogue, requestNow: () => new Date('2027-02-10T12:00:00Z'),
-  siteUrl: () => 'https://example.test', requestNow: () => now, volunteerRenewalContent: async () => ({ entries: [] }),
+  }, db: () => database, loadCatalogue: async () => catalogue, requestNow: () => now,
+  siteUrl: () => 'https://example.test', volunteerRenewalContent: async () => ({ entries: [] }),
   sendEmail: async (email) => { emails.push(email); return true; } });
   const call = async (method, path, body = {}, params = {}, query = {}) => {
     const response = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
