@@ -922,6 +922,24 @@ await test('JustGo members are inactive until the sync confirms their renewal in
   assert.equal(after.status, 'Active');
 });
 
+await test('a prior-year JustGo member can renew through the website after the 14-day grace expires', async () => {
+  const address = email('justgo-website-renewal');
+  const details = adultDetails({ firstName: 'Pat', lastName: 'Renewal', email: address });
+  const reference = db.collection('memberships').doc(`sca-E2E-GRACE-${run}`);
+  await reference.set({ firstName: details.firstName, lastName: details.lastName, searchName: 'pat renewal', email: address, dob: details.dob,
+    status: 'active', validUntil: new Date('2027-03-01T00:00:00Z'), clubYears: [2026], source: 'justgo',
+    justgoSyncStatus: 'synced', renewalMethod: 'justgo', lastJustgoSync: new Date('2027-02-26T04:00:00Z'),
+    justgoProfile: { membershipActive: true, suspended: false } });
+  const basket = build(['membership-adult'], [details]);
+  const response = await checkout(address, basket, {}, testNow('2027-03-16T12:00:00Z'));
+  assert.equal(response.status, 200, response.text);
+  assert.equal((await pay(response.json.orderRef)).status, 200);
+  const renewed = (await reference.get()).data();
+  assert.equal(renewed.status, 'active');
+  assert.equal(renewed.renewalMethod, 'website', 'the website route is recorded only when the renewal is paid');
+  assert.ok(renewed.clubYears.includes(2027));
+});
+
 await test('a person with an unknown membership number is queued for JustGo identity reconciliation', async () => {
   const visitor = email('visitor');
   const basket = build(['membership-adult'], [{ ...adultDetails({ firstName: 'Vic', lastName: 'Visitor', email: visitor }), affiliationNumber: unknownAffiliationNumber }]);
