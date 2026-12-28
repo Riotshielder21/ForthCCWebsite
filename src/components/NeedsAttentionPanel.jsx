@@ -5,7 +5,8 @@ import { apiUrl, apiFetch } from '../utils/api';
 const when = (value) => value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 function ImportedIdentityForm({ entry, busy, onCancel, onSave }) {
-  const [values, setValues] = useState({ firstName: '', lastName: '', dob: '', email: entry.email || '', note: '', verified: false, guardianVerified: false });
+  const [values, setValues] = useState({ firstName: entry.identityDetails?.firstName || '', lastName: entry.identityDetails?.lastName || '',
+    dob: entry.identityDetails?.dob || '', email: entry.email || '', note: '', verified: false, guardianVerified: false });
   const set = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.type === 'checkbox' ? event.target.checked : event.target.value }));
   return <form className="NeedsAttentionResolve" onSubmit={(event) => { event.preventDefault(); onSave(values); }}>
     <p>Confirm the member's identity and contact email directly with them or their authorized guardian before updating record {entry.data.memberId}.</p>

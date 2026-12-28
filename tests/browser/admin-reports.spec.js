@@ -39,6 +39,8 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   let identityOpen = true;
   let contactRequest;
   let contactOpen = true;
+  let importIdentityRequest;
+  let importIdentityOpen = true;
   let refundResolution;
   let refundOpen = true;
   const recoveryEntry = { id: 'recovery-1', kind: 'membership-recovery', title: 'Member needs help accessing their record',
@@ -51,6 +53,10 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     detail: 'Emergency contact phone is missing or invalid.', data: { memberId: 'M0103', requiresContact: true },
     contactDetails: { phone: '07911123456', address: '1 Test Road', postcode: 'EH1 1AA',
       emergencyContact: { name: 'Bo Member', relationship: 'Friend', phone: '' } }, open: true };
+  const importIdentityEntry = { id: 'import-identity-1', kind: 'membership-import', title: 'Imported identity details need review',
+    memberName: "Sam Alex O'Neill", email: 'guardian@example.test', detail: 'Date of birth was not provided. Confirm the guardian.',
+    data: { memberId: 'M0104', requiresIdentity: true, requiresGuardian: true },
+    identityDetails: { firstName: 'Sam Alex', lastName: "O'Neill", dob: '' }, open: true };
   const refundEntry = { id: 'refund-1', kind: 'payment-failed', title: 'Refund requested', detail: 'Member asked staff to review a refund.', open: true };
 
   await page.route('**/*', (route) => {
@@ -106,7 +112,8 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     }
     if (path === '/api/admin/receipt-email') return route.fulfill({ json: { personFields: [] } });
     if (path === '/api/admin/attention') {
-      const entries = [recoveryEntry, renewalEntry, ...(identityOpen ? [identityEntry] : []), ...(contactOpen ? [contactEntry] : []), ...(refundOpen ? [refundEntry] : [])];
+      const entries = [recoveryEntry, renewalEntry, ...(identityOpen ? [identityEntry] : []), ...(contactOpen ? [contactEntry] : []),
+        ...(importIdentityOpen ? [importIdentityEntry] : []), ...(refundOpen ? [refundEntry] : [])];
       return route.fulfill({ json: { entries, count: entries.length } });
     }
     if (path === '/api/admin/attention/identity-1/confirm-justgo-match') {
@@ -116,6 +123,10 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
     }
     if (path === '/api/admin/attention/contact-1/resolve-import-contact') {
       contactRequest = route.request().postDataJSON(); contactOpen = false;
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/api/admin/attention/import-identity-1/resolve-import') {
+      importIdentityRequest = route.request().postDataJSON(); importIdentityOpen = false;
       return route.fulfill({ json: { success: true } });
     }
     if (path === '/api/admin/attention/refund-1/resolve') {
@@ -217,6 +228,29 @@ test('reports reuse fresh tokens and require a successful refresh once expired',
   expect(contactRequest.emergencyContact.phone).toBe('07911 123457');
   expect(contactRequest.verified).toBe(true);
   await expect(page.getByText('Member contact details updated and review resolved.')).toBeVisible();
+  const importedIdentity = page.locator('.NeedsAttentionItem').filter({ hasText: 'Imported identity details need review' });
+  await importedIdentity.getByRole('button', { name: 'Verify imported member…' }).click();
+  await expect(importedIdentity.getByLabel('First name', { exact: true })).toHaveValue('Sam Alex');
+  await expect(importedIdentity.getByLabel('Last name', { exact: true })).toHaveValue("O'Neill");
+  await expect(importedIdentity.getByLabel('Date of birth', { exact: true })).toHaveValue('');
+  await expect(importedIdentity.getByLabel('Contact email', { exact: true })).toHaveValue('guardian@example.test');
+  await expect(importedIdentity.getByLabel('How the member or guardian confirmed the details')).toHaveValue('');
+  await expect(importedIdentity.getByRole('checkbox', { name: /I directly confirmed/ })).not.toBeChecked();
+  await expect(importedIdentity.getByRole('checkbox', { name: 'I verified the guardian.' })).not.toBeChecked();
+  await expect(importedIdentity.getByRole('button', { name: 'Verify and activate' })).toBeDisabled();
+  await importedIdentity.getByLabel('First name', { exact: true }).fill('Unsaved edit');
+  await importedIdentity.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await importedIdentity.getByRole('button', { name: 'Verify imported member…' }).click();
+  await expect(importedIdentity.getByLabel('First name', { exact: true })).toHaveValue('Sam Alex');
+  await importedIdentity.getByLabel('Date of birth', { exact: true }).fill('2015-01-01');
+  await importedIdentity.getByLabel('How the member or guardian confirmed the details').fill('Confirmed directly with guardian');
+  await importedIdentity.getByRole('checkbox', { name: /I directly confirmed/ }).check();
+  await expect(importedIdentity.getByRole('button', { name: 'Verify and activate' })).toBeDisabled();
+  await importedIdentity.getByRole('checkbox', { name: 'I verified the guardian.' }).check();
+  await importedIdentity.getByRole('button', { name: 'Verify and activate' }).click();
+  await expect.poll(() => importIdentityRequest).toEqual({ firstName: 'Sam Alex', lastName: "O'Neill", dob: '2015-01-01',
+    email: 'guardian@example.test', note: 'Confirmed directly with guardian', verified: true, guardianVerified: true });
+  await expect(importedIdentity).toHaveCount(0);
   expect(refundOpen).toBe(true);
   const refund = page.locator('.NeedsAttentionItem').filter({ hasText: 'Refund requested' });
   await refund.getByRole('button', { name: 'Resolve…' }).click();

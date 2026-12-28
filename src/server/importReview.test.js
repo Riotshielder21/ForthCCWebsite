@@ -63,8 +63,29 @@ test('import attention entries show the member name and specific missing details
   const response = await call('/api/admin/attention', {}, 'GET');
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.entries[0].memberName, 'Sam Member');
+  assert.deepEqual(response.body.entries[0].identityDetails, { firstName: 'Sam', lastName: 'Member', dob: '' });
   assert.match(response.body.entries[0].detail, /2026-01-01.*adult ticket/);
   assert.match(response.body.entries[0].detail, /Address is missing/);
+});
+
+test('import identity prefills retain recorded name parts and a DOB that is not flagged', async () => {
+  const { call, records } = setup();
+  Object.assign(records.get('memberships/M1'), { firstName: 'Sam Alex', lastName: "O'Neill", dob: '1990-01-01',
+    importReview: { attentionId: 'review', emailUnconfirmed: true } });
+  const response = await call('/api/admin/attention', {}, 'GET');
+  assert.deepEqual(response.body.entries[0].identityDetails, { firstName: 'Sam Alex', lastName: "O'Neill", dob: '1990-01-01' });
+  assert.equal(records.get('memberships/M1').status, 'pending-review');
+});
+
+test('unidentified imported members do not prefill a guardian name or unconfirmed source identity', async () => {
+  const { call, records } = setup();
+  Object.assign(records.get('memberships/M1'), { membershipTier: 'junior',
+    importReview: { attentionId: 'review', identityUnconfirmed: true, sourceFirstName: 'Unconfirmed', sourceLastName: 'Person',
+      sourceDateOfBirth: '2015-01-01' } });
+  records.get('households/H1').contactName = 'Pat Guardian';
+  const response = await call('/api/admin/attention', {}, 'GET');
+  assert.match(response.body.entries[0].memberName, /Junior of Pat Guardian/);
+  assert.deepEqual(response.body.entries[0].identityDetails, { firstName: '', lastName: '', dob: '' });
 });
 
 test('only staff can verify an imported identity and an unresolved item cannot simply be closed', async () => {
