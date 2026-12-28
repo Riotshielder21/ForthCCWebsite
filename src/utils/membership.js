@@ -40,8 +40,8 @@ export const membershipActivity = (fields, now = new Date()) => {
   const lastSync = millis(fields.lastJustgoSync);
   if (managedByJustgo && lastSync < yearStart) {
     const priorYearCovered = validUntil >= yearStart - DAY && validUntil <= yearStart + DAY;
-    const recentlyConfirmed = lastSync >= yearStart - JUSTGO_SYNC_STALE_DAYS * DAY;
-    if (renewalConfirmationOpen(now) && priorYearCovered && recentlyConfirmed && !fields.justgoProfile?.suspended) return 'active';
+    const activeLastYear = fields.justgoProfile?.membershipActive === true && !fields.justgoProfile?.suspended;
+    if (renewalConfirmationOpen(now) && priorYearCovered && activeLastYear) return 'active';
     if (renewalConfirmationOpen(now)) return 'awaiting-renewal';
   }
   if (validUntil && validUntil <= now.getTime()) return 'expired';

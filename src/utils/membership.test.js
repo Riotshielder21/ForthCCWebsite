@@ -22,7 +22,10 @@ test('previously active JustGo members keep a 14-day access grace while confirma
   assert.equal(membershipActivity(member, new Date('2027-03-01T05:00:00Z')), 'active');
   assert.equal(membershipActivity(member, new Date('2027-03-14T05:00:00Z')), 'active');
   assert.equal(membershipActivity(member, new Date('2027-03-15T05:00:00Z')), 'expired');
-  assert.equal(membershipActivity({ ...member, lastJustgoSync: new Date('2027-02-20T04:00:00Z') }, new Date('2027-03-01T05:00:00Z')), 'awaiting-renewal');
+  assert.equal(membershipActivity({ ...member, lastJustgoSync: new Date('2027-02-20T04:00:00Z') }, new Date('2027-03-01T05:00:00Z')), 'active',
+    'a previously active member still gets the grace if the sync is already stale');
+  assert.equal(membershipActivity({ ...member, justgoProfile: { membershipActive: false } }, new Date('2027-03-01T05:00:00Z')), 'awaiting-renewal',
+    'a member not confirmed active last year does not receive access grace');
   assert.equal(membershipActivity({ ...member, status: 'Suspended' }, new Date('2027-03-01T05:00:00Z')), 'inactive');
 });
 
