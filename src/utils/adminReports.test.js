@@ -347,6 +347,7 @@ test('JustGo status follows the upload attempts, and the staff list holds only m
     ['Awaiting upload', 'Submitted, awaiting sync', 'Account created; staff setup required', 'Needs staff upload', 'Added by staff, awaiting sync', 'Needs staff upload', 'In JustGo']);
   assert.equal(created.createdAccount, true);
   assert.equal(created.needsStaffUpload, true);
+  assert.equal(reportDetailEntries(created).some(([key]) => ['createdAccount', 'needsStaffUpload'].includes(key)), false);
   assert.equal(failed.uploadFailures, 3);
   assert.equal(failed.uploadError, 'JustGo said no');
   const rows = justgoUploadRows([waiting, submitted, failed, manual, synced]);

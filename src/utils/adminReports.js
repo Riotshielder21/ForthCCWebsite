@@ -42,7 +42,8 @@ const statusDate = (value) => {
 
 export const MEMBERSHIP_STATUSES = ['Active', 'Active (lifetime)', 'Active (no expiry)', 'Awaiting renewal', 'Pending', 'Pending verification', 'Unavailable', 'Expired', 'Suspended', 'No FCC membership', 'Revoked', 'No'];
 
-const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'displayId', 'reviewFields', 'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport', 'externalMembershipRenewal']);
+const CONTROLLED_DETAIL_FIELDS = new Set(['items', 'people', 'history', 'displayId', 'reviewFields', 'createdAccount', 'needsStaffUpload',
+  'keyAccess', 'keyAccessReason', 'lifetime', 'justgoImport', 'externalMembershipRenewal']);
 const MEMBER_DETAIL_FIRST = ['name', 'id', 'membershipNumber', 'affiliationNumber', 'dob', 'email', 'phone', 'address', 'postcode',
   'emergencyContact', 'parent', 'medical', 'swimming', 'photoConsent', 'tier', 'expiry'];
 const MEMBER_DETAIL_LAST = ['status', 'pvg', 'safeguarding', 'volunteer', 'source', 'renewalMethod', 'basketMembershipRenewal', 'contactOnly', 'sandboxLastCoveredDay',
