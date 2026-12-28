@@ -111,6 +111,8 @@ export const registerAttentionRoutes = (app, { requireAdmin, db, retry, emailCod
         if (entry.kind === 'membership-import') {
           entry.detail = importedReviewDescription(member, household) || entry.detail;
           const review = member.importReview || {};
+          if (entry.data.requiresIdentity) entry.identityDetails = { firstName: member.firstName || '', lastName: member.lastName || '',
+            dob: review.identityUnconfirmed || review.dateOfBirthUnconfirmed ? '' : member.dob || '' };
           entry.data.requiresContact = review.contactUnconfirmed === true
             && !review.identityUnconfirmed && !review.dateOfBirthUnconfirmed && !review.emailUnconfirmed && !review.guardianUnconfirmed;
           if (entry.data.requiresContact) entry.contactDetails = { phone: household.phone || member.phone || '', address: household.address || member.address || '',
